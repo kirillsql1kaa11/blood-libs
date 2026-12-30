@@ -1,0 +1,161 @@
+{
+  "schema_version": 1,
+  "measured_at_utc": "2026-12-30T09:22:54.7333463Z",
+  "revision": "cc6b87b68886acada71827dd5a3921e6269fb1a9",
+  "benchmark_sources_modified": false,
+  "environment": {
+    "os": "Debian GNU/Linux 13 (trixie)",
+    "architecture": "X64",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logical_cpus": 9,
+    "blood": "blood 0.0.25 (store vintage #e480e909)",
+    "clang": "Debian clang version 19.1.7 (3+b1)",
+    "profile": "release"
+  },
+  "methodology": {
+    "unit": "ns/operation",
+    "clock": "std.perf.now_ns",
+    "warmups_per_case": 2,
+    "samples_per_case": 7,
+    "operations_per_sample": 1,
+    "validated": true
+  },
+  "results": [
+    {
+      "operation": "create",
+      "paragraphs": 8,
+      "fixture_zip_bytes": 1040,
+      "median_ns": 13971.0,
+      "min_ns": 12549,
+      "max_ns": 26659,
+      "samples_ns": [
+        26659,
+        19970,
+        13600,
+        13971,
+        13460,
+        13971,
+        12549
+      ]
+    },
+    {
+      "operation": "open",
+      "paragraphs": 8,
+      "fixture_zip_bytes": 1040,
+      "median_ns": 8222.0,
+      "min_ns": 7762,
+      "max_ns": 30376,
+      "samples_ns": [
+        11287,
+        30376,
+        8082,
+        8262,
+        7762,
+        8022,
+        8222
+      ]
+    },
+    {
+      "operation": "replace",
+      "paragraphs": 8,
+      "fixture_zip_bytes": 1040,
+      "median_ns": 892.0,
+      "min_ns": 490,
+      "max_ns": 2143,
+      "samples_ns": [
+        490,
+        2143,
+        892,
+        911,
+        1172,
+        881,
+        811
+      ]
+    },
+    {
+      "operation": "serialize",
+      "paragraphs": 8,
+      "fixture_zip_bytes": 1040,
+      "median_ns": 18137.0,
+      "min_ns": 13991,
+      "max_ns": 91631,
+      "samples_ns": [
+        91631,
+        22854,
+        18137,
+        19710,
+        14952,
+        13991,
+        15503
+      ]
+    },
+    {
+      "operation": "create",
+      "paragraphs": 64,
+      "fixture_zip_bytes": 1214,
+      "median_ns": 28973.0,
+      "min_ns": 27421,
+      "max_ns": 45958,
+      "samples_ns": [
+        29364,
+        28973,
+        27421,
+        45958,
+        28863,
+        27561,
+        41142
+      ]
+    },
+    {
+      "operation": "open",
+      "paragraphs": 64,
+      "fixture_zip_bytes": 1214,
+      "median_ns": 26078.0,
+      "min_ns": 25217,
+      "max_ns": 28332,
+      "samples_ns": [
+        26369,
+        26069,
+        25659,
+        28091,
+        25217,
+        26078,
+        28332
+      ]
+    },
+    {
+      "operation": "replace",
+      "paragraphs": 64,
+      "fixture_zip_bytes": 1214,
+      "median_ns": 4577.0,
+      "min_ns": 4267,
+      "max_ns": 24477,
+      "samples_ns": [
+        24477,
+        4998,
+        4267,
+        4577,
+        4507,
+        4407,
+        4757
+      ]
+    },
+    {
+      "operation": "serialize",
+      "paragraphs": 64,
+      "fixture_zip_bytes": 1214,
+      "median_ns": 42854.0,
+      "min_ns": 40951,
+      "max_ns": 59169,
+      "samples_ns": [
+        44736,
+        41832,
+        40951,
+        59169,
+        42854,
+        41511,
+        43285
+      ]
+    }
+  ]
+}

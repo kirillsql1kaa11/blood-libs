@@ -1,0 +1,161 @@
+{
+  "schema_version": 1,
+  "measured_at_utc": "2026-12-30T09:24:06.4877267Z",
+  "revision": "cc6b87b68886acada71827dd5a3921e6269fb1a9",
+  "benchmark_sources_modified": false,
+  "environment": {
+    "os": "Microsoft Windows 10.0.20348",
+    "architecture": "X64",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpus": 4,
+    "blood": "blood 0.0.25 (#02fef4fd, store vintage #e480e909)",
+    "clang": "clang version 22.1.8 (https://github.com/llvm/llvm-project.git ca7933e47d3a3451d81e72ac174dcb5aa28b59d1)",
+    "profile": "release"
+  },
+  "methodology": {
+    "unit": "ns/operation",
+    "clock": "std.perf.now_ns",
+    "warmups_per_case": 2,
+    "samples_per_case": 7,
+    "operations_per_sample": 1,
+    "validated": true
+  },
+  "results": [
+    {
+      "operation": "create",
+      "paragraphs": 8,
+      "fixture_zip_bytes": 1040,
+      "median_ns": 14500.0,
+      "min_ns": 12600,
+      "max_ns": 18800,
+      "samples_ns": [
+        18700,
+        13800,
+        17200,
+        14500,
+        13100,
+        12600,
+        18800
+      ]
+    },
+    {
+      "operation": "open",
+      "paragraphs": 8,
+      "fixture_zip_bytes": 1040,
+      "median_ns": 6300.0,
+      "min_ns": 6100,
+      "max_ns": 10600,
+      "samples_ns": [
+        10600,
+        6100,
+        9300,
+        6300,
+        6300,
+        6100,
+        10000
+      ]
+    },
+    {
+      "operation": "replace",
+      "paragraphs": 8,
+      "fixture_zip_bytes": 1040,
+      "median_ns": 1200.0,
+      "min_ns": 700,
+      "max_ns": 2700,
+      "samples_ns": [
+        700,
+        1300,
+        1300,
+        800,
+        2700,
+        1200,
+        800
+      ]
+    },
+    {
+      "operation": "serialize",
+      "paragraphs": 8,
+      "fixture_zip_bytes": 1040,
+      "median_ns": 49600.0,
+      "min_ns": 37700,
+      "max_ns": 59300,
+      "samples_ns": [
+        37700,
+        49200,
+        59300,
+        57900,
+        49600,
+        51100,
+        45000
+      ]
+    },
+    {
+      "operation": "create",
+      "paragraphs": 64,
+      "fixture_zip_bytes": 1214,
+      "median_ns": 43000.0,
+      "min_ns": 41600,
+      "max_ns": 53500,
+      "samples_ns": [
+        42400,
+        43000,
+        43700,
+        42900,
+        41600,
+        53500,
+        45500
+      ]
+    },
+    {
+      "operation": "open",
+      "paragraphs": 64,
+      "fixture_zip_bytes": 1214,
+      "median_ns": 61700.0,
+      "min_ns": 54900,
+      "max_ns": 66700,
+      "samples_ns": [
+        62300,
+        64300,
+        60400,
+        56700,
+        61700,
+        66700,
+        54900
+      ]
+    },
+    {
+      "operation": "replace",
+      "paragraphs": 64,
+      "fixture_zip_bytes": 1214,
+      "median_ns": 4800.0,
+      "min_ns": 4600,
+      "max_ns": 7700,
+      "samples_ns": [
+        4600,
+        7700,
+        4800,
+        4800,
+        4900,
+        7500,
+        4600
+      ]
+    },
+    {
+      "operation": "serialize",
+      "paragraphs": 64,
+      "fixture_zip_bytes": 1214,
+      "median_ns": 157700.0,
+      "min_ns": 149200,
+      "max_ns": 176600,
+      "samples_ns": [
+        157700,
+        171000,
+        159300,
+        153000,
+        149200,
+        176600,
+        156100
+      ]
+    }
+  ]
+}
