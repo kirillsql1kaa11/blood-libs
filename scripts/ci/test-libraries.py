@@ -13,8 +13,10 @@ WIN_C_TESTS = {
     "blood-display": ("hardware modes", "edge ownership", "malformed snapshots"),
     "blood-capture": ("copies caller", "rejects zero dimensions", "PNG header"),
     "blood-ipc": (),
+    "blood-gdi": (),
+    "blood-shortcut": (),
 }
-PACKAGES = ("blood-notify", "blood-docx", "blood-xlsx", "blood-tray", "blood-clipboard", "blood-gamepad", "blood-updater", "blood-sysinfo", "blood-shortcut", "blood-capture", "blood-ipc", "blood-display")
+PACKAGES = ("blood-notify", "blood-docx", "blood-xlsx", "blood-tray", "blood-clipboard", "blood-gamepad", "blood-updater", "blood-sysinfo", "blood-shortcut", "blood-capture", "blood-ipc", "blood-display", "blood-gdi", "blood-geoip")
 
 
 def run(cwd, *args):
@@ -59,6 +61,8 @@ def main():
     if not args.packages:
         subprocess.run([sys.executable, str(ROOT / "scripts/ci/check-new-examples.py")], cwd=ROOT, check=True)
         subprocess.run([sys.executable, str(ROOT / "blood-ipc/qa/check_transport.py")], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, str(ROOT / "blood-gdi/qa/check_gdi.py")], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, str(ROOT / "blood-geoip/qa/interop.py")], cwd=ROOT, check=True)
         if os.name == "nt":
             subprocess.run(["pwsh", "-NoProfile", "-File", str(ROOT / "mini-apps" / "build.ps1"), "-Test"], cwd=ROOT, check=True)
             subprocess.run([sys.executable, str(ROOT / "blood-display/qa/check_windows.py")], cwd=ROOT, check=True)

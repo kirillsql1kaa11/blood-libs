@@ -1,0 +1,37 @@
+namespace geoip
+
+/// Reject non-global and special-use address classes before inspecting a database.
+fn public_v4(a:[u8])->bool {
+ let x=a[0]; let y=a[1]; let z=a[2]
+ if x==0 || x==10 || x==127 || x>=224 { return false }
+ if x==100 && y>=64 && y<=127 || x==169 && y==254 || x==172 && y>=16 && y<=31 { return false }
+ if x==192 && ((y==0 && (z==0 || z==2)) || (y==88 && z==99) || y==168) { return false }
+ if x==198 && (y==18 || y==19 || (y==51 && z==100)) || x==203 && y==0 && z==113 { return false }; true
+}
+fn public_v6(a:[u8])->bool {
+ if a[0]<32 || a[0]>=64 { return false }; if a[0]==32 && a[1]==2 { return false }
+ if a[0]==32 && a[1]==1 && (a[2]<2 || (a[2]==13 && a[3]==184)) { return false }
+ if a[0]==63 && a[1]==255 && a[2]<16 { return false }; true
+}
+fn v4(address:str)->[u8;4] fails { Error } {
+ let parts=std.text.split(address,"."); if parts.len()!=4 { fail Error.InvalidAddress }; let a:[u8;4]=[0,0,0,0]
+ for i in 0..4 { let p=parts[i]; if p.len()==0 || p.len()>3 || (p.len()>1 && p.byte(0)=='0') { fail Error.InvalidAddress }; let n:u64=0; for j in 0..p.len() { let b=p.byte(j); if b<'0' || b>'9' { fail Error.InvalidAddress }; n=n*10+(b-'0').to_u64() }; if n>255 { fail Error.InvalidAddress }; a[i]=n.to_u8() }; a
+}
+fn valid_locale(s:str)->bool { if s.len()==0 || s.len()>32 || s.starts_with("-") || s.ends_with("-") { return false }; for i in 0..s.len() { let b=s.byte(i); if b!='-' && !std.text.is_ascii_alnum(b) { return false } }; true }
+fn address_bytes(db:Database,address:str)->Vec<u8> fails { Error } {
+ if address.len()==0 || address.len()>45 { fail Error.InvalidAddress }; for i in 0..address.len() { let b=address.byte(i); if !std.text.is_ascii_hexdigit(b) && b!=':' && b!='.' { fail Error.InvalidAddress } }
+ let payload:Vec<u8>=[]; let ipv4=false
+ if !address.contains(":") { ipv4=true; let a=v4(address)?; for b in a { payload.push(b) } }
+ else {
+  if address.contains(".") { let parts=std.text.split(address,":"); let _=v4(parts[parts.len()-1])? }
+  let ip=std.sys.Ipv6Addr.parse(address) ?? fail Error.InvalidAddress; let a=ip.octets()
+  let mapped=a[10]==255 && a[11]==255; for i in 0..10 { if a[i]!=0 { mapped=false } }
+  if mapped { ipv4=true; for i in 12..16 { payload.push(a[i]) } } else { for b in a { payload.push(b) } }
+ }
+ if ipv4 { if !public_v4(payload) { fail Error.NonPublicAddress }; if db.meta.ip_version==4 { return payload }; let out:Vec<u8>=Vec.filled<u8>(12,0); for b in payload { out.push(b) }; return out }
+ if !public_v6(payload) { fail Error.NonPublicAddress }; if db.meta.ip_version!=6 { fail Error.UnsupportedFormat }; payload
+}
+pub fn Database.lookup(db:Database,address:str)->Option<Location> fails { Error } { db.lookup_in(address,"en")? }
+pub fn Database.lookup_in(db:Database,address:str,locale:str)->Option<Location> fails { Error } {
+ if !valid_locale(locale) { fail Error.InvalidLocale }; let bytes=address_bytes(db,address)?; let p=record_offset(db,bytes)?; match p { .None=>.None, .Some(offset)=>.Some(extract(decode(db.bytes,db.data_start,db.data_end,offset)?,locale)?) }
+}

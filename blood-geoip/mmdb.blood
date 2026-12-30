@@ -1,0 +1,117 @@
+namespace geoip
+
+@derive(Eq,Copy,Show)
+pub enum Error { InvalidDatabase, UnsupportedFormat, CorruptRecord, Limit, InvalidAddress, NonPublicAddress, InvalidLocale }
+@derive(Eq,Show)
+pub struct Subdivision { pub code:Option<str>=.None, pub name:Option<str>=.None }
+@derive(Show)
+pub struct Location {
+ pub country_code:Option<str>=.None
+ pub country_name:Option<str>=.None
+ pub subdivisions:Vec<Subdivision>=[]
+ pub city:Option<str>=.None
+ pub latitude:Option<f64>=.None
+ pub longitude:Option<f64>=.None
+}
+@derive(Show)
+pub struct Metadata { pub database_type:str, pub major:u64, pub minor:u64, pub ip_version:u64, pub record_size:u64, pub node_count:u64, pub build_epoch:u64 }
+/// Immutable, caller-supplied bytes. No network, filesystem, or other effects.
+pub struct Database { priv bytes:Vec<u8>, priv meta:Metadata, priv data_start:u64, priv data_end:u64 }
+struct Value { kind:u64=0, integer:u64=0, real:f64=0.0, text:str="", children:Vec<u64>=[] }
+struct Decoded { items:Vec<Value>=[], materialized:u64=0, work:u64=0 }
+const MMDB_MARKER:[u8;14]=[171,205,239,77,97,120,77,105,110,100,46,99,111,109]
+
+fn ube(bytes:[u8],p:u64,count:u64,end:u64)->u64 fails { Error } {
+ if end>bytes.len() || p>end || count>end-p || count>8 { fail Error.CorruptRecord }
+ let value:u64=0; for i in p..p+count { value=(value<<8)|bytes[i].to_u64() }; value
+}
+fn read_value(bytes:[u8],start:u64,end:u64,pos:u64,depth:u64,allow_pointer:bool,mut state:Decoded)->(u64,u64) fails { Error } {
+ if depth>40 || state.work>=8192 { fail Error.Limit }; state.work+=1
+ if pos<start || pos>=end { fail Error.CorruptRecord }
+ let ctl=bytes[pos].to_u64(); let kind=ctl/32; let size=ctl%32; let p=pos+1
+ if kind==1 {
+  if !allow_pointer { fail Error.CorruptRecord }
+  let width=size/8+1; let prefix=size%8; let offset=ube(bytes,p,width,end)?
+  if width==1 { offset+=prefix*256 } else if width==2 { offset+=2048+prefix*65536 } else if width==3 { offset+=526336+prefix*16777216 }
+  if offset>=end-start { fail Error.CorruptRecord }
+  let (idx,_)=read_value(bytes,start,end,start+offset,depth+1,false,mut state)?; return (idx,p+width)
+ }
+ if kind==0 { kind=ube(bytes,p,1,end)?+7; p+=1; if kind<8 { fail Error.CorruptRecord } }
+ if size>=29 { let n=size-28; size=ube(bytes,p,n,end)?+if n==1 { 29u64 } else if n==2 { 285u64 } else { 65821u64 }; p+=n }
+ let idx=state.items.len(); state.items.push(Value { kind })
+ if kind==7 || kind==11 {
+  if size>512 { fail Error.Limit }
+  for i in 0..size {
+   if kind==7 {
+    let (key,next)=read_value(bytes,start,end,p,depth+1,true,mut state)?; p=next
+    if state.items[key].kind!=2 || state.items[key].text.len()>256 { fail Error.CorruptRecord }
+    let old=state.items[idx].children; let text=state.items[key].text
+    for n in 0..i { if state.items[old[2*n]].text==text { fail Error.CorruptRecord } }
+    state.items[idx].children.push(key)
+   }
+   let (value,next)=read_value(bytes,start,end,p,depth+1,true,mut state)?; p=next; state.items[idx].children.push(value)
+  }
+  return (idx,p)
+ }
+ if kind==14 { if size>1 { fail Error.CorruptRecord }; state.items[idx].integer=size; return (idx,p) }
+ if size>end-p { fail Error.CorruptRecord }
+ if size>2097152-state.materialized { fail Error.Limit }; state.materialized+=size
+ if kind==2 {
+  if size>65536 { fail Error.Limit }; state.items[idx].text=std.text.from_utf8_slice(bytes[p..p+size]) ?? fail Error.CorruptRecord
+ } else if kind==3 {
+  if size!=8 { fail Error.CorruptRecord }; state.items[idx].real=std.f64.from_bits(ube(bytes,p,size,end)?)
+ } else if kind==15 {
+  if size!=4 { fail Error.CorruptRecord }; state.items[idx].real=std.f32.from_bits(ube(bytes,p,size,end)?.to_u32()).to_f64()
+ } else if kind==5 || kind==6 || kind==8 || kind==9 {
+  let max=if kind==5 { 2u64 } else if kind==9 { 8u64 } else { 4u64 }; if size>max { fail Error.CorruptRecord }; state.items[idx].integer=ube(bytes,p,size,end)?
+ } else if kind==10 { if size>16 { fail Error.CorruptRecord } } else if kind!=4 { fail Error.UnsupportedFormat }
+ (idx,p+size)
+}
+fn decode(bytes:[u8],start:u64,end:u64,p:u64)->Decoded fails { Error } {
+ if start>end || end>bytes.len() { fail Error.CorruptRecord }; let s=Decoded { items:[Value {}] }; let (id,_)=read_value(bytes,start,end,p,0,true,mut s)?; if id!=1 || s.items[id].kind!=7 { fail Error.CorruptRecord }; s
+}
+fn field(state:Decoded,parent:u64,key:str)->u64 fails { Error } {
+ if parent==0 { return 0 }; let n=state.items[parent]; if n.kind!=7 { fail Error.CorruptRecord }
+ let i:u64=0; while i<n.children.len() { if state.items[n.children[i]].text==key { return n.children[i+1] }; i+=2 }; 0
+}
+fn required_num(s:Decoded,k:str,expected:u64)->u64 fails { Error } { let i=field(s,1,k)?; if i==0 || s.items[i].kind!=expected { fail Error.InvalidDatabase }; s.items[i].integer }
+fn opt_text(s:Decoded,parent:u64,k:str)->Option<str> fails { Error } { let i=field(s,parent,k)?; if i==0 { return .None }; if s.items[i].kind!=2 { fail Error.CorruptRecord }; if s.items[i].text.len()>1024 { fail Error.Limit }; if s.items[i].text=="" { return .None }; .Some(s.items[i].text.clone()) }
+fn marker(bytes:[u8])->u64 fails { Error } {
+ if bytes.len()<31 { fail Error.InvalidDatabase }
+ let i=bytes.len()-14; let lo=if bytes.len()>131072 { bytes.len()-131072 } else { 0u64 }; loop {
+  if bytes[i]==171 && std.slice.eq(bytes[i..i+14],MMDB_MARKER) { return i }
+  if i==lo { fail Error.InvalidDatabase }; i-=1
+ }
+}
+
+pub fn Database.open(move bytes:Vec<u8>)->Database fails { Error } {
+ if bytes.len()>268435456 { fail Error.Limit }; let end=marker(bytes)?; let p=end+14; let s=decode(bytes,p,bytes.len(),p)?
+ let major=required_num(s,"binary_format_major_version",5)?; if major!=2 { fail Error.UnsupportedFormat }; let minor=required_num(s,"binary_format_minor_version",5)?
+ let node_count=required_num(s,"node_count",6)?; let record_size=required_num(s,"record_size",5)?; let ip_version=required_num(s,"ip_version",5)?; let build_epoch=required_num(s,"build_epoch",9)?
+ let database_type=opt_text(s,1,"database_type")? ?? fail Error.InvalidDatabase
+ if ip_version!=4 && ip_version!=6 { fail Error.UnsupportedFormat }; if record_size!=24 && record_size!=28 && record_size!=32 { fail Error.UnsupportedFormat }; if node_count==0 || node_count>16777216 { fail Error.Limit }; if node_count>=(1u64<<record_size) { fail Error.InvalidDatabase }
+ let tree=node_count*(record_size/4); let start=tree+16; if start>end { fail Error.InvalidDatabase }; for i in tree..start { if bytes[i]!=0 { fail Error.InvalidDatabase } }
+ let langs=field(s,1,"languages")?; if langs!=0 { if s.items[langs].kind!=11 { fail Error.InvalidDatabase }; for id in s.items[langs].children { if s.items[id].kind!=2 { fail Error.InvalidDatabase } } }
+ let desc=field(s,1,"description")?; if desc!=0 { if s.items[desc].kind!=7 { fail Error.InvalidDatabase }; for id in s.items[desc].children { if s.items[id].kind!=2 { fail Error.InvalidDatabase } } }
+ Database { bytes:move bytes,meta:Metadata { database_type,major,minor,ip_version,record_size,node_count,build_epoch },data_start:start,data_end:end }
+}
+pub fn Database.metadata(db:Database)->Metadata { db.meta.clone() }
+fn branch(db:Database,node:u64,right:bool)->u64 fails { Error } {
+ if node>=db.meta.node_count { fail Error.CorruptRecord }; let width=db.meta.record_size/4; let p=node*width; let limit=db.data_start-16
+ if width==6 || width==8 { let n=width/2; return ube(db.bytes,p+if right { n } else { 0u64 },n,limit)? }
+ let mid=db.bytes[p+3].to_u64(); if right { (mid%16)*16777216+ube(db.bytes,p+4,3,limit)? } else { (mid/16)*16777216+ube(db.bytes,p,3,limit)? }
+}
+fn record_offset(db:Database,addr:[u8])->Option<u64> fails { Error } {
+ let node:u64=0; let total=addr.len()*8; let seen:Vec<u64>=[]
+ for bit in 0..total {
+  if node>=db.meta.node_count { break }; for old in seen { if old==node { fail Error.CorruptRecord } }; seen.push(node); let b=addr[bit/8].to_u64(); node=branch(db,node,((b>>(7-bit%8))&1)==1)?
+ }
+ if node==db.meta.node_count { return .None }; if node<db.meta.node_count+16 { fail Error.CorruptRecord }; let p=db.data_start+node-db.meta.node_count-16; if p>=db.data_end { fail Error.CorruptRecord }; .Some(p)
+}
+fn loc_name(s:Decoded,parent:u64,locale:str)->Option<str> fails { Error } { let names=field(s,parent,"names")?; let value=opt_text(s,names,locale)?; if value is .Some(_) || locale=="en" { return value }; opt_text(s,names,"en")? }
+fn coordinate(s:Decoded,parent:u64,k:str,lim:f64)->Option<f64> fails { Error } { let id=field(s,parent,k)?; if id==0 { return .None }; let v=s.items[id]; if v.kind!=3 && v.kind!=15 { fail Error.CorruptRecord }; if !std.f64.is_finite(v.real) || v.real< -lim || v.real>lim { fail Error.CorruptRecord }; .Some(v.real) }
+fn extract(s:Decoded,locale:str)->Location fails { Error } {
+ let country=field(s,1,"country")?; let city=field(s,1,"city")?; let loc=field(s,1,"location")?; let subs=field(s,1,"subdivisions")?; let subdivisions:Vec<Subdivision>=[]
+ if subs!=0 { if s.items[subs].kind!=11 { fail Error.CorruptRecord }; if s.items[subs].children.len()>32 { fail Error.Limit }; for id in s.items[subs].children { subdivisions.push(Subdivision {code:opt_text(s,id,"iso_code")?,name:loc_name(s,id,locale)?}) } }
+ Location {country_code:opt_text(s,country,"iso_code")?,country_name:loc_name(s,country,locale)?,subdivisions:move subdivisions,city:loc_name(s,city,locale)?,latitude:coordinate(s,loc,"latitude",90.0)?,longitude:coordinate(s,loc,"longitude",180.0)?}
+}

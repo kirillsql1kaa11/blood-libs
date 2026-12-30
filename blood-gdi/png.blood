@@ -1,0 +1,27 @@
+namespace gdi
+
+fn be32(mut b:std.bytes.Bytes,n:u32) {
+ for i in [24u32,16,8,0] { b.push_byte(((n>>i)&255).to_u8()) }
+}
+fn chunk(mut out:std.bytes.Bytes,tag:[u8],data:[u8]) {
+ be32(mut out,data.len.to_u32()); out.push_bytes(tag); out.push_bytes(data)
+ be32(mut out,std.hash.crc32_from(std.hash.crc32(tag),data))
+}
+/// Standard PNG RGBA8 from caller-owned image data; pure on every platform.
+pub fn png(img:Image)->Vec<u8> fails { Error } {
+ if img.width == 0 || img.height == 0 || img.width > MAX_SIDE || img.height > MAX_SIDE ||
+    img.rgba.len() != img.width.to_u64()*img.height.to_u64()*4 { fail Error.InvalidArgument }
+ let body = std.bytes.Bytes.with_capacity(img.rgba.len()+img.height.to_u64())
+ let stride = img.width.to_u64()*4
+ for row in 0..img.height.to_u64() {
+  body.push_byte(0); body.push_bytes(img.rgba.view_range(row*stride,(row+1)*stride))
+ }
+ let zipped = std.compress.deflate.deflate_zlib_level(body,1)
+ let header = std.bytes.Bytes.with_capacity(13)
+ be32(mut header,img.width); be32(mut header,img.height)
+ header.push_bytes([8u8,6,0,0,0])
+ let out = std.bytes.Bytes.with_capacity(zipped.len()+57)
+ out.push_bytes([137u8,80,78,71,13,10,26,10])
+ chunk(mut out,"IHDR",header); chunk(mut out,"IDAT",zipped); chunk(mut out,"IEND",[])
+ out.into_vec()
+}

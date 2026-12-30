@@ -1,0 +1,33 @@
+namespace gdi.checks
+
+const RED:gdi.Color = gdi.Color { red:230,green:30,blue:20 }
+const BLACK:gdi.Color = gdi.Color { red:0,green:0,blue:0 }
+test "bounds, operation shape, and single-line font validation" {
+ let d = gdi.Scene { width:128,height:64,commands:[
+  gdi.Draw.Line { from:gdi.Point { x:1,y:1 },to:gdi.Point { x:100,y:63 },color:BLACK,width:2 },
+  gdi.Draw.FillRect { area:gdi.Rect { x:3,y:4,width:30,height:22 },color:RED },
+  gdi.Draw.StrokeEllipse { area:gdi.Rect { x:70,y:20,width:50,height:30 },color:RED,width:3 },
+  gdi.Draw.Text { at:gdi.Point { x:10,y:15 },value:"Тест",font:"Segoe UI",pixel_size:14,color:BLACK }
+ ] }
+ gdi.validate(d)?
+ assert try { gdi.validate(gdi.Scene { width:0,height:1 })?; false } catch { gdi.Error.InvalidArgument => true,_=>false }
+ assert try { gdi.validate(gdi.Scene { width:1,height:4294967295 })?; false } catch { _=>true }
+ assert try { gdi.validate(gdi.Scene { width:20,height:30,commands:[gdi.Draw.FillRect { area:gdi.Rect { x:5,y:1,width:4294967295,height:10 },color:RED }] })?; false } catch { _=>true }
+ assert try { gdi.validate(gdi.Scene { width:20,height:30,commands:[gdi.Draw.StrokeEllipse { area:gdi.Rect { x:1,y:1,width:7,height:7 },color:RED,width:0 }] })?; false } catch { _=>true }
+ assert try { gdi.validate(gdi.Scene { width:20,height:30,commands:[gdi.Draw.Text { at:gdi.Point { x:1,y:1 },value:"bad\nline",font:"Arial",color:RED,pixel_size:10 }] })?; false } catch { _=>true }
+}
+test "oversized batch and repeated large fills exceed fixed work budget" {
+ let d = gdi.Scene { width:4096,height:4096,commands:[] }
+ for i in 0..8 { d.commands.push(gdi.Draw.FillRect { area:gdi.Rect { x:0,y:0,width:4096,height:4096 },color:RED }) }
+ assert try { gdi.validate(d)?; false } catch { gdi.Error.TooLarge=>true,_=>false }
+ let many = gdi.Scene { width:8,height:8,commands:[] }
+ for i in 0..1025 { many.commands.push(gdi.Draw.FillRect { area:gdi.Rect { x:0,y:0,width:1,height:1 },color:RED }) }
+ assert try { gdi.validate(many)?; false } catch { gdi.Error.TooLarge=>true,_=>false }
+}
+test "PNG header dimensions and in-memory compression are real" {
+ let img = gdi.Image { width:2,height:1,rgba:[255u8,0,0,255,1,2,3,200] }
+ let result = gdi.png(img)?
+ assert std.bytes.eq(result.view_range(0,8),[137u8,80,78,71,13,10,26,10])
+ assert std.bytes.eq(result.view_range(12,26),[73u8,72,68,82,0,0,0,2,0,0,0,1,8,6])
+ assert try { let n = gdi.png(gdi.Image { width:2,height:1,rgba:[1u8] })?; false } catch { _=>true }
+}

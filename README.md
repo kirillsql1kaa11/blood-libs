@@ -29,6 +29,8 @@
 | <img src="docs/assets/packages/capture.svg" alt="" width="24" height="24" align="absmiddle"> [blood-capture](blood-capture) | `capture` | 0.1.0 | One user-confirmed shot of the caller’s own visible Windows window, with a portable PNG encoder. |
 | <img src="docs/assets/packages/ipc.svg" alt="" width="24" height="24" align="absmiddle"> [blood-ipc](blood-ipc) | `ipc` | 0.1.0 | Exchange bounded messages between same-user local apps using named pipes or Unix sockets. |
 | <img src="docs/assets/packages/display.svg" alt="" width="24" height="24" align="absmiddle"> [blood-display](blood-display) | `display` | 0.1.0 | Read Windows monitor resolution, work areas, orientation and UI scale. |
+| <img src="docs/assets/packages/gdi.svg" alt="" width="24" height="24" align="absmiddle"> [blood-gdi](blood-gdi) | `gdi` | 0.1.0 | Render lines, shapes and text to an owned offscreen RGBA bitmap using Windows GDI. |
+| <img src="docs/assets/packages/geoip.svg" alt="" width="24" height="24" align="absmiddle"> [blood-geoip](blood-geoip) | `geoip` | 0.1.0 | Look up a provided public IP in caller-supplied MMDB data, offline. |
 
 ## Try the original desktop demo
 

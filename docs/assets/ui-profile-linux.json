@@ -1,0 +1,15 @@
+{
+  "benchmark": "virtual grid + animated native headless scene",
+  "os": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "machine": "x86_64",
+  "cpu_threads": 9,
+  "rows": 10000,
+  "visible": 12,
+  "warmup_frames_per_run": 12,
+  "frames": 360,
+  "simulated_tick_ns": 16666667,
+  "index_median_ns": 18228,
+  "cpu_frame_median_ns": 54236.0,
+  "cpu_frame_p95_ns": 122523,
+  "peak_scene_nodes": 91
+}

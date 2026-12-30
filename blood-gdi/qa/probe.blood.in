@@ -1,0 +1,51 @@
+namespace gdiprobe
+
+const RED:gdi.Color = gdi.Color { red:202,green:15,blue:30 }
+const BLUE:gdi.Color = gdi.Color { red:20,green:45,blue:210 }
+const GREEN:gdi.Color = gdi.Color { red:15,green:150,blue:50 }
+const BLACK:gdi.Color = gdi.Color { red:0,green:0,blue:0 }
+fn fixture()->gdi.Scene {
+ gdi.Scene { width:80,height:64,commands:[
+  gdi.Draw.FillRect { area:gdi.Rect { x:3,y:3,width:15,height:15 },color:RED },
+  gdi.Draw.StrokeRect { area:gdi.Rect { x:23,y:3,width:15,height:15 },color:GREEN,width:1 },
+  gdi.Draw.FillEllipse { area:gdi.Rect { x:43,y:3,width:16,height:16 },color:BLUE },
+  gdi.Draw.StrokeEllipse { area:gdi.Rect { x:3,y:30,width:20,height:20 },color:GREEN,width:1 },
+  gdi.Draw.Line { from:gdi.Point { x:25,y:28 },to:gdi.Point { x:35,y:28 },color:BLACK,width:1 },
+  gdi.Draw.Text { at:gdi.Point { x:39,y:30 },value:"Blood",font:"Arial",pixel_size:14,color:BLACK }
+ ] }
+}
+fn rgb(img:gdi.Image,x:u32,y:u32,c:gdi.Color)->bool {
+ let at=(y.to_u64()*img.width.to_u64()+x.to_u64())*4
+ img.rgba[at]==c.red && img.rgba[at+1]==c.green && img.rgba[at+2]==c.blue && img.rgba[at+3]==255
+}
+pub fn main()->u8 {
+ provide { gdi.Native,std.sys.SystemFs } {
+  let s = fixture(); gdi.validate(s) ?? return 1
+  let img = if std.os.target() is .Windows {
+   // repeated fresh memory DC creation/cleanup (headless; no window)
+   for i in 0..16 { let _ = gdi.render(s) ?? return 2 }
+   let actual = gdi.render(s) ?? return 3
+   let white = gdi.Color { red:255,green:255,blue:255 }
+   if !rgb(actual,10,10,RED) || !rgb(actual,50,10,BLUE) ||
+      !rgb(actual,23,9,GREEN) || !rgb(actual,30,10,white) ||
+      !rgb(actual,30,28,BLACK) || !rgb(actual,1,1,white) ||
+      !rgb(actual,12,39,white) { return 4 }
+   let dark = false
+   for y in 30u32..47u32 { for x in 39u32..79u32 {
+    if !rgb(actual,x,y,white) { dark = true }
+   } }
+   if !dark { return 5 }
+   for i in 0..actual.rgba.len()/4 { if actual.rgba[i*4+3]!=255 { return 6 } }
+   move actual
+  } else {
+   let refused = try { let ignored = gdi.render(s)?; false } catch { gdi.Error.Unsupported => true, _=>false }
+   if !refused { return 7 }
+   gdi.Image { width:2,height:1,rgba:[202u8,15,30,255,20,45,210,210] }
+  }
+  let png = gdi.png(img) ?? return 8
+  let fd = std.sys.Fs.open("drawing.png",.CreateNew) ?? return 9
+  let outcome = try std.sys.Fs.write_all(fd,png.view_of())
+  std.sys.Fs.close(move fd) ?? return 10
+  match move outcome { .Ok(_) => 0, .Err(_) => 11 }
+ }
+}

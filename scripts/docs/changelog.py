@@ -6,6 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "https://github.com/kirillsql1kaa11/blood-libs"
 RU = {
+    "Bounded Windows GDI offscreen rendering of lines, rectangles, ellipses and text into caller-owned RGBA pixels; no desktop or window access.": "Ограниченное внеэкранное GDI-рисование линий, прямоугольников, эллипсов и текста в RGBA-буфер; без доступа к рабочему столу или окнам.",
+    "Capability-free offline MaxMind-compatible MMDB reader for caller-supplied databases, IPv4/IPv6 lookup and optional region, city and coordinate data; no network lookups.": "Офлайн-чтение переданных MMDB-баз без capabilities, IPv4/IPv6-поиск и опциональные данные региона, города и координат; без сетевых запросов.",
     'Native editable grids with virtual rows, tree navigation, date ranges, time picker, input masks and validation.': 'Редактируемые виртуальные таблицы, дерево, диапазоны дат, выбор времени, маски и валидация.',
     'In-app toasts, cards, empty states, adjustable and dockable panels, and native syntax editor with selection and undo/redo.': 'Внутренние тосты, карточки, пустые состояния, изменяемые и плавающие панели, нативный редактор с выделением, подсветкой и undo/redo.',
     'Variants of buttons, toggles and progress, density and DPI helpers, 41 bilingual interactive gallery sections and a reproducible headless profile.': 'Варианты кнопок, переключателей и прогресса, плотность и DPI, 41 двуязычный раздел галереи и воспроизводимый профиль без GPU.',

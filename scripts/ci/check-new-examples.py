@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-NAMES = ("sysinfo", "shortcut", "capture", "ipc", "display")
+NAMES = ("sysinfo", "shortcut", "capture", "ipc", "display", "gdi", "geoip")
 
 
 def main():
@@ -19,7 +19,7 @@ def main():
             shutil.copytree(ROOT / ('blood-'+name), project / name, ignore=shutil.ignore_patterns('qa','out','package.lock','__pycache__'))
         probe = project / "probes"
         probe.mkdir()
-        deps = ','.join('Dep { name:"'+name+'", '+('caps:[.Fs]' if name == 'shortcut' else 'allow_ffi:true')+' }' for name in NAMES)
+        deps = ','.join('Dep { name:"'+name+'", '+('caps:[.Fs],allow_ffi:true' if name == 'shortcut' else '' if name == 'geoip' else 'allow_ffi:true')+' }' for name in NAMES)
         (probe / "package.blood").write_text('Package { name:"probes", deps:['+deps+'] }')
         for lang, file in (("en", "docs/en/index.html"),("ru", "docs/index.html")):
             text = (ROOT / file).read_text(encoding="utf-8")
@@ -30,7 +30,7 @@ def main():
             (probe / f"{lang}.blood").write_text(f"namespace probes.{lang}\n"+"\n\n".join(snippets),encoding="utf-8")
         subprocess.run(["blood","pkg","lock"],cwd=project,check=True)
         subprocess.run(["blood","check","--frozen"],cwd=project,check=True)
-    print("All 10 new native documentation examples compile.")
+    print("All 14 new native documentation examples compile.")
 
 if __name__ == "__main__":
     main()

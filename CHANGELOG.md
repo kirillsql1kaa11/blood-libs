@@ -65,6 +65,18 @@ Notable changes to the Blood Libs workspace are listed here.
 
 - Bounded local text and binary messages over same-user Unix sockets and Windows named pipes, deadlines and delivery receipt.
 
+## [blood-gdi-v0.1.0] - 2026-12-30
+
+### Added
+
+- Bounded Windows GDI offscreen rendering of lines, rectangles, ellipses and text into caller-owned RGBA pixels; no desktop or window access.
+
+## [blood-geoip-v0.1.0] - 2026-12-30
+
+### Added
+
+- Capability-free offline MaxMind-compatible MMDB reader for caller-supplied databases, IPv4/IPv6 lookup and optional region, city and coordinate data; no network lookups.
+
 ## [blood-display-v0.1.0] - 2026-12-30
 
 ### Added
@@ -160,6 +172,8 @@ Notable changes to the Blood Libs workspace are listed here.
 [blood-shortcut-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-shortcut-v0.1.0
 [blood-capture-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-capture-v0.1.0
 [blood-ipc-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ipc-v0.1.0
+[blood-gdi-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-gdi-v0.1.0
+[blood-geoip-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-geoip-v0.1.0
 [blood-display-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-display-v0.1.0
 [blood-ui-v0.3.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.3.0
 [blood-notify-v0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-notify-v0.2.0

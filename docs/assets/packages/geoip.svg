@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="title description">
+<title id="title">Blood GeoIP</title><desc id="description">Globe and location marker</desc>
+<path fill="#191318" stroke="#763247" stroke-width="2" d="M5 1h48l10 10v48l-4 4H11L1 53V5z"/>
+<circle cx="30" cy="32" r="22" fill="#f3e5e3"/><path fill="none" stroke="#9d2543" stroke-width="2" d="M8 32h44M13 21h34M13 43h34M30 10c-12 8-12 36 0 44m0-44c12 8 12 36 0 44"/><path fill="#d42e50" d="M46 10c-7 0-13 6-13 13 0 9 13 21 13 21s13-12 13-21c0-7-6-13-13-13z"/><circle cx="46" cy="23" r="5" fill="#f3e5e3"/>
+</svg>

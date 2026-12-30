@@ -1,0 +1,66 @@
+namespace geoip
+
+fn put(mut out:Vec<u8>,n:u64,width:u64) { for i in 0..width { out.push(((n>>(8*(width-i-1)))&255).to_u8()) } }
+fn raw(mut out:Vec<u8>,s:str) { for i in 0..s.len() { out.push(s.byte(i)) } }
+fn strv(mut out:Vec<u8>,s:str) { if s.len()<29 { out.push((64+s.len()).to_u8()) } else { out.push(93); out.push((s.len()-29).to_u8()) }; raw(mut out,s) }
+fn meta(mut out:Vec<u8>,count:u64,width:u64,version:u64) {
+ for byte in MMDB_MARKER { out.push(byte) }; out.push(231)
+ strv(mut out,"binary_format_major_version"); out.push(161); out.push(2)
+ strv(mut out,"binary_format_minor_version"); out.push(160)
+ strv(mut out,"database_type"); strv(mut out,"BloodSynthetic")
+ strv(mut out,"build_epoch"); out.push(1); out.push(2); out.push(42)
+ strv(mut out,"node_count"); out.push(193); out.push(count.to_u8())
+ strv(mut out,"record_size"); out.push(161); out.push(width.to_u8())
+ strv(mut out,"ip_version"); out.push(161); out.push(version.to_u8())
+}
+fn node(mut buf:Vec<u8>,width:u64,left:u64,right:u64) {
+ if width==28 { put(mut buf,left%16777216,3); buf.push(((left/16777216)*16+right/16777216).to_u8()); put(mut buf,right%16777216,3) }
+ else { put(mut buf,left,width/8); put(mut buf,right,width/8) }
+}
+// Deliberately artificial geography; no real user, GeoIP download or real location asserted.
+fn data()->Vec<u8> {
+ let out:Vec<u8>=[]; strv(mut out,"Земля теста"); let off=out.len()
+ out.push(228); strv(mut out,"country"); out.push(226); strv(mut out,"iso_code"); strv(mut out,"ZZ"); strv(mut out,"names"); out.push(226); strv(mut out,"en"); strv(mut out,"Testland"); strv(mut out,"ru"); out.push(32); out.push(0) // pointer to prior text
+ strv(mut out,"subdivisions"); out.push(1); out.push(4); out.push(226); strv(mut out,"iso_code"); strv(mut out,"TX"); strv(mut out,"names"); out.push(225); strv(mut out,"en"); strv(mut out,"Test Region")
+ strv(mut out,"city"); out.push(225); strv(mut out,"names"); out.push(225); strv(mut out,"en"); strv(mut out,"Test City")
+ strv(mut out,"location"); out.push(226); strv(mut out,"latitude"); out.push(104); put(mut out,std.f64.to_bits(12.25),8); strv(mut out,"longitude"); out.push(4); out.push(8); put(mut out,std.f32.to_bits(-45.5).to_u64(),4)
+ out
+}
+fn fixture(width:u64,version:u64)->Vec<u8> {
+ let buf:Vec<u8>=[]; let d=data(); let off=1+"Земля теста".len(); let count=if version==4 { 1u64 } else { 97u64 }; let value=count+16+off
+ if version==4 { node(mut buf,width,value,count) }
+ else { for i in 0..96 { node(mut buf,width,i+1,if i==2 { value } else { count }) }; node(mut buf,width,value,count) }
+ for _ in 0..16 { buf.push(0) }; for b in d { buf.push(b) }; meta(mut buf,count,width,version); buf
+}
+fn one_db(payload:[u8],left:u64)->Vec<u8> { let out:Vec<u8>=[]; node(mut out,24,left,1); for _ in 0..16 { out.push(0) }; for b in payload { out.push(b) }; meta(mut out,1,24,4); out }
+test "MMDB 24 28 32 bit nodes IPv4 and optional data selection" {
+ for width in [24u64,28,32] { let db=Database.open(fixture(width,4))?; assert db.metadata().record_size==width; let loc=db.lookup_in("8.10.1.2","ru")? ?? fail Error.CorruptRecord; assert loc.country_code==.Some("ZZ"); assert loc.country_name==.Some("Земля теста"); assert loc.city==.Some("Test City"); assert loc.subdivisions.len()==1 && loc.subdivisions[0].name==.Some("Test Region"); assert loc.latitude==.Some(12.25) && loc.longitude==.Some(-45.5); assert db.lookup("130.1.2.3")? is .None }
+}
+test "MMDB IPv6 native compressed mixed-case and IPv4 mapped addresses" {
+ let db=Database.open(fixture(28,6))?; let a=db.lookup("2001:4860:0:0::1")? ?? fail Error.CorruptRecord; let b=db.lookup("8.10.1.2")? ?? fail Error.CorruptRecord; let c=db.lookup("::FFFF:8.10.1.2")? ?? fail Error.CorruptRecord; assert a.city==.Some("Test City") && b.city==a.city && c.city==a.city
+}
+test "strict IPv4 IPv6 input validation and non-public addresses refused" {
+ let db=Database.open(fixture(32,6))?; for a in ["","8.10.01.2","8.1.2.256","8.1.2","8.1.2.3.4","3001:::1","http://example.org","[2001:4860::1]","fe80::1%eth0","8.1.2.3/32"] { assert try { let _=db.lookup(a)?; false } catch { Error.InvalidAddress=>true, _=>false } }
+ for a in ["0.0.0.0","10.1.2.3","127.0.0.1","169.254.1.2","100.64.1.2","172.16.0.1","192.168.1.1","192.0.2.1","198.51.100.1","203.0.113.1","255.1.2.3","::","::1","fc00::1","fe80::1","ff00::1","2001:db8::1","::ffff:10.1.2.3"] { assert try { let _=db.lookup(a)?; false } catch { Error.NonPublicAddress=>true, _=>false } }
+}
+test "missing data is not invented and corrupt search values cannot escape data section" {
+ let db=Database.open(one_db([224u8],17))?; let empty=db.lookup("8.1.2.3")? ?? fail Error.CorruptRecord; assert empty.city is .None && empty.country_code is .None && empty.subdivisions.len()==0 && empty.latitude is .None; assert db.lookup("130.1.1.1")? is .None
+ for v in [2u64,16,19,0] { let bad=Database.open(one_db([224u8],v))?; assert try { let _=bad.lookup("8.1.2.3")?; false } catch { Error.CorruptRecord=>true, _=>false } }
+}
+test "malformed metadata pointers loops oversized records and duplicate fields fail" {
+ let b=fixture(24,4); b[6]=1; assert !(try { let _=Database.open(move b)?; true } catch { _=>false }); assert !(try { let _=Database.open([1u8,2,3])?; true } catch { _=>false })
+ let cases:Vec<Vec<u8>>=[[32,0],[225,65,120,32,0],[231,65,120,0],[253,255],[226,65,120,64,65,120,64],[225,65,120,65,255]]
+ for payload in cases { let db=Database.open(one_db(payload,17))?; assert !(try { let _=db.lookup("8.1.2.3")?; true } catch { _=>false }) }
+}
+
+test "28 bit middle nibbles are most significant bits and distinct" {
+ let db=Database.open(one_db([224u8],17))?; let b:Vec<u8>=[]; node(mut b,28,169030742,190141217); db.bytes=b; db.data_start=23; db.meta.record_size=28
+ assert branch(db,0,false)?==169030742 && branch(db,0,true)?==190141217
+}
+test "record decoder terminates and limits expanding duplicate pointers" {
+ // Twelve identical references per nesting level: tiny encoded graph with huge expanded count.
+ let out:Vec<u8>=[64u8]; let target:u64=0
+ for depth in 0..5 { let here=out.len(); out.push(12); out.push(4); for i in 0..12 { out.push(32); out.push(target.to_u8()) }; target=here }
+ let root=out.len(); out.push(225); strv(mut out,"unused"); out.push(32); out.push(target.to_u8())
+ let db=Database.open(one_db(out,17+root))?; assert try { let _=db.lookup("8.1.2.3")?; false } catch { Error.Limit=>true, _=>false }
+}

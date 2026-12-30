@@ -1,0 +1,10 @@
+namespace geoprober
+
+fn run(path:str,ip:str)->bool needs { std.sys.Fs } {
+ let bytes=std.sys.Fs.read(path) ?? return false
+ let db=geoip.Database.open(move bytes) ?? return false
+ let meta=db.metadata(); if meta.database_type!="BloodSynthetic" || meta.major!=2 || (meta.ip_version!=4 && meta.ip_version!=6) { return false }
+ let result=db.lookup_in(ip,"ru") ?? return false; let .Some(loc)=result else { return false }
+ loc.country_code==.Some("ZZ") && loc.country_name==.Some("Тестовое государство") && loc.city==.Some("Synthetic CI City") && loc.latitude==.Some(12.25) && loc.longitude==.Some(-45.5) && loc.subdivisions.len()==1 && loc.subdivisions[0].code==.Some("TX") && loc.subdivisions[0].name==.Some("Test region")
+}
+pub fn main()->u8 { provide { std.sys.SystemFs,std.sys.SystemEnv } { let args=std.os.args(); if args.len()!=2 { return 64 }; if run(args[0],args[1]) { 0 } else { 1 } } }

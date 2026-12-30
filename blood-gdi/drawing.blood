@@ -1,0 +1,93 @@
+namespace gdi
+
+pub enum Error { InvalidArgument, TooLarge, Unsupported, NativeFailure }
+@derive(Copy, Eq) pub struct Color { pub red:u8, pub green:u8, pub blue:u8 }
+@derive(Copy, Eq) pub struct Point { pub x:u32, pub y:u32 }
+@derive(Copy, Eq) pub struct Rect { pub x:u32, pub y:u32, pub width:u32, pub height:u32 }
+pub enum Draw {
+ Line { from:Point, to:Point, color:Color, width:u32 },
+ FillRect { area:Rect, color:Color },
+ StrokeRect { area:Rect, color:Color, width:u32 },
+ FillEllipse { area:Rect, color:Color },
+ StrokeEllipse { area:Rect, color:Color, width:u32 },
+ Text { at:Point, value:str, font:str, pixel_size:u32, color:Color }
+}
+pub struct Scene {
+ pub width:u32, pub height:u32,
+ pub background:Color = Color { red:255,green:255,blue:255 },
+ pub commands:Vec<Draw> = []
+}
+pub struct Image { pub width:u32, pub height:u32, pub rgba:Vec<u8> }
+const MAX_SIDE:u32 = 4096
+const MAX_COMMANDS:u64 = 1024
+const BUDGET:u64 = 134217728
+struct Plan { words:Vec<u32> = [], text:Vec<u16> = [], cost:u64 = 0 }
+
+pub extern service Native {
+ priv fn paint(w:u32,h:u32,clear:u32,@ptr words:[u32],word_count:u64,@ptr text:[u16],text_count:u64,@ptr mut pixels:[u8],pixel_count:u64)->u32 = "blood_gdi_render"
+}
+
+fn packed(c:Color)->u32 { c.red.to_u32() | (c.green.to_u32() << 8) | (c.blue.to_u32() << 16) }
+fn within(p:Point,s:Scene)->bool { p.x < s.width && p.y < s.height }
+fn rectangle(r:Rect,s:Scene)->bool {
+ r.width > 0 && r.height > 0 && r.x < s.width && r.y < s.height && r.width <= s.width-r.x && r.height <= s.height-r.y
+}
+fn thickness(n:u32)->bool { n > 0 && n <= 64 }
+fn distance(a:u32,b:u32)->u64 { if a > b { (a-b).to_u64() } else { (b-a).to_u64() } }
+fn charge(mut p:Plan,cost:u64) fails { Error } {
+ if cost > BUDGET-p.cost { fail Error.TooLarge }; p.cost += cost
+}
+fn record(mut p:Plan,op:u32,a:Point,b:Point,color:Color,n:u32) {
+ for x in [op,a.x,a.y,b.x,b.y,packed(color),n,0,0,0,0] { p.words.push(x) }
+}
+fn shape(mut p:Plan,s:Scene,op:u32,area:Rect,color:Color,n:u32) fails { Error } {
+ if !rectangle(area,s) || (n != 0 && !thickness(n)) { fail Error.InvalidArgument }
+ charge(mut p,(area.width.to_u64()+2*n.to_u64())*(area.height.to_u64()+2*n.to_u64()))?
+ record(mut p,op,Point { x:area.x,y:area.y },Point { x:area.x+area.width,y:area.y+area.height },color,n)
+}
+fn plain_text(s:str)->bool {
+ if s.len == 0 || s.len > 4096 { return false }
+ let bytes:[u8] = s
+ for c in bytes { if c < 32 || c == 127 { return false } }; true
+}
+fn plan(s:Scene)->Plan fails { Error } {
+ if s.width == 0 || s.height == 0 || s.width > MAX_SIDE || s.height > MAX_SIDE { fail Error.InvalidArgument }
+ if s.commands.len() > MAX_COMMANDS { fail Error.TooLarge }
+ let p = Plan {}; p.cost = s.width.to_u64()*s.height.to_u64()
+ for cmd in s.commands {
+  match cmd {
+   .Line { from,to,color,width } => {
+    if !within(from,s) || !within(to,s) || !thickness(width) { fail Error.InvalidArgument }
+    charge(mut p,(distance(from.x,to.x)+2*width.to_u64()+1)*(distance(from.y,to.y)+2*width.to_u64()+1))?
+    record(mut p,1,from,to,color,width)
+   },
+   .FillRect { area,color } => shape(mut p,s,2,area,color,0)?,
+   .StrokeRect { area,color,width } => { if !thickness(width) { fail Error.InvalidArgument }; shape(mut p,s,3,area,color,width)? },
+   .FillEllipse { area,color } => shape(mut p,s,4,area,color,0)?,
+   .StrokeEllipse { area,color,width } => { if !thickness(width) { fail Error.InvalidArgument }; shape(mut p,s,5,area,color,width)? },
+   .Text { at,value,font,pixel_size,color } => {
+    if !within(at,s) || !plain_text(value) || !plain_text(font) || pixel_size < 6 || pixel_size > 256 { fail Error.InvalidArgument }
+    let face = std.utf16.utf8_to_utf16(font); let chars = std.utf16.utf8_to_utf16(value)
+    if face.len() > 31 || chars.len() > 1024 { fail Error.TooLarge }
+    charge(mut p,chars.len()*pixel_size.to_u64()*pixel_size.to_u64())?
+    let foff = p.text.len(); for u in face { p.text.push(u) }; p.text.push(0)
+    let soff = p.text.len(); for u in chars { p.text.push(u) }
+    for x in [6u32,at.x,at.y,0,0,packed(color),pixel_size,foff.to_u32(),face.len().to_u32(),soff.to_u32(),chars.len().to_u32()] { p.words.push(x) }
+   },
+  }
+ }
+ p
+}
+/// Performs the same input/work-budget checks on all platforms without GDI.
+pub fn validate(s:Scene) fails { Error } { let _ = plan(s)? }
+/// Actual GDI rendering is a Windows-only, synchronous offscreen operation.
+/// The API accepts no native window, HDC, file, process or device handles.
+pub fn render(s:Scene)->Image needs { Native } fails { Error } {
+ let p = plan(s)?
+ if !(std.os.target() is .Windows) { fail Error.Unsupported }
+ let size = s.width.to_u64()*s.height.to_u64()*4
+ let rgba = Vec.filled<u8>(size,0)
+ let rc = Native.paint(s.width,s.height,packed(s.background),p.words.view_of(),p.words.len(),p.text.view_of(),p.text.len(),mut rgba,size)
+ if rc != 0 { fail Error.NativeFailure }
+ Image { width:s.width,height:s.height,rgba:move rgba }
+}

@@ -1,0 +1,9 @@
+Package {
+ name:"gdi", version:"0.1.0",
+ ffi:Ffi {
+  symbols:["blood_gdi_render"]
+  windows:Link { c_sources:["host/gdi.c"], libs:["gdi32"] }
+  linux:Link { c_sources:["host/gdi.c"] }
+  macos:Link { c_sources:["host/gdi.c"] }
+ }
+}
