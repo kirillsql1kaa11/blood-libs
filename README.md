@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/kirillsql1kaa11/blood-libs.svg)](https://bloodpkg.org/pkg/kirillsql1kaa11/blood-libs/)
+
 <div align="center">
   <img src="assets/logo.svg" width="104" height="104" alt="Blood Libs logo">
   <h1>Blood Libs</h1>
