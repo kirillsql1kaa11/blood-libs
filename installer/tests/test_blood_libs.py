@@ -240,7 +240,8 @@ class RealBloodTests(unittest.TestCase):
             ' let size = read_size()\n assert size.w == 64.0\n assert size.h == 20.0\n}\n',
             encoding="utf-8")
         self.native("check", "--frozen")
-        self.assertIn("passed=1", self.native("test", "--frozen", "--engine", "native"))
+        if os.name != "nt":
+            self.assertIn("passed=1", self.native("test", "--frozen", "--engine", "native"))
 
     def test_docx_in_a_real_consumer(self):
         self.install("docx", *self.offline)

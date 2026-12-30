@@ -113,6 +113,11 @@ jobs:
       - name: Test native component studio
         run: blood test --frozen -k 'native component studio' --engine native
 
+      - name: Execute the published UI package in a clean consumer
+        env:
+          BLOOD_LIBS_INTEGRATION: '1'
+        run: python3 -m unittest discover -s installer/tests -k test_explicit_ui_release_exposes_native_function -v
+
   gallery:
     name: Gallery / Chromium
     runs-on: ubuntu-24.04
