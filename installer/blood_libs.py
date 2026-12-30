@@ -46,14 +46,14 @@ class Release(NamedTuple):
 
 COMMON_RELEASE = Release("0.1.0", "v0.1.0", "7bc1ea39987a12aef37782d932227e7e9d1d7f34")
 RELEASES = {
-    "docx": (COMMON_RELEASE, Release("0.2.0", "blood-docx-v0.2.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"), Release("0.3.0", "blood-docx-v0.3.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e")),
+    "docx": (COMMON_RELEASE, Release("0.2.0", "blood-docx-v0.2.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"), Release("0.3.0", "blood-docx-v0.3.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"), Release("0.4.0", "blood-docx-v0.4.0", "d8fda8a93df65edf98c614ed256055cf80fd10f6")),
     "notify": (COMMON_RELEASE, Release("0.2.0", "blood-notify-v0.2.0", "6bdbb59d39cbdb483268d1ab0db795eb6c01b93a")),
-    "bui": (COMMON_RELEASE, Release("0.2.0", "blood-ui-v0.2.0", "866803f024ba3e89658de3b15fd9d285aa167860"), Release("0.3.0", "blood-ui-v0.3.0", "6bdbb59d39cbdb483268d1ab0db795eb6c01b93a"), Release("0.4.0", "blood-ui-v0.4.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e")),
-    "xlsx": (Release("0.1.0", "blood-xlsx-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"), Release("0.2.0", "blood-xlsx-v0.2.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e")),
+    "bui": (COMMON_RELEASE, Release("0.2.0", "blood-ui-v0.2.0", "866803f024ba3e89658de3b15fd9d285aa167860"), Release("0.3.0", "blood-ui-v0.3.0", "6bdbb59d39cbdb483268d1ab0db795eb6c01b93a"), Release("0.4.0", "blood-ui-v0.4.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"), Release("0.5.0", "blood-ui-v0.5.0", "d8fda8a93df65edf98c614ed256055cf80fd10f6")),
+    "xlsx": (Release("0.1.0", "blood-xlsx-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"), Release("0.2.0", "blood-xlsx-v0.2.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"), Release("0.3.0", "blood-xlsx-v0.3.0", "d8fda8a93df65edf98c614ed256055cf80fd10f6")),
     "tray": (Release("0.1.0", "blood-tray-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
     "clipboard": (Release("0.1.0", "blood-clipboard-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
     "gamepad": (Release("0.1.0", "blood-gamepad-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
-    "updater": (Release("0.1.0", "blood-updater-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
+    "updater": (Release("0.1.0", "blood-updater-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"), Release("0.2.0", "blood-updater-v0.2.0", "d8fda8a93df65edf98c614ed256055cf80fd10f6")),
     "sysinfo": (Release("0.1.0", "blood-sysinfo-v0.1.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"),),
     "shortcut": (Release("0.1.0", "blood-shortcut-v0.1.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"),),
     "capture": (Release("0.1.0", "blood-capture-v0.1.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"),),

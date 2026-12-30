@@ -203,8 +203,5 @@ jobs:
       - name: Exercise all four controls on both documentation sites
         run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery.py'
 
-      - name: Exercise new rich text, charts, visual looks and updater gallery
-        run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery_visual05.py'
-
-      - name: Exercise expanded UI gallery and variants
+      - name: Exercise all 54 gallery routes, including new rich text, charts, windows, updater and visual looks
         run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery_expanded.py'
