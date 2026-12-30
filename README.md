@@ -34,7 +34,9 @@
 
 ## Blood Workbench · Demo 0.2.0
 
-<p align="center"><a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.2.0"><img src="assets/workbench.svg" width="880" alt="Blood Workbench product illustration: fifteen native libraries, five practical labs"></a></p>
+<p align="center"><a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.2.0"><img src="assets/workbench.png" width="880" alt="Actual native Blood Workbench overview rendered by the Windows application"></a></p>
+
+[Package map and product illustration](assets/workbench.svg)
 
 **[Download Demo.exe for Windows x64](https://github.com/kirillsql1kaa11/blood-libs/releases/download/v0.2.0/Demo.exe)** · [Source and usage](mini-apps/workbench/README.md) · [Release notes](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.2.0)
 
