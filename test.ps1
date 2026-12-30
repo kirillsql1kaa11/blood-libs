@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $dir = New-Item -ItemType Directory "out/test-$([guid]::NewGuid())"
 function Invoke-DemoTest($flag,$expected) {
-    $p = Start-Process "$PWD/out/Demo.exe" -WorkingDirectory $dir.FullName -ArgumentList $flag -Wait -PassThru -WindowStyle Hidden
+    $p = Start-Process "$PWD/out/ClassicDemo.exe" -WorkingDirectory $dir.FullName -ArgumentList $flag -Wait -PassThru -WindowStyle Hidden
     if ($p.ExitCode -ne $expected) { throw "$flag returned $($p.ExitCode), expected $expected" }
 }
 Invoke-DemoTest '--test' 0
@@ -27,3 +27,52 @@ if ($Notify) {
     Invoke-DemoTest '--test-notify' 0
     Write-Output 'Shell_NotifyIconW PASS'
 }
+
+$workbench = "$PWD/out/Demo.exe"
+$wb = Start-Process $workbench -WorkingDirectory $dir.FullName -ArgumentList '--self-test' -Wait -PassThru -WindowStyle Hidden
+if ($wb.ExitCode -ne 0) { throw "Blood Workbench self-test returned $($wb.ExitCode)" }
+Write-Output 'Blood Workbench self-test PASS'
+function Invoke-WorkbenchTest($flag,$expected) {
+    $p = Start-Process $workbench -WorkingDirectory $dir.FullName -ArgumentList $flag -Wait -PassThru -WindowStyle Hidden
+    if ($p.ExitCode -ne $expected) { throw "Workbench $flag returned $($p.ExitCode), expected $expected" }
+}
+Invoke-WorkbenchTest '--export-reports' 0
+$wbDoc = Join-Path $dir.FullName 'Blood-Workbench-Report.docx'
+$wbBook = Join-Path $dir.FullName 'Blood-Workbench-Data.xlsx'
+$docHash = (Get-FileHash $wbDoc).Hash
+$bookHash = (Get-FileHash $wbBook).Hash
+Invoke-WorkbenchTest '--export-reports' 20
+if ((Get-FileHash $wbDoc).Hash -ne $docHash -or (Get-FileHash $wbBook).Hash -ne $bookHash) { throw 'Workbench modified an existing export' }
+function Read-ArchivePart($file, $entryName) {
+    $archive = [IO.Compression.ZipFile]::OpenRead($file)
+    try {
+        $entry = $archive.GetEntry($entryName)
+        if (!$entry) { throw "Missing $entryName in $file" }
+        $reader = [IO.StreamReader]::new($entry.Open())
+        try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $archive.Dispose() }
+}
+[xml]$word = Read-ArchivePart $wbDoc 'word/document.xml'
+if (!$word.InnerText.Contains('Edited and verified') -or !$word.InnerText.Contains('13 completed')) { throw 'Workbench DOCX edit missing' }
+[xml]$sheet = Read-ArchivePart $wbBook 'xl/worksheets/sheet1.xml'
+if ($sheet.GetElementsByTagName('f').InnerText -notcontains 'SUM(B4:B6)') { throw 'Workbench XLSX formula missing' }
+Write-Output 'Workbench Word + Excel export, edit, formula and no-clobber PASS'
+$previousWarp = $env:BLOOD_UI_FORCE_WARP
+try {
+    $env:BLOOD_UI_FORCE_WARP = '1'
+    Invoke-WorkbenchTest '--render-preview' 0
+    $preview = Join-Path $dir.FullName 'workbench-preview.png'
+    $bytes = [IO.File]::ReadAllBytes($preview)
+    if ($bytes.Length -lt 1000 -or $bytes.Length -gt 3000000 -or [BitConverter]::ToString($bytes,0,8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw 'Workbench native preview PNG invalid' }
+    Copy-Item $preview (Join-Path $PWD 'out/workbench-preview.png') -Force
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $value = [Convert]::ToBase64String($bytes)
+        $n = 0
+        for ($i=0; $i -lt $value.Length; $i+=2048) {
+            Write-Output ("WORKBENCH_NATIVE_PREVIEW:{0:D5}:{1}" -f $n,$value.Substring($i,[Math]::Min(2048,$value.Length-$i)))
+            $n++
+        }
+        Write-Output "WORKBENCH_NATIVE_PREVIEW_SHA256:$((Get-FileHash $preview).Hash.ToLowerInvariant())"
+    }
+    Write-Output 'Workbench native WARP preview PASS'
+} finally { $env:BLOOD_UI_FORCE_WARP = $previousWarp }

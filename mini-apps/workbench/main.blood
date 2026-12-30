@@ -1,0 +1,431 @@
+/// The visible Workbench. All nontrivial actions are initiated by the local user.
+/// This namespace shares only the public module entry points, not their data.
+namespace workbench
+
+@derive(Copy,Eq)
+priv enum Job { Documents, System, Gamepad, Graphic, Capture, Notify, Tray, Clipboard, Shortcut, Ipc, Geo, Update }
+@derive(Copy,Eq)
+priv enum Consent { None, Capture, Clipboard }
+@derive(Copy,Eq)
+priv enum Pending { Run(Job), RemoveTray }
+@derive(Copy,Eq)
+priv enum Msg { Page(u64), Action(Job), Deny, Allow, Theme, Clear, RemoveTray }
+
+priv struct Bench {
+    page:u64=0,
+    dark:bool=true,
+    owner:u64=0,
+    consent:Consent=.None, pending:Option<Pending> = .None,
+    // These are performed actions, not success counters. Each returned result is shown verbatim.
+    reports:Vec<str> = ["","","","","","","","","","","",""],
+    attempted:u64=0,
+    recent:str="Ready. Choose a tool to run it; nothing runs in the background.",
+    recent_name:str="SESSION READY"
+}
+
+priv fn title(job:Job)->str {
+    match job {
+        .Documents=>"Office documents",.System=>"System & displays",.Gamepad=>"Xbox controller",
+        .Graphic=>"GDI render",.Capture=>"Window capture",.Notify=>"Notification",.Tray=>"Tray icon",
+        .Clipboard=>"Clipboard",.Shortcut=>"Shortcut file",.Ipc=>"Local IPC",.Geo=>"Offline GeoIP",
+        .Update=>"Update verification"
+    }
+}
+
+priv fn jobs()->[Job;12] { [.Documents,.System,.Gamepad,.Graphic,.Capture,.Notify,.Tray,.Clipboard,.Shortcut,.Ipc,.Geo,.Update] }
+priv fn slot(job:Job)->u64 {
+    match job {
+        .Documents=>0,.System=>1,.Gamepad=>2,.Graphic=>3,.Capture=>4,.Notify=>5,.Tray=>6,.Clipboard=>7,
+        .Shortcut=>8,.Ipc=>9,.Geo=>10,.Update=>11
+    }
+}
+priv fn package_names(job:Job)->str {
+    match job {
+        .Documents=>"blood-docx  /  blood-xlsx",.System=>"blood-sysinfo  /  blood-display",.Gamepad=>"blood-gamepad",
+        .Graphic=>"blood-gdi",.Capture=>"blood-capture",.Notify=>"blood-notify",.Tray=>"blood-tray",
+        .Clipboard=>"blood-clipboard",.Shortcut=>"blood-shortcut",.Ipc=>"blood-ipc",.Geo=>"blood-geoip",.Update=>"blood-updater"
+    }
+}
+priv fn description(job:Job)->str {
+    match job {
+        .Documents=>"Create and verify an actual Word report and spreadsheet in the current folder.",
+        .System=>"Read a single local CPU, RAM, disk, battery and monitor snapshot.",
+        .Gamepad=>"Read the connected controller's buttons, sticks and triggers once. No vibration.",
+        .Graphic=>"Render a designed PNG with the Windows GDI API. Existing output stays unchanged.",
+        .Capture=>"Open an owned demonstration window. Capture only that preview after confirmation.",
+        .Notify=>"Send a native Windows notification. Delivery is controlled by Windows settings.",
+        .Tray=>"Show a private icon in the Windows notification area. Remove it here or close the app.",
+        .Clipboard=>"Replace the existing clipboard with fixed demo text, then verify only that text.",
+        .Shortcut=>"Create and inspect a shortcut pointing to this executable. Never launch it.",
+        .Ipc=>"Round-trip a local message with a short-lived peer of this executable.",
+        .Geo=>"Query example IP ranges from local sample data. No external lookup.",
+        .Update=>"Validate update metadata and verify a local payload without installing anything."
+    }
+}
+priv fn label(job:Job)->str {
+    match job {
+        .Documents=>"Export files",.System=>"Sample system",.Gamepad=>"Read controller",
+        .Graphic=>"Render PNG",.Capture=>"Open preview",.Notify=>"Show notice",.Tray=>"Show icon",
+        .Clipboard=>"Write sample text",.Shortcut=>"Create shortcut",.Ipc=>"Run IPC",.Geo=>"Query examples",.Update=>"Check fixture"
+    }
+}
+
+priv fn owner(mut s:Bench)->u64 needs { DesktopHost } {
+        let own=desktop_owner()
+        if own==0 {return 0}
+        if s.owner!=0 && s.owner!=own {return 0}
+        s.owner=own
+        own
+}
+
+priv fn record(mut s:Bench,job:Job,move result:str){
+    if s.reports[slot(job)]=="" {s.attempted+=1}
+    s.reports[slot(job)]=result.clone()
+    s.recent=move result
+    s.recent_name=title(job)
+}
+priv fn perform(mut s:Bench,job:Job) needs {DesktopHost,std.sys.Fs,sysinfo.Host,display.Host,std.sys.Clock,gamepad.XInput,gdi.Native,capture.Host,CapturePreview,notify.Shell,tray.Win32,clipboard.Win,std.sys.Process,shortcut.Native,std.sys.Random,ipc.LocalHost,updater.Digest} {
+    let out=match job {
+        .Documents=>document_demo(),
+        .System=>system_demo(),
+        .Gamepad=>gamepad_demo(),
+        .Graphic=>graphics_demo(),
+        .Capture=>capture_demo(owner(mut s),true),
+        .Notify=>notify_demo(owner(mut s)),
+        .Tray=>tray_demo(owner(mut s),true),
+        .Clipboard=>if owner(mut s)==0 {"Clipboard unavailable: make the Workbench window active."} else {clipboard_demo()},
+        .Shortcut=>shortcut_demo(),
+        .Ipc=>ipc_demo(),
+        .Geo=>geoip_demo(),
+        .Update=>updater_demo()
+    }
+    record(mut s,job,out)
+}
+
+priv fn update(mut s:Bench,move msg:Msg,move cmd:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match msg {
+        .Page(p)=>{if p<=5 {s.page=p};s.consent=.None}
+        .Theme=>s.dark=!s.dark
+        .Action(job)=>match job {
+            .Capture=>s.consent=.Capture
+            .Clipboard=>s.consent=.Clipboard
+            _=>s.pending=.Some(.Run(job))
+        }
+        .Deny=>s.consent=.None
+        .Allow=>{
+            let selected=s.consent
+            s.consent=.None
+            if selected==.Capture {s.pending=.Some(.Run(.Capture))}
+            if selected==.Clipboard {s.pending=.Some(.Run(.Clipboard))}
+        }
+        .Clear=>{s.recent="Session activity cleared. Saved output files are untouched.";s.recent_name="SESSION"}
+        .RemoveTray=>s.pending=.Some(.RemoveTray)
+    }
+    move cmd
+}
+priv fn ink(dark:bool)->ui.Color { ui.Color.from_rgb(if dark {0xf1eeef} else {0x251d20},1.0) }
+priv fn secondary(dark:bool)->ui.Color { ui.Color.from_rgb(if dark {0xb2a5ab} else {0x695a62},1.0) }
+priv fn accent(dark:bool)->ui.Color {ui.Color.from_rgb(if dark {0xf34862} else {0xb31837},1.0)}
+priv fn page_color(dark:bool)->ui.Color {ui.Color.from_rgb(if dark {0x151215} else {0xf7f3f5},1.0)}
+priv fn card_color(dark:bool)->ui.Color {ui.Color.from_rgb(if dark {0x211c21} else {0xffffff},1.0)}
+priv fn border(dark:bool)->ui.Color {ui.Color.from_rgb(if dark {0x3b3038} else {0xe4d9df},1.0)}
+priv fn text_style(mut v:ui.View<Msg>,color:ui.Color,size:f32,bold:bool)->ui.StyleId {
+    v.style(ui.Style{color:.Some(color),font:ui.Font.sized(size,if bold {ui.FACE_SEMIBOLD} else {ui.FACE_MEDIUM})})
+}
+priv fn words(mut v:ui.View<Msg>,key:str,body:str,color:ui.Color,size:f32,bold:bool) {
+    v.text_box(key,body,.Fill,.Hug,text_style(mut v,color,size,bold))
+}
+priv fn panel_style(mut v:ui.View<Msg>,dark:bool,pad:f32)->ui.StyleId {
+    v.style(ui.Style{bg:.Some(card_color(dark)),border:.Some(border(dark)),border_w:1.0,radius:12.0,pad:ui.Insets.all(pad),clip_children:true})
+}
+priv fn buttons(s:Bench)->bui.ControlSet {bui.ControlSet{dark:s.dark,density:.Regular,radius:7.0}}
+priv fn action_button(s:Bench,mut v:ui.View<Msg>,key:str,title:str,move msg:Msg) {
+    let a=accent(s.dark)
+    let id=v.scope_id().child(key)
+    let st=v.style(ui.Style{bg:.Some(a),color:.Some(ui.Color.from_rgb(0xffffffu32,1.0)),font:ui.Font.aligned(13.0,ui.FACE_SEMIBOLD,.Center),
+        radius:6.0,pad:ui.Insets.xy(14.0,8.0),hover_bg:.Some(ui.Color.over_srgb(a,ink(s.dark),0.16)),pressed_bg:.Some(ui.Color.over_srgb(a,page_color(s.dark),0.16)),focus_for:id})
+    v.button_box(key,title,.Hug,.Fixed(34.0),st,move msg)
+}
+
+priv fn nav(s:Bench,mut v:ui.View<Msg>){
+    let shell=v.open_col("nav",ui.Box{w:.Fixed(203.0),h:.Fill,gap:8.0,style:v.style(ui.Style{
+        bg:.Some(card_color(s.dark)),pad:ui.Insets.all(15.0),border:.Some(border(s.dark)),border_w:1.0})})
+    words(mut v,"brand","BLOOD",accent(s.dark),26.0,true)
+    words(mut v,"product","WORKBENCH",ink(s.dark),17.0,true)
+    words(mut v,"line","NATIVE / 15 MODULES",secondary(s.dark),11.0,true)
+    v.spacer("gap",.Fill,.Fixed(15.0))
+    let sections=["Overview","Documents","System & input","Desktop tools","Graphics","Integrations"]
+    for i in 0u64..6u64 {
+        let g=v.open_col_ix(i,ui.Box{w:.Fill,h:.Hug})
+        let active=s.page==i
+        let st=v.style(ui.Style{bg:.Some(if active {ui.Color.over_srgb(card_color(s.dark),accent(s.dark),0.17)} else {card_color(s.dark)}),
+            color:.Some(if active {accent(s.dark)} else {ink(s.dark)}),radius:6.0,pad:ui.Insets.xy(12.0,8.0),
+            hover_bg:.Some(ui.Color.over_srgb(card_color(s.dark),accent(s.dark),0.10)),
+            font:ui.Font.sized(13.5,ui.FACE_SEMIBOLD),focus_for:v.scope_id().child("go")})
+        v.button_box("go",sections[i],.Fill,.Fixed(38.0),st,.Page(i))
+        v.describe(if active {ui.SELECTED | ui.SELECTABLE} else {ui.SELECTABLE},"")
+        v.end(move g)
+    }
+    v.spacer("bottom",.Fill,.Fill)
+    words(mut v,"tracked","LOCAL WORKSPACE",accent(s.dark),11.0,true)
+    words(mut v,"policy","No background capture\nor automatic updates.",secondary(s.dark),11.5,false)
+    bui.button_variant(mut v,"theme",if s.dark {"Light theme"}else{"Dark theme"},.Outline,buttons(s),true,.Theme)
+    v.end(move shell)
+}
+priv fn heading(s:Bench,mut v:ui.View<Msg>){
+    let g=v.open_col("heading",ui.Box{w:.Fill,h:.Hug,gap:6.0})
+    let names=["Overview","Documents","System & input","Desktop tools","Graphics","Integrations"]
+    let subtitles=[
+        "A single Windows workspace for the Blood Libs collection.",
+        "Real Office files, generated and verified in the current folder.",
+        "On-demand local diagnostics and read-only input samples.",
+        "Native shell tools. Actions affect only your explicit request.",
+        "Generate an image in native GDI or capture an owned demonstration window.",
+        "Local interprocess messaging, offline IP ranges and verified update fixtures."
+    ]
+    words(mut v,"kicker","BLOOD LIBS   /   NATIVE TOOLKIT",accent(s.dark),11.0,true)
+    words(mut v,"name",names[s.page],ink(s.dark),30.0,true)
+    words(mut v,"sub",subtitles[s.page],secondary(s.dark),13.0,false)
+    v.end(move g)
+}
+priv fn summary(s:Bench,mut v:ui.View<Msg>,key:str,number:str,detail:str) {
+    let host=v.open_col(key,ui.Box{w:.Fill,h:.Hug,gap:5.0,style:panel_style(mut v,s.dark,15.0)})
+    words(mut v,"n",number,accent(s.dark),28.0,true)
+    words(mut v,"d",detail,secondary(s.dark),11.5,true)
+    v.end(move host)
+}
+priv fn tile(s:Bench,mut v:ui.View<Msg>,key:str,index:u64,title:str,modules:str,description:str) {
+    let host=v.open_col(key,ui.Box{w:.Fill,h:.Hug,gap:6.0,style:panel_style(mut v,s.dark,13.0)})
+    words(mut v,"title",title,ink(s.dark),15.0,true)
+    words(mut v,"packs",modules,accent(s.dark),11.0,true)
+    words(mut v,"desc",description,secondary(s.dark),12.0,false)
+    bui.button_variant(mut v,"visit","Open workspace  >",.Outline,buttons(s),true,.Page(index))
+    v.end(move host)
+}
+priv fn overview(s:Bench,mut v:ui.View<Msg>){
+    let totals=v.open_row("totals",ui.Box{w:.Fill,h:.Hug,gap:11.0})
+    summary(s,mut v,"packages","15","NATIVE LIBRARIES")
+    let used=s.attempted
+    summary(s,mut v,"runs","$used / 12","TOOLS RUN THIS SESSION")
+    summary(s,mut v,"mode","LOCAL","USER-INITIATED")
+    v.end(move totals)
+    words(mut v,"start","YOUR WORKSPACES",secondary(s.dark),11.0,true)
+    let row=v.open_row("row-1",ui.Box{w:.Fill,h:.Hug,gap:11.0})
+    tile(s,mut v,"doc",1,"Documents","DOCX / XLSX","Verified Office exports.")
+    tile(s,mut v,"sys",2,"System & input","SYSINFO / DISPLAY / GAMEPAD","Local hardware snapshots.")
+    v.end(move row)
+    let nxt=v.open_row("row-2",ui.Box{w:.Fill,h:.Hug,gap:11.0})
+    tile(s,mut v,"desktop",3,"Desktop","NOTIFY / TRAY / CLIPBOARD / SHORTCUT","Real Windows integrations.")
+    tile(s,mut v,"graphics",4,"Graphics","GDI / CAPTURE","Native rendering and own-window capture.")
+    v.end(move nxt)
+    tile(s,mut v,"integration",5,"Integrations","IPC / GEOIP / UPDATER","Local message, example lookups and update validation.")
+    let info=v.open_col("ui-demo",ui.Box{w:.Fill,h:.Hug,gap:6.0,style:panel_style(mut v,s.dark,13.0)})
+    words(mut v,"title","BLOOD UI 0.4  /  ALL NATIVE",accent(s.dark),11.0,true)
+    words(mut v,"description","The dashboard, themes, action feedback, variant buttons and modal confirmations use Blood UI.",ink(s.dark),13.0,false)
+    v.end(move info)
+}
+priv fn jobcard(s:Bench,mut v:ui.View<Msg>,job:Job) {
+    let g=v.open_col_ix(slot(job),ui.Box{w:.Fill,h:.Hug,gap:10.0,style:panel_style(mut v,s.dark,15.0)})
+    let top=v.open_row("heading",ui.Box{w:.Fill,h:.Hug,gap:8.0,align:.Center})
+    let l=v.open_col("details",ui.Box{w:.Fill,h:.Hug,gap:5.0})
+    words(mut v,"module",package_names(job),accent(s.dark),11.0,true)
+    words(mut v,"title",title(job),ink(s.dark),16.0,true)
+    words(mut v,"explain",description(job),secondary(s.dark),12.0,false)
+    v.end(move l)
+    let controls=v.open_col("controls",ui.Box{w:.Hug,h:.Hug,gap:6.0})
+    action_button(s,mut v,"run",label(job),.Action(job))
+    if job==.Tray {bui.button_variant(mut v,"remove","Remove icon",.Outline,buttons(s),true,.RemoveTray)}
+    v.end(move controls)
+    v.end(move top)
+    let report=s.reports[slot(job)]
+    if report!="" {
+        let log=v.open_col("result",ui.Box{w:.Fill,h:.Hug,gap:5.0,style:v.style(ui.Style{
+            pad:ui.Insets.all(9.0),radius:6.0,bg:.Some(page_color(s.dark))})})
+        words(mut v,"label","LAST RESULT",accent(s.dark),10.5,true)
+        words(mut v,"content",report,ink(s.dark),12.0,false)
+        v.describe_live_polite()
+        v.end(move log)
+    }
+    v.end(move g)
+}
+priv fn body(s:Bench,mut v:ui.View<Msg>) {
+    if s.page==0 {overview(s,mut v);return}
+    if s.page==1 {jobcard(s,mut v,.Documents)}
+    if s.page==2 {jobcard(s,mut v,.System);jobcard(s,mut v,.Gamepad)}
+    if s.page==3 {jobcard(s,mut v,.Notify);jobcard(s,mut v,.Tray);jobcard(s,mut v,.Clipboard);jobcard(s,mut v,.Shortcut)}
+    if s.page==4 {jobcard(s,mut v,.Graphic);jobcard(s,mut v,.Capture)}
+    if s.page==5 {jobcard(s,mut v,.Ipc);jobcard(s,mut v,.Geo);jobcard(s,mut v,.Update)}
+}
+priv fn recent(s:Bench,mut v:ui.View<Msg>){
+    let g=v.open_row("activity",ui.Box{w:.Fill,h:.Hug,gap:12.0,align:.Center,style:panel_style(mut v,s.dark,12.0)})
+    let content=v.open_col("log",ui.Box{w:.Fill,h:.Hug,gap:5.0})
+    words(mut v,"heading",s.recent_name,accent(s.dark),11.0,true)
+    // Keep the footer stable. Full tool results stay in their respective cards.
+    let first=std.text.split(s.recent,"\n")
+    words(mut v,"first",if first.len()>0 {first[0]} else {""},ink(s.dark),12.0,false)
+    v.end(move content)
+    bui.button_variant(mut v,"clear","Clear activity",.Quiet,buttons(s),true,.Clear)
+    v.end(move g)
+}
+
+priv fn draw(s:Bench,mut v:ui.View<Msg>){
+    let root=v.open_stack("workbench",ui.Box{w:.Fill,h:.Fill,style:v.style(ui.Style{bg:.Some(page_color(s.dark))})})
+    let layout=v.open_row("layout",ui.Box{w:.Fill,h:.Fill})
+    nav(s,mut v)
+    let content=v.open_col("content",ui.Box{w:.Fill,h:.Fill,gap:14.0,style:v.style(ui.Style{pad:ui.Insets.all(19.0)})})
+    heading(s,mut v)
+    v.scroll("scroll",ui.Box.fill(),|mut v|{
+        let p=v.open_col("page",ui.Box{w:.Fill,h:.Hug,gap:10.0})
+        body(s,mut v)
+        v.end(move p)
+    })
+    recent(s,mut v)
+    v.end(move content)
+    v.end(move layout)
+    // Confirm each privacy-sensitive action in the UI itself.
+    if s.consent!=.None {
+        let capturing=s.consent==.Capture
+        bui.modal(mut v,"confirm",true,if capturing {"Capture demonstration window?"} else {"Replace clipboard contents?"},.Center,s.dark,.Deny,|mut v|{
+            words(mut v,"warning",if capturing {
+                "This opens a dedicated demonstration window. Only its client area can be captured. Choose Capture or Cancel in that window. Existing PNGs are never replaced."
+            } else {
+                "This replaces the current clipboard with a fixed demonstration string. Previous text, files and images will no longer be on the clipboard. Workbench will not read your old clipboard contents."
+            },ink(s.dark),13.0,false)
+            v.row("choices",ui.Box{w:.Fill,h:.Hug,gap:9.0},|mut v|{
+                bui.button_variant(mut v,"cancel","Cancel",.Outline,buttons(s),true,.Deny)
+                bui.button_variant(mut v,"continue",if capturing {"Open preview"} else {"Replace clipboard"},.Destructive,buttons(s),true,.Allow)
+            })
+        })
+    }
+    v.end(move root)
+}
+
+priv fn check_entry(offline:bool)->u8 needs {std.sys.Process,std.sys.Random,ipc.LocalHost,updater.Digest,gdi.Native,capture.Host,CapturePreview,std.sys.Fs} {
+    if !test_documents() {return 10}
+    if !test_system() {return 11}
+    if offline {if !test_integration_offline() {return 12}}
+    else if !test_integration() {return 12}
+    if !test_graphics() {return 13}
+    if !test_desktop() {return 14}
+    verify_workspace_ui()
+}
+
+priv fn verify_workspace_ui()->u8 {
+    // Exercise real scene construction on all workspace pages and the confirmation routes.
+    let s=Bench{}
+    let headless=ui.Window.headless(.Dark)
+    let scene=ui.Scene.open<Msg>(512,1080.0,740.0)
+    scene.prefer(.Instant)
+    for i in 0u64..6u64 {
+        s.page=i
+        scene.invalidate()
+        let _=scene.step_with(s,mut headless,ui.OutlineText{},draw)
+        if scene.node_count()<10 {return 15}
+    }
+    let nav=ui.key("workbench").child("layout").child("nav")
+    scene.input_with(mut s,.Activate{id:nav.index(4).child("go")},draw,update)
+    if s.page!=4 || s.pending is .Some {return 16}
+    let _=scene.step_with(s,mut headless,ui.OutlineText{},draw)
+    let cards=ui.key("workbench").child("layout").child("content").child("scroll").child("page")
+    let capture=cards.index(slot(.Capture)).child("heading").child("controls").child("run")
+    if scene.rect_of(capture) is .None {return 17}
+    scene.input_with(mut s,.Activate{id:capture},draw,update)
+    if s.consent!=.Capture || s.pending is .Some {return 18}
+    // Cancel/allow are pure transitions; the test never calls a native capture or clipboard.
+    ui.dispatch_with(mut scene,mut s,.Deny,draw,update)
+    if s.consent!=.None || s.pending is .Some {return 19}
+    ui.dispatch_with(mut scene,mut s,.Action(.Clipboard),draw,update)
+    if s.consent!=.Clipboard || s.pending is .Some {return 22}
+    ui.dispatch_with(mut scene,mut s,.Allow,draw,update)
+    if !(s.pending is .Some(.Run(.Clipboard))) || s.consent!=.None {return 23}
+    s.pending=.None
+    ui.dispatch_with(mut scene,mut s,.Action(.Capture),draw,update)
+    ui.dispatch_with(mut scene,mut s,.Allow,draw,update)
+    if !(s.pending is .Some(.Run(.Capture))) {return 24}
+    let _=jobs()
+    0
+}
+
+/// Render the genuine native Workbench scene into an offscreen GPU target for the
+/// documentation image. This is NOT a desktop or screen capture.
+priv fn render_preview(path:str,page:u64)->bool needs {ui.WindowHost,std.sys.Fs} {
+    let sh=ui.Window.open(1080.0,740.0,"Blood Workbench / Documentation",.Dark,.Headless{scale:.Scale1x})
+    if !sh.is_open() {return false}
+    defer sh.close()
+    let scene=ui.Scene.open<Msg>(512,1080.0,740.0)
+    scene.prefer(.Instant)
+    let s=Bench{page}
+    let frame=scene.step_host_with(s,mut sh,draw)
+    let _=sh.present_offscreen(mut scene,frame,false)
+    let dims=sh.pixel_size()
+    if dims.w!=1080 || dims.h!=740 {return false}
+    let n=1080u64*740u64*4u64
+    let bgra=std.buf.filled<u8>(n,0)
+    let px:[u8]=std.buf.slice_u8_mut(mut bgra,0,n)
+    if sh.read_pixels(mut px)!=n {return false}
+    // Avoid publishing a blank/clear frame after a failed GPU submit. Convert BGRA8 to
+    // opaque RGBA8 and encode using Blood Capture without reading any screen pixels.
+    let rgba=Vec.with_capacity_u8(n)
+    let changes=0u64
+    let b=px[0];let g=px[1];let r=px[2]
+    for i in 0u64..(n/4) {
+        let k=i*4
+        if px[k]!=b || px[k+1]!=g || px[k+2]!=r {changes+=1}
+        rgba.push(px[k+2]);rgba.push(px[k+1]);rgba.push(px[k]);rgba.push(255)
+    }
+    if changes<1000 {return false}
+    let bytes=capture.png(capture.Frame{width:1080,height:740,rgba:move rgba}) ?? []
+    if bytes.is_empty() {return false}
+    demo_save_verified(path,bytes.view_of())
+}
+
+pub fn main()->u8 {
+    provide {std.sys.SystemEnv,std.sys.SystemFs,std.sys.SystemProcess,std.sys.SystemStdio,std.sys.Clock.Live,std.sys.Random.Live,ui.WindowHost,DesktopHost,tray.Win32,notify.Shell,sysinfo.Host,display.Host,gamepad.XInput,gdi.Native,capture.Host,CapturePreview,clipboard.Win,shortcut.Native,ipc.LocalHost,updater.Digest}{
+        let args=std.os.args()
+        if args.len()==1 && args[0]=="--self-test" {return check_entry(false)}
+        if args.len()==1 && args[0]=="--self-test-offline" {return check_entry(true)}
+        if args.len()==1 && args[0]=="--self-test-ui" {return verify_workspace_ui()}
+        if args.len()==2 && args[0]=="--ipc-peer" {return ipc_peer(args[1])}
+        if args.len()==1 && args[0]=="--render-preview" {return if render_preview("workbench-preview.png",0) {0} else {21}}
+        if args.len()==1 && args[0]=="--render-documents" {return if render_preview("workbench-documents.png",1) {0} else {21}}
+        if args.len()==1 && args[0]=="--export-reports" {
+            if !test_documents() {return 10}
+            let result=document_demo()
+            return if result.starts_with("Export verified:") {0} else {20}
+        }
+        if args.len()==3 && args[0]=="--geoip-file" {
+            let result=geoip_file(args[1],args[2])
+            std.sys.Stdio.eprintln(result)
+            return 0
+        }
+        if args.len()!=0 {return 2}
+        if std.os.target()!=.Windows {return 3}
+        let shell=ui.Window.open(1080.0,740.0,"Blood Workbench",.Dark,ui.SurfaceMode.Standard{})
+        if !shell.is_open() {return 4}
+        let _=shell.set_min_size(870.0,620.0)
+        let scene=ui.Scene.open<Msg>(512,1080.0,740.0)
+        let _=bui.sync_density(mut scene,shell)
+        let state=Bench{}
+        let events=std.buf.filled<ui.engine.HostEvent>(32u64,ui.engine.HostEvent{kind:0,mods:0,a:0,b:0,t_ns:0})
+        let text=ui.OutlineText{}
+        loop {
+            let frame=scene.step_host_with(state,mut shell,draw)
+            if !(frame is .Idle) || shell.has_pending_submit() {let _=shell.present(mut scene,frame,scene.wants_frame())}
+            let into:[ui.engine.HostEvent]=std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,32)
+            if !shell.poll_inputs_with(16,mut into,mut scene,mut state,text,draw,update) || scene.quit {break}
+            // The UI's pure update can only queue a job. Native services are called here
+            // on the owning event thread after an actual user activation.
+            if state.pending is .Some(pending) {
+                state.pending=.None
+                match pending {
+                    .Run(job)=>perform(mut state,job)
+                    .RemoveTray=>{let out=tray_demo(owner(mut state),false);record(mut state,.Tray,out)}
+                }
+                scene.invalidate()
+            }
+        }
+        desktop_cleanup(state.owner)
+        shell.close()
+        0
+    }
+}

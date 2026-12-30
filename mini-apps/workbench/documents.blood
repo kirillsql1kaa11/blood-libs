@@ -1,0 +1,127 @@
+namespace workbench
+
+const WORKBENCH_DOCX:str = "Blood-Workbench-Report.docx"
+const WORKBENCH_XLSX:str = "Blood-Workbench-Data.xlsx"
+const WORKBENCH_TITLE:str = "Blood Workbench | Sample project"
+const WORKBENCH_NOTE:str = "Illustrative data only - not live project metrics."
+
+// Create a formatted Word document, then open its real OOXML bytes and edit
+// the template and counts. Keep both revisions in memory, not on disk.
+fn demo_docx()->Vec<u8> fails { docx.Error } {
+ let d = docx.Document.new()?
+ d.header("BLOOD WORKBENCH     /     DOCUMENT LAB")?
+ d.heading(WORKBENCH_TITLE,1)?
+ d.rich_paragraph([
+  docx.Run { text:"Status: {{sta",style:docx.RunStyle { bold:true, font:"Calibri",half_points:26,color:"26384A" } },
+  docx.Run { text:"tus}}",style:docx.RunStyle { bold:true,color:"B32240",half_points:26 } }
+ ])?
+ d.paragraph(WORKBENCH_NOTE)
+ d.paragraph("This report was created, reopened and edited using Blood DOCX. Its companion workbook contains the same counts, an Excel formula and a chart.")
+ d.table(5,2,["Work state","Items","Complete","12 completed","In review","3","Draft","7 drafts","Total","22"],[])?
+ d.style_table(0,[3900u64,1800],docx.TableStyle { align:.Center,border:.Single,border_color:"BDC9D4",border_eighth_pt:6,top:100,bottom:100,left:140,right:140 })?
+ d.style_cell(0,0,0,docx.CellStyle { fill:"DCE6EE",vertical:.Center })?
+ d.style_cell(0,0,1,docx.CellStyle { fill:"DCE6EE",vertical:.Center })?
+ d.list(.Bullets,["Genuine Word OOXML document","Styled cells and character runs","Text replacement preserved unrelated formatting"])?
+ d.footer("Blood Workbench   /   Page ",true)?
+ d.section_break(.NextPage,docx.PageLayout { landscape:true,left:1440,right:1440 })?
+ d.heading("Appendix | How this example works",2)?
+ d.paragraph("The first section is portrait; this appendix is landscape. A DOCX reader supplies final field values, pagination and font rendering.")
+ d.paragraph("Open Blood-Workbench-Data.xlsx to inspect the formula, chart, filters and frozen rows.")
+ let initial = d.bytes()?
+ let edited = docx.Document.open(initial)?
+ let changed = edited.fill_template([docx.TemplateValue { key:"status", value:"Edited and verified" }])?
+ if changed != 1 || edited.replace_text("12 completed","13 completed") != 1 ||
+    edited.replace_text("7 drafts","6 drafts") != 1 { fail docx.Error.InvalidArgument }
+ edited.bytes()?
+}
+
+// Create a styled workbook, round-trip it and edit the example values.
+fn demo_xlsx()->Vec<u8> fails { xlsx.Error } {
+ let w = xlsx.Workbook.new("Project data")?
+ w.set_text(0,"A1",WORKBENCH_TITLE)?
+ w.merge_cells(0,"A1","B1")?
+ w.set_text(0,"A2",WORKBENCH_NOTE)?
+ w.merge_cells(0,"A2","B2")?
+ w.set_text(0,"A3","Work state")?; w.set_text(0,"B3","Items")?
+ w.set_text(0,"A4","Complete")?; w.set_number(0,"B4",12.0)?
+ w.set_text(0,"A5","In review")?; w.set_number(0,"B5",3.0)?
+ w.set_text(0,"A6","Draft")?; w.set_number(0,"B6",7.0)?
+ w.set_text(0,"A7","Total")?; w.set_formula(0,"B7","SUM(B4:B6)")?
+ let title = w.add_style(xlsx.CellStyle { font_name:"Calibri",size:16.0,bold:true,font_rgb:"FFFFFF",fill_rgb:"B32240" })?
+ let note = w.add_style(xlsx.CellStyle { font_name:"Calibri",size:10.0,italic:true,font_rgb:"5C6873" })?
+ let head = w.add_style(xlsx.CellStyle { bold:true,font_rgb:"26384A",fill_rgb:"DCE6EE",border_rgb:"BDC9D4" })?
+ let data = w.add_style(xlsx.CellStyle { font_rgb:"26384A",border_rgb:"DCE6EE",number_format:"0" })?
+ let total = w.add_style(xlsx.CellStyle { bold:true,font_rgb:"FFFFFF",fill_rgb:"26384A",number_format:"0" })?
+ w.set_style(0,"A1",title)?; w.set_style(0,"A2",note)?
+ w.set_style(0,"A3",head)?; w.set_style(0,"B3",head)?
+ for row in 4u64..7u64 { w.set_style(0,"A$row",data)?; w.set_style(0,"B$row",data)? }
+ w.set_style(0,"A7",total)?; w.set_style(0,"B7",total)?
+ w.set_column_width(0,1,55.0)?; w.set_column_width(0,2,14.0)?
+ w.set_row_height(0,1,30.0)?; w.set_row_height(0,2,22.0)?
+ w.freeze_panes(0,3,0)?; w.auto_filter(0,"A3","B6")?
+ let initial = w.bytes()?
+ let reopened = xlsx.Workbook.open(initial)?
+ reopened.set_number(0,"B4",13.0)?; reopened.set_number(0,"B6",6.0)?
+ reopened.add_chart(0,"D3",.Column,"Sample work states","A4","A6","B4","B6")?
+ reopened.bytes()?
+}
+
+fn demo_number(c:xlsx.Cell,n:f64)->bool {
+ match c { .Number { value } => (std.num.parse_f64(value) ?? -1.0)==n, _=>false }
+}
+fn verify_docs(doc:[u8],book:[u8])->bool {
+ let word_ok = try {
+  let d = docx.Document.open(doc)?
+  d.find_text(WORKBENCH_TITLE)==1 && d.find_text("Edited and verified")==1 &&
+  d.find_text("13 completed")==1 && d.find_text("6 drafts")==1 &&
+  d.find_text("{{status}}")==0 && d.find_text("12 completed")==0 &&
+  d.find_text("Appendix | How this example works")==1
+ } catch { _=>false }
+ if !word_ok { return false }
+ try {
+  let w = xlsx.Workbook.open(book)?
+  w.sheet_count()==1 && w.sheet_name(0)?=="Project data" &&
+  w.cell(0,"A1")?==xlsx.Cell.Text { value:WORKBENCH_TITLE } &&
+  demo_number(w.cell(0,"B4")?,13.0) &&
+  demo_number(w.cell(0,"B5")?,3.0) &&
+  demo_number(w.cell(0,"B6")?,6.0) &&
+  w.cell(0,"B7")?==xlsx.Cell.Formula { expression:"SUM(B4:B6)" }
+ } catch { _=>false }
+}
+
+pub fn test_documents()->bool {
+ let doc = demo_docx() ?? return false
+ let book = demo_xlsx() ?? return false
+ verify_docs(doc,book)
+}
+
+fn demo_save_new(path:str,bytes:[u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+ let fd = std.sys.Fs.open(path,.CreateNew)?
+ let outcome = try std.sys.Fs.write_all(fd,bytes)
+ std.sys.Fs.close(move fd)?
+ match move outcome { .Ok(_) => (), .Err(e) => fail move e }
+}
+fn demo_exists(path:str)->Option<bool> needs { std.sys.Fs } {
+ let b = std.sys.Fs.exists(path) ?? return .None; .Some(b)
+}
+fn demo_save_verified(path:str,bytes:[u8])->bool needs { std.sys.Fs } {
+ try {
+  demo_save_new(path,bytes)?
+  let found = std.sys.Fs.read_regular_bounded_nofollow(path,33554432)?
+  std.bytes.eq(found,bytes)
+ } catch { _=>false }
+}
+
+/// Explicit button action. No existing filename is ever overwritten; generation
+/// and round-trip checks happen before the first write.
+pub fn document_demo()->str needs { std.sys.Fs } {
+ let .Some(has_doc) = demo_exists(WORKBENCH_DOCX) else { return "Cannot check DOCX output path; no files written." }
+ let .Some(has_book) = demo_exists(WORKBENCH_XLSX) else { return "Cannot check XLSX output path; no files written." }
+ if has_doc || has_book { return "Demo output already exists. Neither file overwritten. Move the old output to export again." }
+ let doc = demo_docx() ?? return "DOCX generation failed; no files written."
+ let book = demo_xlsx() ?? return "XLSX generation failed; no files written."
+ if !verify_docs(doc,book) { return "Round-trip verification failed; no files written." }
+ if !demo_save_verified(WORKBENCH_DOCX,doc) { return "DOCX write/verify failed; XLSX was not attempted. No existing file overwritten." }
+ if !demo_save_verified(WORKBENCH_XLSX,book) { return "DOCX saved and verified. XLSX write/verify failed. No existing file overwritten." }
+ "Export verified: Blood-Workbench-Report.docx + Blood-Workbench-Data.xlsx in the current folder."
+}

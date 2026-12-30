@@ -6,6 +6,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "https://github.com/kirillsql1kaa11/blood-libs"
 RU = {
+    "Blood Workbench: a native Windows x64 demo combining all fifteen independently versioned packages in one application.": "Blood Workbench: нативное демо Windows x64, объединяющее все пятнадцать независимо версионируемых пакетов в одном приложении.",
+    "Real Word and Excel exports, on-demand diagnostics and desktop tools, native graphics, local IPC and clearly labeled offline GeoIP and update examples.": "Настоящий экспорт Word и Excel, диагностика по запросу, инструменты рабочего стола, нативная графика, локальный IPC и явно обозначенные офлайн-примеры GeoIP и обновлений.",
+    "A noninteractive integrated self-test, native offscreen preview rendering, and explicit consent for own-window capture and clipboard replacement.": "Неинтерактивная интеграционная проверка, нативный внеэкранный рендер предпросмотра, явное подтверждение снимка своего окна и замены буфера обмена.",
+    "The default Demo.exe is Workbench; the original sample remains available as ClassicDemo.exe when built from source and in its original release.": "По умолчанию Demo.exe запускает Workbench; прежний пример доступен как ClassicDemo.exe при сборке из исходников и в первоначальном релизе.",
     "Bounded Windows GDI offscreen rendering of lines, rectangles, ellipses and text into caller-owned RGBA pixels; no desktop or window access.": "Ограниченное внеэкранное GDI-рисование линий, прямоугольников, эллипсов и текста в RGBA-буфер; без доступа к рабочему столу или окнам.",
     "Capability-free offline MaxMind-compatible MMDB reader for caller-supplied databases, IPv4/IPv6 lookup and optional region, city and coordinate data; no network lookups.": "Офлайн-чтение переданных MMDB-баз без capabilities, IPv4/IPv6-поиск и опциональные данные региона, города и координат; без сетевых запросов.",
     'Native editable grids with virtual rows, tree navigation, date ranges, time picker, input masks and validation.': 'Редактируемые виртуальные таблицы, дерево, диапазоны дат, выбор времени, маски и валидация.',

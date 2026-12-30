@@ -19,6 +19,18 @@ Notable changes to the Blood Libs workspace are listed here.
 
 - Restyled the documentation site with a dark, red-accented, monospaced visual language inspired by Blood.
 
+## [0.2.0] - 2026-12-30
+
+### Added
+
+- Blood Workbench: a native Windows x64 demo combining all fifteen independently versioned packages in one application.
+- Real Word and Excel exports, on-demand diagnostics and desktop tools, native graphics, local IPC and clearly labeled offline GeoIP and update examples.
+- A noninteractive integrated self-test, native offscreen preview rendering, and explicit consent for own-window capture and clipboard replacement.
+
+### Changed
+
+- The default Demo.exe is Workbench; the original sample remains available as ClassicDemo.exe when built from source and in its original release.
+
 ## [blood-ui-v0.4.0] - 2026-12-30
 
 ### Added
@@ -164,7 +176,8 @@ Notable changes to the Blood Libs workspace are listed here.
 - A Windows desktop demo that combines the three packages: switch themes, export a report, and send a notification.
 - PowerShell scripts to build the workspace and test DOCX output, overwrite protection, and (optionally) Windows notification registration.
 
-[Unreleased]: https://github.com/kirillsql1kaa11/blood-libs/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/kirillsql1kaa11/blood-libs/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.2.0
 [blood-ui-v0.4.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.4.0
 [blood-docx-v0.3.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-docx-v0.3.0
 [blood-xlsx-v0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-xlsx-v0.2.0

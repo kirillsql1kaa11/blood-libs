@@ -1,0 +1,130 @@
+namespace workbench
+
+/// Native HWND is NOT ui.Window.host_handle(); this returns only a window
+/// activated by the calling UI thread. Workbench is a single-window app.
+pub extern service DesktopHost {
+    @target(os:"windows") fn active() -> u64 = "GetActiveWindow"
+    @target(os:"windows") fn clipboard_owner() -> u64 = "GetClipboardOwner"
+}
+
+priv const TRAY_ID:u16=0x4511
+priv const NOTICE_ID:u32=0x4512
+priv const CLIP_SAMPLE:str="Blood Workbench | Unicode demo: Привет!"
+priv const LINK_NAME:str="Blood-Workbench-demo.lnk"
+priv const DISPLAY_TITLE:str="Blood Workbench"
+
+pub fn desktop_owner() -> u64 needs { DesktopHost } {
+    if !(std.os.target() is .Windows) { return 0u64 }
+    DesktopHost.active()
+}
+
+/// The caller must pass the window owned by the Workbench UI thread.
+/// Native toast registration is intentionally not implicit; use the supported
+/// legacy Shell balloon, without spoofing a different application's AUMID.
+pub fn notify_demo(own:u64) -> str needs { notify.Shell } {
+    if !(std.os.target() is .Windows) || own==0u64 { return "Notification unavailable: a live Workbench window is required." }
+    try {
+        notify.show(own,NOTICE_ID,DISPLAY_TITLE,"Blood Notify: demonstration notification.",.Info)?
+        "Notification: Windows accepted the tray balloon. Visibility depends on system notification settings."
+    } catch { _ => "Notification: Windows rejected the balloon." }
+}
+
+/// Both IDs are private to the Workbench window, never a global shell icon.
+pub fn tray_demo(own:u64,show:bool) -> str needs { tray.Win32 } {
+    if !(std.os.target() is .Windows) || own==0u64 { return "Tray unavailable: a live Workbench window is required." }
+    let key=tray.Icon {hwnd:own,id:TRAY_ID}
+    if !show {
+        return try {
+            tray.remove(key)?
+            "Tray: removed the Workbench icon."
+        } catch { _ => "Tray: already absent, or Shell declined removal." }
+    }
+    try {
+        let icon=tray.default_icon()?
+        // Clicking Show again must not create another icon.
+        let added=try { tray.add(key,icon,"Blood Workbench — demo icon")?; true } catch { _ => false }
+        if !added { tray.update(key,icon,"Blood Workbench — demo icon")? }
+        "Tray: Windows accepted the Workbench icon (possibly in overflow). Close the app or click Remove to remove it."
+    } catch { _ => "Tray: Windows could not add or update the icon." }
+}
+
+pub fn desktop_cleanup(own:u64) needs { tray.Win32,notify.Shell } {
+    if !(std.os.target() is .Windows) || own==0u64 { return }
+    let _=try { tray.remove(tray.Icon {hwnd:own,id:TRAY_ID})?;true } catch { _ => false }
+    let _=notify.remove(own,NOTICE_ID)
+}
+
+/// Verify only our recently-written text, never pre-existing clipboard contents.
+/// Open the clipboard BEFORE testing its owner, so another process cannot
+/// replace its data between that check and the read. No output contains
+/// clipboard bytes; only the fixed expected demonstration is compared.
+priv fn verify_own_clip(own:u64) -> bool needs { DesktopHost,clipboard.Win } {
+    if clipboard.Win.open(own)==0 { return false }
+    defer { let _=clipboard.Win.close() }
+    if DesktopHost.clipboard_owner()!=own { return false }
+    let handle=clipboard.Win.get(13u32) // CF_UNICODETEXT
+    if handle==0u64 { return false }
+    let expected=clipboard.encode_text(CLIP_SAMPLE) ?? []
+    if expected.is_empty() || clipboard.Win.size(handle)<expected.len() { return false }
+    let ptr=clipboard.Win.lock(handle)
+    if ptr==0u64 { return false }
+    let bytes=Vec.filled<u8>(expected.len(),0)
+    let _=clipboard.Win.copy_out(mut bytes,ptr,expected.len())
+    let _=clipboard.Win.unlock(handle)
+    let decoded=clipboard.decode_text(bytes.view_of()) ?? ""
+    decoded==CLIP_SAMPLE
+}
+
+/// Only invoke from the explicit "copy test (replaces clipboard)" action.
+pub fn clipboard_demo() -> str needs { DesktopHost,clipboard.Win } {
+    if !(std.os.target() is .Windows) { return "Clipboard demo is Windows-only." }
+    let own=desktop_owner()
+    if own==0u64 { return "Clipboard not changed: a live Workbench window is required." }
+    let written=try { clipboard.write_text(own,CLIP_SAMPLE)?; true } catch { _ => false }
+    if !written { return "Clipboard write failed; Windows may already have cleared the old contents. Nothing was read." }
+    if !verify_own_clip(own) { return "Clipboard replaced with demo text; read-back could not be verified (ownership or access changed)." }
+    "Clipboard replaced with fixed demo text and verified Unicode read-back: Blood Workbench | Unicode demo: Привет!"
+}
+
+priv fn shortcut_spec(path:str) -> shortcut.Shortcut {
+    shortcut.Shortcut {target:path.clone(),description:"Blood Workbench demo shortcut"}
+}
+
+/// Only create a local .lnk next to where Workbench was started, exclusively.
+/// No startup folder lookup, no registry, no execution or argument injection.
+pub fn shortcut_demo() -> str needs { std.sys.Fs,std.sys.Process,shortcut.Native } {
+    if !(std.os.target() is .Windows) { return "Shortcut demo is Windows-only." }
+    let exe=std.sys.Process.self_path() ?? ""
+    if exe.is_empty() { return "Shortcut not created: cannot identify the running executable." }
+    let spec=shortcut_spec(exe)
+    let saved=try { shortcut.save_new(LINK_NAME,spec)?; true } catch { _ => false }
+    if !saved { return "Shortcut creation did not complete: output already exists, or Windows refused it. A write failure may leave a new partial file; existing files are never overwritten." }
+    let read_ok=try {
+        let result=shortcut.read(LINK_NAME)?
+        std.text.ascii_lower_str(result.target)==std.text.ascii_lower_str(exe) && result.argument_line==""
+    } catch { _ => false }
+    if read_ok { "Created Blood-Workbench-demo.lnk in the current folder and verified its target. Nothing was launched." }
+    else { "Created Blood-Workbench-demo.lnk in the current folder; independent target verification was unavailable. Nothing was launched." }
+}
+
+/// Pure format/identity checks for --self-test. Never touches the clipboard,
+/// desktop notifications or filesystem.
+pub fn test_desktop() -> bool {
+    if TRAY_ID.to_u32()==NOTICE_ID || DISPLAY_TITLE.is_empty() { return false }
+    let choice=[tray.item(1,"Show",true,false),.Separator,tray.item(2,"Remove",true,false)]
+    let menu_ok=try { tray.validate_menu(choice)?; true } catch { _ => false }
+    let key=tray.Icon {hwnd:1,id:TRAY_ID}
+    if !menu_ok || !(tray.event(key,tray.CALLBACK,(TRAY_ID.to_u64()<<16)|0x007B) is .Some(.ContextMenu)) {return false}
+    let encoded=clipboard.encode_text(CLIP_SAMPLE) ?? []
+    let decoded=clipboard.decode_text(encoded.view_of()) ?? ""
+    if decoded!=CLIP_SAMPLE { return false }
+    let n=notify.Notice {app_id:"Blood.Workbench",title:DISPLAY_TITLE,body:"Test & verify"}
+    let xml=notify.windows_xml(n) ?? ""
+    if !xml.contains("Test &amp; verify") { return false }
+    try {
+        let spec=shortcut_spec("C:\\Demo\\Blood Workbench.exe")
+        let bytes=shortcut.encode(spec)?
+        let decoded=shortcut.decode(bytes.view_of())?
+        decoded.target==spec.target && decoded.description==spec.description && decoded.argument_line=="" && !decoded.directory
+    } catch { _ => false }
+}

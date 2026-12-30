@@ -1,0 +1,110 @@
+namespace workbench
+
+priv fn system_arch(a:sysinfo.Architecture)->str {
+ match a {.X86=>"x86",.X64=>"x64",.Arm=>"ARM",.Arm64=>"ARM64",.RiscV64=>"RISC-V 64",.Other=>"unknown architecture"}
+}
+priv fn system_os()->str {match std.os.target(){.Windows=>"Windows",.Linux=>"Linux",.MacOs=>"macOS",.Wasm=>"WebAssembly"}}
+
+/// Avoid giant byte counts (and float conversions of byte capacities).
+priv fn system_gib(bytes:u64)->str {
+ let unit=1073741824u64
+ let whole=bytes/unit;let digit=(bytes%unit)*10/unit
+ "${whole}.${digit} GiB"
+}
+priv fn system_capacity(c:Option<sysinfo.Capacity>)->str {
+ if c is .Some(v) {return "${system_gib(v.available_bytes)} / ${system_gib(v.total_bytes)} free"}
+ "unavailable"
+}
+priv fn system_battery(p:Option<sysinfo.Battery>)->str {
+ if p is .Some(b) {
+  if !b.present {return "not installed"}
+  let level=if b.percent is .Some(percent) {"${percent}%"} else {"charge unknown"}
+  let supply=match b.charging {.Some(true)=>"charging",_=>match b.on_ac {.Some(true)=>"mains power",.Some(false)=>"on battery",_=>"power source unknown"}}
+  return "${level}, ${supply}"
+ }
+ "unavailable"
+}
+priv fn system_displays(items:[display.Monitor])->str {
+ if items.len()==0 {return "no active desktop display"}
+ let primary=display.primary(items) ?? items[0]
+ let resolution=if primary.mode is .Some(mode) {
+  let hz=if mode.refresh_hz is .Some(h) {" @ ${h} Hz"} else {""}
+  "${mode.width_px} x ${mode.height_px}${hz}"
+ } else {"physical mode unknown"}
+ let scale=if primary.scale_percent is .Some(s) {", ${s}% scale"} else {""}
+ "${items.len()} screen(s), ${resolution}${scale}"
+}
+priv fn system_load(first:sysinfo.Cpu,second:sysinfo.Cpu)->str {
+ if first.time is .Some(a) {
+  if second.time is .Some(b) {
+   if sysinfo.busy_percent(a,b) is .Some(p) {return "${p.round().to_u32()}% busy"}
+  }
+ }
+ "load unavailable"
+}
+
+/// Sample only after the user requests the System page/Refresh. The single UI pause is 150 ms.
+/// No telemetry, identifiers, display changes, enumeration of processes or hardware handles.
+pub fn system_demo()->str needs {sysinfo.Host,display.Host,std.sys.Clock} {
+  let first=sysinfo.snapshot()
+  let displays=match try display.monitors() {
+   .Ok(items)=>system_displays(items.view_of()),
+   .Err(.UnsupportedPlatform)=>"monitor API requires Windows",
+   .Err(_)=>"desktop display query unavailable"
+  }
+  std.time.sleep(std.time.millis(150))
+  let now=sysinfo.snapshot()
+  let threads=if now.cpu.logical_threads is .Some(n) {"${n} logical CPUs"} else {"CPU count unknown"}
+  "${system_os()} / ${system_arch(now.cpu.architecture)}\nCPU: ${threads}, ${system_load(first.cpu,now.cpu)}\nRAM: ${system_capacity(now.memory)}\nCurrent volume: ${system_capacity(now.storage)}\nBattery: ${system_battery(now.battery)}\nDisplay: ${displays}"
+}
+
+priv fn system_button_names(s:gamepad.State)->str {
+ let buttons:[gamepad.Button;14]=[.A,.B,.X,.Y,.DpadUp,.DpadDown,.DpadLeft,.DpadRight,.Start,.Back,.LeftShoulder,.RightShoulder,.LeftStick,.RightStick]
+ let labels:[str;14]=["A","B","X","Y","Up","Down","Left","Right","Start","Back","LB","RB","LS","RS"]
+ let names:Vec<str>=[]
+ for i in 0u64..14u64 {if s.down(buttons[i]) {names.push(labels[i].clone())}}
+ if names.len()==0 {return "none"}
+ std.text.join(names,", ")
+}
+priv fn system_axis(v:f32)->i32 {(v*100.0).round().to_i32()}
+priv fn system_pad_state(s:gamepad.State)->str {
+ "Buttons: ${system_button_names(s)}\nLeft stick: ${system_axis(s.left.x)}%, ${system_axis(s.left.y)}%\nRight stick: ${system_axis(s.right.x)}%, ${system_axis(s.right.y)}%\nTriggers: LT ${system_axis(s.left_trigger)}% / RT ${system_axis(s.right_trigger)}%"
+}
+
+/// One read-only snapshot of all XInput slots, detailing the first connected controller.
+/// It never vibrates, subscribes to global input or keeps a controller history.
+pub fn gamepad_demo()->str needs {gamepad.XInput} {
+ if std.os.target()!=.Windows {return "Gamepad: native XInput requires Windows"}
+  let connected=0u32;let unreadable=0u32;let first_slot=0u32;let first:Option<gamepad.State>=.None
+  for i in 0u32..4u32 {
+   if gamepad.Slot.from_index(i) is .Some(slot) {
+    match try gamepad.poll(slot,gamepad.DeadZones{}) {
+     .Ok(.Some(s))=>{connected+=1;if first.is_none() {first=.Some(s);first_slot=i+1}},
+     .Ok(.None)=>(),
+     .Err(_)=>{unreadable+=1}
+    }
+   }
+  }
+  if first is .Some(state) {return "XInput: ${connected} connected / ${unreadable} unavailable\nShowing slot ${first_slot} of 4\n${system_pad_state(state)}"}
+  if unreadable!=0 {return "XInput: no readable controller (${unreadable} slot errors)\nConnect an Xbox-compatible controller and refresh."}
+  "XInput: no controller connected\nConnect an Xbox-compatible controller and refresh."
+}
+
+/// Deterministic: not dependent on a window station, physical monitor or controller.
+pub fn test_system()->bool {
+ let m:sysinfo.Capacity=sysinfo.Capacity{total_bytes:17179869184,available_bytes:1073741824}
+ if system_gib(1610612736)!="1.5 GiB" || system_capacity(.Some(m))!="1.0 GiB / 16.0 GiB free" || system_capacity(.None)!="unavailable" {return false}
+ if system_battery(.Some(sysinfo.Battery{present:false,percent:.None,charging:.None,on_ac:.None}))!="not installed" {return false}
+ let a=sysinfo.Cpu{architecture:.X64,logical_threads:.Some(8),time:.Some(sysinfo.CpuTime{total:100,idle:10})}
+ let b=sysinfo.Cpu{architecture:.X64,logical_threads:.Some(8),time:.Some(sysinfo.CpuTime{total:200,idle:60})}
+ if system_load(a,b)!="50% busy" || system_load(a,a)!="load unavailable" {return false}
+ let small=display.Rect{left:-1280,top:0,right:0,bottom:720}
+ let large=display.Rect{left:0,top:0,right:1920,bottom:1080}
+ let layout:[display.Monitor;2]=[display.Monitor{bounds:small,work_area:small,primary:false,mode:.None,scale_percent:.None},display.Monitor{bounds:large,work_area:large,primary:true,mode:.Some(display.Mode{width_px:1920,height_px:1080,refresh_hz:.Some(144),orientation:.Some(.Deg0),bits_per_pixel:.Some(32)}),scale_percent:.Some(150)}]
+ if system_displays(layout)!="2 screen(s), 1920 x 1080 @ 144 Hz, 150% scale" || system_displays([])!="no active desktop display" {return false}
+ let state=gamepad.normalize(gamepad.Raw{buttons:0x1001,left_trigger:255},gamepad.DeadZones{})
+ let report=system_pad_state(state)
+ report.contains("Buttons: A, Up") && report.contains("LT 100% / RT 0%")
+}
+
+test "workbench system and controller report formatting uses real typed APIs" {assert test_system()}

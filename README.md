@@ -3,10 +3,10 @@
   <h1>Blood Libs</h1>
   <p>Create Word and Excel documents, build desktop interfaces, integrate with Windows and update applications in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
   <p><a href="https://kirillsql1kaa11.github.io/blood-libs/">Documentation (RU)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/en/">Documentation (EN)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/gallery/">UI gallery</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/benchmarks/">Benchmarks</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/changelog/">Changelog</a> · <a href="CONTRIBUTING.md">Contributing · Участие</a> · <a href="CHANGELOG.md">Change log source</a></p>
+  <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/v0.2.0/Demo.exe"><img src="https://img.shields.io/badge/Workbench_0.2.0-Windows_x64-e32948?style=for-the-badge" alt="Download Blood Workbench 0.2.0 for Windows x64"></a>
   <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.4.0/Demo.exe"><img src="https://img.shields.io/badge/UI_showcase-0.4.0-e32948?style=for-the-badge" alt="Download UI showcase 0.4.0 for Windows x64"></a>
-  <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/v0.1.0/Demo.exe"><img src="https://img.shields.io/badge/Classic_demo-Windows_x64-24242e?style=for-the-badge" alt="Download the classic Windows x64 demo"></a>
   <p>
-    <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-24242e" alt="Release v0.1.0"></a>
+    <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/demo-v0.2.0-24242e" alt="Demo release v0.2.0"></a>
     <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.4.0"><img src="https://img.shields.io/badge/blood--ui-v0.4.0-e32948" alt="Blood UI v0.4.0"></a>
     <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="https://img.shields.io/badge/Blood-0.0.25-e32948" alt="Tested with Blood 0.0.25"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-18745b" alt="MIT license"></a>
@@ -32,18 +32,15 @@
 | <img src="docs/assets/packages/gdi.svg" alt="" width="24" height="24" align="absmiddle"> [blood-gdi](blood-gdi) | `gdi` | 0.1.0 | Render lines, shapes and text to an owned offscreen RGBA bitmap using Windows GDI. |
 | <img src="docs/assets/packages/geoip.svg" alt="" width="24" height="24" align="absmiddle"> [blood-geoip](blood-geoip) | `geoip` | 0.1.0 | Look up a provided public IP in caller-supplied MMDB data, offline. |
 
-## Try the original desktop demo
+## Blood Workbench · Demo 0.2.0
 
-<p align="center">
-  <img src="assets/themes.gif" width="442" alt="The Blood Libs demo switching between dark and light themes">
-</p>
-<p align="center"><a href="assets/dark.jpg">Dark screenshot</a> · <a href="assets/light.jpg">Light screenshot</a> · <a href="examples/main.blood">Demo source</a></p>
+<p align="center"><a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.2.0"><img src="assets/workbench.svg" width="880" alt="Blood Workbench product illustration: fifteen native libraries, five practical labs"></a></p>
 
-[Download Demo.exe](https://github.com/kirillsql1kaa11/blood-libs/releases/download/v0.1.0/Demo.exe) to a writable folder on Windows x64 with Direct3D 12. The demo runs locally without Word or a Blood installation. Its interface is in Russian.
+**[Download Demo.exe for Windows x64](https://github.com/kirillsql1kaa11/blood-libs/releases/download/v0.2.0/Demo.exe)** · [Source and usage](mini-apps/workbench/README.md) · [Release notes](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.2.0)
 
-1. Switch the theme with **Тёмная тема** and turn Windows notifications on or off with **Уведомления Windows**.
-2. Click **Создать DOCX** to create `blood-report.docx` in the working directory.
-3. Open the file to see the heading and edited text. To run the demo again, rename the file first. The demo never overwrites it.
+The new native demo brings all fifteen libraries together: create actual Word and Excel files, inspect system and display information, read controller state, work with the tray and notifications, render a PNG, capture an explicitly confirmed own preview, exchange a message with an actual child process, and verify offline GeoIP and update examples. The clipboard action explicitly warns that it replaces the current contents. Outputs are local and never overwrite existing files; captures, clipboard writes and IPC run only on request. The app does not download or install any update.
+
+Run from a writable folder on Windows x64 with Direct3D 12; no Blood installation is required. The original [v0.1.0 sample](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.1.0) and its [screenshots](assets/dark.jpg) remain available for comparison. The previous UI showcase is still distributed under the UI package release.
 
 ## Native UI showcase
 

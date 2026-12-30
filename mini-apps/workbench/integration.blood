@@ -1,0 +1,104 @@
+namespace workbench
+
+// No use of arbitrary processes, shell commands, network, update downloads or auto-execution.
+// This child accepts only the Workbench's UUID endpoint and one fixed inert message.
+fn wb_ipc_name(name:str)->bool {
+ if name.len()!=39 || !name.starts_with("wb-") || !ipc.valid_name(name) { return false }
+ let value=std.text.from_utf8_slice(name[3..name.len()]) ?? return false
+ let id=std.Uuid.parse(value) ?? return false; id.version()==4 && id.text()==value
+}
+fn wb_message(name:str)->ipc.Message { ipc.Message.Text { value:"Blood Workbench fixture ping $name" } }
+pub fn ipc_peer(name:str)->u8 needs { ipc.LocalHost } {
+ if !wb_ipc_name(name) { return 64 }
+  let received=ipc.receive_once(name,3500) ?? return 3
+  if received==wb_message(name) { 0 } else { 4 }
+}
+fn ipc_ping()->str needs { std.sys.Process,std.sys.Random,ipc.LocalHost } {
+  let id=std.Uuid.v4() ?? return "IPC failed: secure endpoint name unavailable."
+  let name="wb-${id.text()}"
+  let exe=std.sys.Process.self_path() ?? return "IPC failed: cannot resolve this executable."
+  let cmd=std.sys.command(exe); cmd.args=["--ipc-peer",name.clone()]; cmd.timeout_ns=7000000000
+  let child=std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped()) ?? return "IPC failed: cannot start the Workbench peer."
+  child.close_stdin()
+  let sent=try { ipc.send(name,wb_message(name),3500)?; true } catch { _=>false }
+  if !sent { std.sys.IoChild.abort(move child); return "IPC unavailable: no peer receipt (timeout, access or transport error). No delivery claimed." }
+  let exit=child.wait_within(2500000000) ?? .None
+  if exit is .None { std.sys.IoChild.abort(move child); return "IPC failed: the Workbench peer did not exit within its deadline." }
+  let done=std.sys.IoChild.close_exit(move child) ?? .Unknown
+  match done { .Code { code:0 } => "IPC OK: real Workbench child accepted and verified the framed message; peer exited successfully.", _ => "IPC failed: own child rejected the fixture or returned an error." }
+}
+pub fn ipc_demo()->str needs { std.sys.Process,std.sys.Random,ipc.LocalHost } { ipc_ping() }
+
+// A wholly fictional MMDB fixture. No external files or actual locations are used by default.
+fn wb_geo_raw(mut out:Vec<u8>,text:str) { for i in 0..text.len() { out.push(text.byte(i)) } }
+fn wb_geo_text(mut out:Vec<u8>,text:str) {
+ if text.len()<29 { out.push((64+text.len()).to_u8()) } else { out.push(93); out.push((text.len()-29).to_u8()) }
+ wb_geo_raw(mut out,text)
+}
+fn wb_geo_uint(mut out:Vec<u8>,tag:u8,value:u8) { out.push(tag); out.push(value) }
+fn wb_geo_fixture()->Vec<u8> {
+ let out:Vec<u8>=[0,0,17,0,0,1] // 24-bit single-node tree, left branch -> data offset zero.
+ for _ in 0..16 { out.push(0) }
+ out.push(228) // country, region list, city, location
+ wb_geo_text(mut out,"country"); out.push(226); wb_geo_text(mut out,"iso_code"); wb_geo_text(mut out,"ZZ"); wb_geo_text(mut out,"names"); out.push(225); wb_geo_text(mut out,"en"); wb_geo_text(mut out,"Synthetic Testland")
+ wb_geo_text(mut out,"subdivisions"); out.push(1);out.push(4);out.push(226); wb_geo_text(mut out,"iso_code");wb_geo_text(mut out,"WB");wb_geo_text(mut out,"names");out.push(225);wb_geo_text(mut out,"en");wb_geo_text(mut out,"Fixture Region")
+ wb_geo_text(mut out,"city"); out.push(225); wb_geo_text(mut out,"names");out.push(225);wb_geo_text(mut out,"en");wb_geo_text(mut out,"Imaginary Sample City")
+ wb_geo_text(mut out,"location");out.push(226);wb_geo_text(mut out,"latitude");out.push(104);for b in [64u8,36,128,0,0,0,0,0] { out.push(b) } // binary64 10.25
+ wb_geo_text(mut out,"longitude");out.push(104);for b in [192u8,48,128,0,0,0,0,0] { out.push(b) } // binary64 -16.5
+ for b in [171u8,205,239,77,97,120,77,105,110,100,46,99,111,109] { out.push(b) }
+ out.push(231)
+ wb_geo_text(mut out,"binary_format_major_version");wb_geo_uint(mut out,161,2)
+ wb_geo_text(mut out,"binary_format_minor_version");out.push(160)
+ wb_geo_text(mut out,"database_type");wb_geo_text(mut out,"WorkbenchFictionalFixture")
+ wb_geo_text(mut out,"build_epoch");out.push(1);out.push(2);out.push(1)
+ wb_geo_text(mut out,"node_count");wb_geo_uint(mut out,193,1)
+ wb_geo_text(mut out,"record_size");wb_geo_uint(mut out,161,24)
+ wb_geo_text(mut out,"ip_version");wb_geo_uint(mut out,161,4)
+ out
+}
+fn wb_geo_format(loc:geoip.Location)->str {
+ let country=loc.country_name ?? "unavailable"; let code=loc.country_code ?? "unavailable"; let city=loc.city ?? "unavailable"; let text="Country: $country ($code) | City: $city"
+ for part in loc.subdivisions { let n=part.name ?? "unavailable"; let c=part.code ?? "unavailable"; text.push(" | Region: $n ($c)") }
+ let lat=""; match loc.latitude { .Some(v)=>std.text.push_f64_shortest(mut lat,v), .None=>lat.push("unavailable") }
+ let lon=""; match loc.longitude { .Some(v)=>std.text.push_f64_shortest(mut lon,v), .None=>lon.push("unavailable") }
+ text.push(" | Approximate coordinates: $lat, $lon"); text
+}
+fn geo_fixture_test()->bool fails { geoip.Error } {
+ let db=geoip.Database.open(wb_geo_fixture())?
+ let loc=db.lookup("8.0.0.1")? ?? return false // Fixture's invented mapping only; no real-world assertion for this address.
+ let none=db.lookup("130.1.1.1")?; let reserved=try { let _=db.lookup("192.0.2.1")?; false } catch { geoip.Error.NonPublicAddress=>true, _=>false }
+ loc.country_code==.Some("ZZ") && loc.city==.Some("Imaginary Sample City") && loc.latitude==.Some(10.25) && loc.longitude==.Some(-16.5) && loc.subdivisions.len()==1 && (none is .None) && reserved
+}
+pub fn geoip_demo()->str {
+ let ok=geo_fixture_test() ?? false; if !ok { return "GeoIP failed: offline fixture could not be decoded or protected address check failed." }
+ let db=geoip.Database.open(wb_geo_fixture()) ?? return "GeoIP failed: invalid fixture."; let loc=db.lookup("8.0.0.1") ?? .None
+ match loc { .None=>"GeoIP failed: expected synthetic record absent.", .Some(value)=>"GeoIP OK [FICTIONAL OFFLINE FIXTURE]: ${wb_geo_format(value)}. Not a real-IP location. Reserved documentation address 192.0.2.1 was correctly refused." }
+}
+// Caller chooses the verified local database explicitly. No network lookup and no IP discovery.
+pub fn geoip_file(path:str,ip:str)->str needs { std.sys.Fs } {
+  if path.starts_with("\\\\") || path.starts_with("//") { return "GeoIP: remote network paths are not accepted; choose a verified local file." }
+  let input=std.sys.Fs.read_regular_bounded_nofollow(path,268435456) ?? return "GeoIP: choose a readable regular local MMDB file of at most 256 MiB."
+  let bytes=input.into_vec()
+  let db=geoip.Database.open(move bytes) ?? return "GeoIP: invalid, oversized or unsupported MMDB."
+  let result=try db.lookup(ip)
+  match result { .Ok(.Some(loc))=>"GeoIP [LOCAL FILE, approximate]: ${wb_geo_format(loc)}", .Ok(.None)=>"GeoIP: no matching address in the selected database.", .Err(.NonPublicAddress)=>"GeoIP: private or special-use addresses are refused.", .Err(.InvalidAddress)=>"GeoIP: enter an IPv4 or IPv6 literal.", .Err(_)=>"GeoIP: malformed or unsupported record." }
+}
+
+const WB_RELEASE:str=r#"{"tag_name":"v1.1.0","draft":false,"prerelease":false,"assets":[{"name":"fixture.txt","size":31,"state":"uploaded","browser_download_url":"https://github.com/workbench-fixture/demonstration/releases/download/v1.1.0/fixture.txt"}]}"#
+const WB_BODY:str="Blood Workbench fixture v1.1.0\n"
+const WB_PIN:str="723e6ff6ec78f9bd80dc822327897bc47903e4cb37eff2e4b7bdb11400da328e"
+fn wb_updater_check()->str needs { updater.Digest } fails { updater.Error } {
+ let source=updater.Source { owner:"workbench-fixture",repo:"demonstration",asset:"fixture.txt" }
+ let pin=updater.Pin { tag:"v1.1.0",name:"fixture.txt",sha256:WB_PIN.clone() }
+ let candidate=updater.select_release(source,"1.0.0",WB_RELEASE)? ?? fail updater.Error.InvalidMetadata
+ let current=updater.select_release(source,"1.1.0",WB_RELEASE)?; if !(current is .None) { fail updater.Error.InvalidMetadata }
+ updater.verify(candidate,pin,WB_BODY)?
+ let bad="Xlood Workbench fixture v1.1.0\n"
+ let rejected=try { updater.verify(candidate,pin,bad)?; false } catch { updater.Error.Integrity=>true, _=>false }
+ if !rejected { fail updater.Error.Integrity }
+ let sha=updater.checksum(WB_BODY)?; if sha!=WB_PIN { fail updater.Error.Integrity }
+ "Updater OK [OFFLINE FIXTURE]: 1.0.0 -> ${candidate.tag} (${candidate.size} bytes). SHA-256 verified against fixed reference; tampered same-size asset rejected. Already-current version returned no update. $sha. Nothing downloaded, installed or executed."
+}
+pub fn updater_demo()->str needs { updater.Digest } { wb_updater_check() ?? "Updater failed: offline version selection or SHA-256 verification did not pass." }
+pub fn test_integration_offline()->bool needs { updater.Digest } { (geo_fixture_test() ?? false) && updater_demo().starts_with("Updater OK") }
+pub fn test_integration()->bool needs { std.sys.Process,std.sys.Random,ipc.LocalHost,updater.Digest } { test_integration_offline() && ipc_demo().starts_with("IPC OK") }

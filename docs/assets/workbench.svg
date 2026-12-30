@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="650" viewBox="0 0 1200 650" role="img" aria-labelledby="title desc">
+  <title id="title">Blood Workbench 0.2.0 — Windows demo</title>
+  <desc id="desc">Original technical product illustration of fifteen Blood Libs packages grouped into documents, desktop, diagnostics, graphics, and integration. Not an application screenshot.</desc>
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0a0a0b"/><stop offset=".62" stop-color="#111011"/><stop offset="1" stop-color="#190c12"/></linearGradient>
+    <radialGradient id="halo" cx=".89" cy=".45" r=".62"><stop offset="0" stop-color="#320d19" stop-opacity=".6"/><stop offset="1" stop-color="#100a0d" stop-opacity="0"/></radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#e96075" stroke-opacity=".075" stroke-width="1"/><circle cx="0" cy="0" r="1" fill="#e96075" opacity=".15"/></pattern>
+    <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M-2 2 2-2M0 8 8 0M6 10 10 6" stroke="#ff3555" stroke-opacity=".55" stroke-width="1"/></pattern>
+    <linearGradient id="rail" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff5368"/><stop offset="1" stop-color="#9c1836"/></linearGradient>
+    <style>
+      text{font-family:Consolas,'DejaVu Sans Mono','Liberation Mono',monospace}
+      .white{fill:#f4eeeb}.muted{fill:#b0a7a9}.red{fill:#ff4965}.dim{fill:#9d7c84}
+      .line{stroke:#50303b;stroke-width:1}.icon{fill:none;stroke:#ff526c;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+      .category{fill:#f0e9e9;font-size:17px;font-weight:700;letter-spacing:1.55px}
+      .names{fill:#b9afb2;font-size:14px;letter-spacing:.03px}
+      .count{fill:#ff4965;font-size:17px;font-weight:700;letter-spacing:-.4px}
+    </style>
+  </defs>
+  <rect width="1200" height="650" fill="url(#paper)"/>
+  <rect width="1200" height="650" fill="url(#halo)"/>
+  <rect x="16" y="16" width="1168" height="618" fill="none" stroke="#33262c"/>
+  <path d="M16 90V16H90M1110 16h74v74M16 560v74h74m1020 0h74v-74" fill="none" stroke="#87505b" stroke-width="1.5"/>
+  <rect x="16" y="16" width="4" height="120" fill="#f72e50"/>
+  <rect x="655" y="17" width="528" height="616" fill="url(#grid)"/>
+  <path d="M655 48V602" stroke="#58303b" stroke-dasharray="3 7"/>
+
+  <!-- Product identity; left panel is editorial, not window chrome. -->
+  <g transform="translate(64 60)">
+    <path d="M18 0C11.8 11.6 2 22.4 2 32.5C2 42 9.2 49.5 18 49.5S34 42 34 32.5C34 22.4 24.2 11.6 18 0Z" fill="#f62c50"/>
+    <path d="M11 33.5q0 8.5 7 9" fill="none" stroke="#fef3ef" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="52" y="32" font-size="26" font-weight="700" letter-spacing="1.1" class="white">BLOOD<tspan class="red"> LIBS</tspan></text>
+    <text x="54" y="50" font-size="11" fill="#bd8e98" letter-spacing="2.05">NATIVE PACKAGE COLLECTION</text>
+  </g>
+  <g transform="translate(65 143)">
+    <rect x="0" y="0" width="31" height="8" fill="url(#hatch)"/>
+    <text x="44" y="8" font-size="13" font-weight="700" letter-spacing="1.9" class="muted">WINDOWS DESKTOP DEMO</text>
+    <path d="M0 23h547" class="line"/>
+  </g>
+  <text x="58" y="244" font-size="76" letter-spacing="-4.1" font-weight="900" class="white">WORKBENCH</text>
+  <g transform="translate(64 264)">
+    <rect width="117" height="37" fill="#ef3155"/>
+    <text x="58.5" y="25" text-anchor="middle" font-size="19" font-weight="700" fill="#10080b">v0.2.0</text>
+    <path d="M130 18.5h46" stroke="#8f4559" stroke-width="1.5"/>
+    <text x="191" y="25" class="muted" font-size="17" letter-spacing=".45">ALL 15 PACKAGES</text>
+  </g>
+  <text x="65" y="344" class="muted" font-size="22">One application. Five domains.</text>
+  <text x="65" y="375" class="white" font-size="22">Real package integrations.</text>
+  <path d="M65 403h547" class="line"/>
+  <text x="55" y="520" class="red" font-size="125" letter-spacing="-10" font-weight="700">15</text>
+  <g transform="translate(273 439)">
+    <text x="0" y="0" class="white" font-size="19" font-weight="700" letter-spacing="2">LIBRARIES</text>
+    <text x="0" y="28" class="muted" font-size="16">IN ONE WINDOWS</text>
+    <text x="0" y="51" class="muted" font-size="16">DEMO BUILD</text>
+    <path d="M0 70h156" stroke="#f7375a" stroke-width="2"/>
+  </g>
+  <path d="M65 559h547" class="line"/>
+  <text x="65" y="585" class="dim" font-size="12" letter-spacing="1.45">PRODUCT ILLUSTRATION / ИЛЛЮСТРАЦИЯ</text>
+  <text x="65" y="606" class="muted" font-size="12">NOT A UI SCREENSHOT</text>
+
+  <!-- Abstract capability map: each band is a group of real packages. -->
+  <text x="690" y="69" class="red" font-size="14" font-weight="700" letter-spacing="2.25">PACKAGE MAP</text>
+  <text x="1139" y="69" text-anchor="end" class="dim" font-size="13">05 / 15</text>
+  <path d="M690 83H1140" class="line"/>
+  <path d="M710 126V535" stroke="url(#rail)" stroke-width="2"/>
+  <g>
+    <!-- Documents -->
+    <path d="M730 102H1123L1140 119V183H730Z" fill="#1b1519" stroke="#754054"/>
+    <path d="M730 102h67" stroke="#ed3b5d" stroke-width="2"/>
+    <path d="M710 142h20" stroke="#e13d5a" stroke-width="1.5"/><rect x="706" y="138" width="8" height="8" fill="#ff526a"/>
+    <g class="icon" transform="translate(748 121)"><path d="M3 0H22L31 9V37H3Z M22 0V10H31M9 17H25M9 23H25M9 29H20"/></g>
+    <text x="796" y="132" class="category">DOCUMENTS</text>
+    <text x="1121" y="133" text-anchor="end" class="count">02</text>
+    <text x="796" y="159" class="names">DOCX / XLSX</text>
+  </g>
+  <g>
+    <!-- Desktop -->
+    <path d="M730 194H1123L1140 211V275H730Z" fill="#1b1519" stroke="#754054"/>
+    <path d="M730 194h67" stroke="#ed3b5d" stroke-width="2"/>
+    <path d="M710 234h20" stroke="#e13d5a" stroke-width="1.5"/><rect x="706" y="230" width="8" height="8" fill="#ff526a"/>
+    <g class="icon" transform="translate(748 216)"><rect x="0" y="1" width="35" height="26"/><path d="M0 8h35m-24 19v7m-6 0h24M4 4.5h1.5m3 0H10m3 0h1.5"/></g>
+    <text x="796" y="224" class="category">DESKTOP</text>
+    <text x="1121" y="225" text-anchor="end" class="count">05</text>
+    <text x="796" y="250" class="names">UI / Notify / Tray</text>
+    <text x="796" y="269" class="names">Clipboard / Shortcut</text>
+  </g>
+  <g>
+    <!-- Diagnostics -->
+    <path d="M730 286H1123L1140 303V367H730Z" fill="#1b1519" stroke="#754054"/>
+    <path d="M730 286h67" stroke="#ed3b5d" stroke-width="2"/>
+    <path d="M710 326h20" stroke="#e13d5a" stroke-width="1.5"/><rect x="706" y="322" width="8" height="8" fill="#ff526a"/>
+    <g class="icon" transform="translate(748 308)"><path d="M1 0v34h35M5 26l8-6 6 3 8-16 7 7"/><circle cx="27" cy="7" r="2.5" fill="#ff526c" stroke="none"/></g>
+    <text x="796" y="316" class="category">DIAGNOSTICS</text>
+    <text x="1121" y="317" text-anchor="end" class="count">03</text>
+    <text x="796" y="344" class="names">SysInfo / Display / Gamepad</text>
+  </g>
+  <g>
+    <!-- Graphics -->
+    <path d="M730 378H1123L1140 395V459H730Z" fill="#1b1519" stroke="#754054"/>
+    <path d="M730 378h67" stroke="#ed3b5d" stroke-width="2"/>
+    <path d="M710 418h20" stroke="#e13d5a" stroke-width="1.5"/><rect x="706" y="414" width="8" height="8" fill="#ff526a"/>
+    <g class="icon" transform="translate(748 399)"><rect x="1" y="1" width="34" height="34"/><path d="m4 27 9-11 7 8 5-7 7 10M1 1l34 34" stroke-opacity=".8"/><circle cx="25" cy="10" r="3"/></g>
+    <text x="796" y="408" class="category">GRAPHICS</text>
+    <text x="1121" y="409" text-anchor="end" class="count">02</text>
+    <text x="796" y="436" class="names">GDI / Capture</text>
+  </g>
+  <g>
+    <!-- Integration -->
+    <path d="M730 470H1123L1140 487V551H730Z" fill="#1b1519" stroke="#754054"/>
+    <path d="M730 470h67" stroke="#ed3b5d" stroke-width="2"/>
+    <path d="M710 510h20" stroke="#e13d5a" stroke-width="1.5"/><rect x="706" y="506" width="8" height="8" fill="#ff526a"/>
+    <g class="icon" transform="translate(748 492)"><rect x="0" y="2" width="9" height="9"/><rect x="27" y="2" width="9" height="9"/><rect x="13.5" y="26" width="9" height="9"/><path d="M4.5 11v7h27v-7M18 18v8"/></g>
+    <text x="796" y="500" class="category">INTEGRATION</text>
+    <text x="1121" y="501" text-anchor="end" class="count">03</text>
+    <text x="796" y="528" class="names">IPC / Updater / GeoIP</text>
+  </g>
+  <path d="M690 570H1140" class="line"/>
+  <rect x="690" y="587" width="30" height="9" fill="url(#hatch)"/>
+  <text x="732" y="597" class="muted" font-size="12" letter-spacing="1.4">BUILD / EXPLORE / VERIFY</text>
+  <text x="1140" y="597" text-anchor="end" class="red" font-size="13">[WB-02]</text>
+</svg>

@@ -1,0 +1,152 @@
+namespace workbench
+
+pub extern service CapturePreview {
+    priv fn open_window(own:u64)->u64 = "workbench_capture_preview_open"
+    priv fn close_window(preview:u64) = "workbench_capture_preview_close"
+}
+
+priv const GRAPHIC_OUTPUT:str = "workbench-artwork.png"
+priv const SNAPSHOT_OUTPUT:str = "workbench-window.png"
+priv const ART_BG:gdi.Color = gdi.Color{red:17,green:18,blue:24}
+priv const ART_PANEL:gdi.Color = gdi.Color{red:26,green:28,blue:37}
+priv const ART_BORDER:gdi.Color = gdi.Color{red:53,green:57,blue:71}
+priv const ART_RED:gdi.Color = gdi.Color{red:226,green:43,blue:73}
+priv const ART_TEXT:gdi.Color = gdi.Color{red:242,green:243,blue:246}
+priv const ART_MUTED:gdi.Color = gdi.Color{red:150,green:154,blue:169}
+
+priv fn art_fill(x:u32,y:u32,w:u32,h:u32,ink:gdi.Color)->gdi.Draw {
+    gdi.Draw.FillRect{area:gdi.Rect{x,y,width:w,height:h},color:ink}
+}
+priv fn art_line(x:u32,y:u32,xx:u32,yy:u32,ink:gdi.Color,weight:u32)->gdi.Draw {
+    gdi.Draw.Line{from:gdi.Point{x,y},to:gdi.Point{x:xx,y:yy},color:ink,width:weight}
+}
+priv fn art_text(x:u32,y:u32,label:str,px:u32,ink:gdi.Color)->gdi.Draw {
+    gdi.Draw.Text{at:gdi.Point{x,y},value:label.clone(),font:"Segoe UI",pixel_size:px,color:ink}
+}
+priv fn art_panel(mut scene:gdi.Scene,x:u32,y:u32,w:u32,h:u32) {
+    scene.commands.push(art_fill(x,y,w,h,ART_PANEL))
+    scene.commands.push(gdi.Draw.StrokeRect{area:gdi.Rect{x,y,width:w,height:h},color:ART_BORDER,width:1})
+}
+
+/// A deterministic, actual GDI rendering sample. All shapes and text originate in
+/// this app's own image buffer; none of them represent measurements of a user's PC.
+priv fn workbench_artwork()->gdi.Scene {
+    let art=gdi.Scene{width:900,height:520,background:ART_BG}
+    art.commands.push(art_fill(0,0,8,520,ART_RED))
+    art.commands.push(gdi.Draw.FillEllipse{area:gdi.Rect{x:32,y:29,width:26,height:26},color:ART_RED})
+    art.commands.push(art_text(72,21,"BLOOD / WORKBENCH",28,ART_TEXT))
+    art.commands.push(art_text(32,66,"Native rendering laboratory",17,ART_MUTED))
+    art.commands.push(art_line(32,110,868,110,ART_BORDER,1))
+    art_panel(mut art,32,132,536,328)
+    art_panel(mut art,584,132,284,328)
+    art.commands.push(art_text(52,151,"GDI / COLOR & GEOMETRY",14,ART_RED))
+    art.commands.push(art_text(604,151,"BUFFER PREVIEW",14,ART_RED))
+    let colors=[gdi.Color{red:72,green:88,blue:130},gdi.Color{red:101,green:116,blue:150},gdi.Color{red:160,green:104,blue:151},ART_RED]
+    let heights=[70u32,118,166,210]
+    // Geometric demo, not fabricated benchmark data.
+    for row in 0u32..4u32 {
+        let y=216+50*row
+        art.commands.push(art_line(58,y,538,y,ART_BORDER,1))
+    }
+    let labels=["A","B","C","D"]
+    for i in 0u32..4u32 {
+        let x=72+i*122
+        art.commands.push(art_fill(x,406-heights[i.to_u64()],78,heights[i.to_u64()],colors[i.to_u64()]))
+        art.commands.push(art_text(x+33,416,labels[i.to_u64()],15,ART_MUTED))
+    }
+    art.commands.push(art_line(58,406,538,406,ART_MUTED,1))
+    art.commands.push(gdi.Draw.StrokeEllipse{area:gdi.Rect{x:662,y:190,width:126,height:126},color:ART_BORDER,width:2})
+    art.commands.push(gdi.Draw.FillEllipse{area:gdi.Rect{x:679,y:207,width:92,height:92},color:ART_RED})
+    art.commands.push(gdi.Draw.StrokeEllipse{area:gdi.Rect{x:694,y:222,width:62,height:62},color:ART_BG,width:2})
+    art.commands.push(art_line(725,213,725,293,ART_TEXT,1))
+    art.commands.push(art_line(685,253,765,253,ART_TEXT,1))
+    art.commands.push(art_text(604,342,"900 x 520 / RGBA8",18,ART_TEXT))
+    art.commands.push(art_text(604,378,"Real offscreen Win32 GDI",14,ART_MUTED))
+    art.commands.push(art_text(604,405,"PNG / memory buffer",14,ART_MUTED))
+    art.commands.push(art_text(32,482,"SYNTHETIC SCENE  /  NO DESKTOP CAPTURE",13,ART_MUTED))
+    move art
+}
+
+/// Exclusive create: an existing file or link can never be overwritten.
+priv fn workbench_save_png(path:str,bytes:[u8])->str needs {std.sys.Fs} {
+    let opened = try std.sys.Fs.open(path,.CreateNew)
+    match move opened {
+        .Err(err) => if err.kind is .Exists {
+            "Файл $path уже существует. Старый файл оставлен без изменений."
+        } else {
+            "Не удалось создать $path в рабочей папке."
+        }
+        .Ok(fd) => {
+            let wrote = try std.sys.Fs.write_all(fd,bytes)
+            let closed = try std.sys.Fs.close(move fd)
+            if wrote is .Ok && closed is .Ok {"Сохранено в рабочую папку: $path"}
+            else {"Ошибка записи $path. Новый файл может быть неполным; прежние файлы не затронуты."}
+        }
+    }
+}
+
+pub fn graphics_demo()->str needs {gdi.Native,std.sys.Fs} {
+        if std.os.target() != .Windows {return "Рисование GDI доступно только на Windows."}
+        let image=gdi.render(workbench_artwork()) ?? return "GDI не смог отрисовать иллюстрацию."
+        let png=gdi.png(image) ?? return "Не удалось закодировать изображение PNG."
+        workbench_save_png(GRAPHIC_OUTPUT,png.view_of())
+}
+
+/// Caller passes only Workbench's own HWND, reached by an affirmative UI action.
+/// The dedicated, visible preview paints only synthetic content and waits for
+/// an explicit Capture/Cancel choice. The capture library independently validates
+/// ownership/foreground/visibility and requests its native per-shot confirmation.
+pub fn capture_demo(own:u64,confirmed:bool)->str needs {capture.Host,CapturePreview,std.sys.Fs} {
+    if !confirmed {return "Снимок отменён. Ничего не сохранено."}
+    if own==0 {return "Собственное активное окно Workbench недоступно."}
+    if std.os.target()!=.Windows {return "Снимок своего окна доступен только на Windows."}
+        let preview=CapturePreview.open_window(own)
+        if preview==0 {return "Окно предпросмотра закрыто или недоступно. Снимок не создан."}
+        defer { CapturePreview.close_window(preview) }
+        let result=try capture.request_own_window(preview,.None)
+        match move result {
+            .Ok(frame) => {
+                let png=capture.png(frame) ?? return "Не удалось закодировать снимок PNG."
+                workbench_save_png(SNAPSHOT_OUTPUT,png.view_of())
+            }
+            .Err(e) => match e {
+                .Cancelled => "Снимок отменён. Ничего не сохранено."
+                .InvalidWindow => "Снимок можно сделать только из активного окна предпросмотра Workbench."
+                .Protected => "Политика отображения окна не разрешает снимок."
+                .NotRendered => "Окно не рисует свою клиентскую область через WM_PRINTCLIENT. Снимок не создан."
+                .TooLarge => "Клиентская область слишком большая для одного снимка."
+                .Bounds => "Клиентская область изменилась. Повторите при стабильном размере окна."
+                .Unsupported => "Поддерживается только Windows."
+                _ => "Не удалось получить снимок своего окна."
+            }
+        }
+}
+
+/// Real GDI in-memory rendering on Windows, otherwise only validation and pure
+/// PNG processing. Safe for unattended/headless CI. No files or desktops.
+pub fn test_graphics()->bool needs {gdi.Native,capture.Host,CapturePreview,std.sys.Fs} {
+    let valid=try {gdi.validate(workbench_artwork())?;true} catch {_=>false}
+    if !valid {return false}
+    if capture_demo(0,false)!="Снимок отменён. Ничего не сохранено." {return false}
+    let pure=try {
+        let image=capture.from_rgba(2,2,[1u8,2,3,255,4,5,6,127,7,8,9,90,10,11,12,0])?
+        let cut=capture.crop(image,capture.Region{x:1,width:1,height:2})?
+        let png=capture.png(cut)?
+        png.len()>60 && png.view_range(12,26).eq([73u8,72,68,82,0,0,0,1,0,0,0,2,8,6]) && cut.rgba.view_of().eq([4u8,5,6,127,10,11,12,0])
+    } catch {_=>false}
+    if !pure {return false}
+    if std.os.target()!=.Windows {return true}
+        if CapturePreview.open_window(0)!=0 {return false}
+        if !((try capture.request_own_window(0,.None)) is .Err(.InvalidWindow)) {return false}
+        let image=gdi.render(workbench_artwork()) ?? return false
+        if image.width!=900 || image.height!=520 || image.rgba.len()!=900*520*4 {return false}
+        // Unambiguous pixels in the opaque background, red accent and a bar.
+        let stride=900u64*4
+        if !image.rgba.view_range(10*stride,10*stride+4).eq([226u8,43,73,255]) {return false}
+        let bg=10*stride+200*4
+        if !image.rgba.view_range(bg,bg+4).eq([17u8,18,24,255]) {return false}
+        let bar=400*stride+84*4
+        if !image.rgba.view_range(bar,bar+4).eq([72u8,88,130,255]) {return false}
+        let png=gdi.png(image) ?? return false
+        png.len()>64 && png.view_range(12,26).eq([73u8,72,68,82,0,0,3,132,0,0,2,8,8,6])
+}
