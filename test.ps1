@@ -78,3 +78,26 @@ try {
     }
     Write-Output 'Workbench native WARP preview PASS'
 } finally { $env:BLOOD_UI_FORCE_WARP = $previousWarp }
+$demoDir = New-Item -ItemType Directory "out/render-$([guid]::NewGuid())"
+$previousWarp = $env:BLOOD_UI_FORCE_WARP
+try {
+    $env:BLOOD_UI_FORCE_WARP = '1'
+    $p = Start-Process $workbench -WorkingDirectory $demoDir.FullName -ArgumentList '--render-demo' -Wait -PassThru -WindowStyle Hidden
+    if ($p.ExitCode -ne 0) { throw "Workbench demo rendering returned $($p.ExitCode)" }
+    foreach ($number in 1..5) {
+        $sequence = '{0:D2}' -f $number
+        $frame = Join-Path $demoDir.FullName "workbench-demo-$sequence.png"
+        $bytes = [IO.File]::ReadAllBytes($frame)
+        if ($bytes.Length -lt 1000 -or $bytes.Length -gt 3000000 -or [BitConverter]::ToString($bytes,0,8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "Demo render $sequence is invalid" }
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            $value = [Convert]::ToBase64String($bytes)
+            $n = 0
+            for ($i=0; $i -lt $value.Length; $i+=2048) {
+                Write-Output ("WORKBENCH_NATIVE_DEMO_{0}:{1:D5}:{2}" -f $sequence,$n,$value.Substring($i,[Math]::Min(2048,$value.Length-$i)))
+                $n++
+            }
+            Write-Output "WORKBENCH_NATIVE_DEMO_${sequence}_SHA256:$((Get-FileHash $frame).Hash.ToLowerInvariant())"
+        }
+    }
+    Write-Output 'Workbench native demo sequence: five genuine frames, actual document export and offline fixtures PASS'
+} finally { $env:BLOOD_UI_FORCE_WARP = $previousWarp }

@@ -348,13 +348,12 @@ priv fn verify_workspace_ui()->u8 {
 
 /// Render the genuine native Workbench scene into an offscreen GPU target for the
 /// documentation image. This is NOT a desktop or screen capture.
-priv fn render_preview(path:str,page:u64)->bool needs {ui.WindowHost,std.sys.Fs} {
+priv fn render_frame(path:str,s:Bench)->bool needs {ui.WindowHost,std.sys.Fs} {
     let sh=ui.Window.open(1080.0,740.0,"Blood Workbench / Documentation",.Dark,.Headless{scale:.Scale1x})
     if !sh.is_open() {return false}
     defer sh.close()
     let scene=ui.Scene.open<Msg>(512,1080.0,740.0)
     scene.prefer(.Instant)
-    let s=Bench{page}
     let frame=scene.step_host_with(s,mut sh,draw)
     let _=sh.present_offscreen(mut scene,frame,false)
     let dims=sh.pixel_size()
@@ -379,6 +378,42 @@ priv fn render_preview(path:str,page:u64)->bool needs {ui.WindowHost,std.sys.Fs}
     demo_save_verified(path,bytes.view_of())
 }
 
+priv fn render_preview(path:str,page:u64)->bool needs {ui.WindowHost,std.sys.Fs} {
+    render_frame(path,Bench{page})
+}
+
+/// Record the actual app in five native GPU-rendered states. This opt-in mode
+/// runs only synthetic document exports and offline fixtures in a fresh directory;
+/// it never samples the desktop, input devices, clipboard or machine details.
+priv fn render_demo()->bool needs {ui.WindowHost,std.sys.Fs,updater.Digest} {
+    let frames=["workbench-demo-01.png","workbench-demo-02.png","workbench-demo-03.png",
+        "workbench-demo-04.png","workbench-demo-05.png"]
+    // Every output is created exclusively, and an existing named output aborts
+    // this recording before it writes anything.
+    for path in frames {
+        if demo_exists(path)!=.Some(false) {return false}
+    }
+    if demo_exists(WORKBENCH_DOCX)!=.Some(false) || demo_exists(WORKBENCH_XLSX)!=.Some(false) {return false}
+    if !test_documents() || !test_integration_offline() {return false}
+    let s=Bench{}
+    if !render_frame(frames[0],s) {return false}
+    s.page=1
+    if !render_frame(frames[1],s) {return false}
+    let docs=document_demo()
+    if !docs.starts_with("Export verified:") {return false}
+    record(mut s,.Documents,move docs)
+    if !render_frame(frames[2],s) {return false}
+    s.page=5
+    if !render_frame(frames[3],s) {return false}
+    // Execute real library calls over the documented, wholly fictitious fixture.
+    let geo=geoip_demo()
+    let verified=updater_demo()
+    if !geo.starts_with("GeoIP OK") || !verified.starts_with("Updater OK") {return false}
+    record(mut s,.Geo,move geo)
+    record(mut s,.Update,move verified)
+    render_frame(frames[4],s)
+}
+
 pub fn main()->u8 {
     provide {std.sys.SystemEnv,std.sys.SystemFs,std.sys.SystemProcess,std.sys.SystemStdio,std.sys.Clock.Live,std.sys.Random.Live,ui.WindowHost,DesktopHost,tray.Win32,notify.Shell,sysinfo.Host,display.Host,gamepad.XInput,gdi.Native,capture.Host,CapturePreview,clipboard.Win,shortcut.Native,ipc.LocalHost,updater.Digest}{
         let args=std.os.args()
@@ -386,6 +421,7 @@ pub fn main()->u8 {
         if args.len()==1 && args[0]=="--self-test-offline" {return check_entry(true)}
         if args.len()==1 && args[0]=="--self-test-ui" {return verify_workspace_ui()}
         if args.len()==2 && args[0]=="--ipc-peer" {return ipc_peer(args[1])}
+        if args.len()==1 && args[0]=="--render-demo" {return if render_demo() {0} else {25}}
         if args.len()==1 && args[0]=="--render-preview" {return if render_preview("workbench-preview.png",0) {0} else {21}}
         if args.len()==1 && args[0]=="--render-documents" {return if render_preview("workbench-documents.png",1) {0} else {21}}
         if args.len()==1 && args[0]=="--export-reports" {

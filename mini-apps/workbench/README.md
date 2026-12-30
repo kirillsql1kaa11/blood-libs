@@ -30,3 +30,7 @@ pwsh -File test.ps1
 - Physical Xbox devices and an interactive desktop are best checked manually. The automated self-test is noninteractive and does not change the clipboard, start a tray icon, or capture anything.
 
 The individual package APIs, supported platforms, and independent version tags are documented in the [package catalog](../../README.md).
+
+### Reproduce the demo visuals
+
+For automated, offscreen visuals only, run `Demo.exe --render-demo` from an empty writable directory on Windows. The mode produces five PNG frames of the real native dashboard and actual document export/offline fixture results, plus the two sample Office files. No desktop recording is involved. It refuses to overwrite existing files.
