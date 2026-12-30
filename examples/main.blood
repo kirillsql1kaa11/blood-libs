@@ -1,0 +1,98 @@
+namespace demo
+
+extern service Win {
+ fn hidden(ex:u32,cls:std.ffi.CStr,title:std.ffi.CStr,flags:u32,x:i32,y:i32,w:i32,h:i32,parent:u64,menu:u64,inst:u64,param:u64)->u64 = "CreateWindowExA"
+ fn destroy(h:u64)->i32 = "DestroyWindow"
+ fn active()->u64 = "GetActiveWindow"
+ fn open(path:std.ffi.CStr,mode:std.ffi.CStr)->u64 = "fopen"
+ fn write(@ptr bytes:[u8],size:u64,n:u64,file:u64)->u64 = "fwrite"
+ fn close(file:u64)->i32 = "fclose"
+}
+
+fn report()->Vec<u8> fails { docx.Error } {
+ let d = docx.Document.new()?
+ d.heading("Отчёт",1)?
+ d.paragraph("Данные: <пример> & Blood")
+ let bytes = d.bytes()?
+ let loaded = docx.Document.open(bytes)?
+ if loaded.replace("пример","готово") != 1 { fail docx.Error.InvalidXml }
+ let result = loaded.bytes()?
+ let check = docx.Document.open(result)?
+ if check.text() != "Отчёт\nДанные: <готово> & Blood\n" { fail docx.Error.InvalidXml }
+ result
+}
+
+fn create() -> bool needs { Win } {
+ let bytes = report() ?? []
+ if bytes.is_empty() { return false }
+ let f = Win.open(c"blood-report.docx",c"wbx")
+ if f == 0 { return false }
+ let n = Win.write(bytes,1,bytes.len(),f)
+ let code = Win.close(f)
+ n == bytes.len() && code == 0
+}
+
+@derive(Copy,Eq) enum Msg { Theme, Notifications, Create }
+struct State { dark:bool = true, alerts:bool = true, done:bool = false, status:str = "Создайте тестовый документ Word" }
+
+fn draw(s:State,mut v:ui.View<Msg>) {
+ let t = if s.dark { ui.Theme.dark() } else { ui.Theme.light() }
+ let style = v.style(ui.Style { bg:.Some(t.bg),pad:ui.Insets.all(24.0),animate:true })
+ v.col("root",ui.Box { style,h:.Fill,gap:16.0 }) { mut v =>
+  bui.card(mut v,"file","blood-report.docx",s.status,s.dark)
+  bui.progress(mut v,"progress",if s.done { 1.0 } else { 0.0 },392.0,s.dark)
+  bui.toggle(mut v,"theme","Тёмная тема",s.dark,s.dark,.Theme)
+  bui.toggle(mut v,"alerts","Уведомления Windows",s.alerts,s.dark,.Notifications)
+  bui.primary(mut v,"create","Создать DOCX",s.dark,!s.done,.Create)
+ }
+}
+
+fn on(mut s:State,move msg:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> needs { Win,notify.Shell } {
+ match msg {
+  .Theme => s.dark = !s.dark,
+  .Notifications => s.alerts = !s.alerts,
+  .Create => {
+   if !s.done {
+    s.done = create()
+    s.status = if s.done { "Документ создан в рабочей папке" } else { "Проверьте права и наличие файла" }
+    if s.alerts {
+     let sent = try { notify.show(Win.active(),707,"Blood Libs",s.status,if s.done { .Info } else { .Warning })?; true } catch { _ => false }
+     if !sent { s.status.push(" · без уведомления") }
+    }
+   }
+  },
+ }
+ move cmds
+}
+
+pub fn main()->u8 {
+ provide { Win,notify.Shell,ui.WindowHost,std.sys.Host } {
+  let args = std.os.args()
+  if args.len() == 1 && args[0] == "--test" {
+   let invalid = try { let d = docx.Document.open("invalid")?; false } catch { _ => true }
+   if !invalid { return 3 }
+   let rejected = try { notify.show(0,707,"Test","Test",.Info)?; false } catch { _ => true }
+   if !rejected { return 4 }
+   if create() { return 0 }
+   return 1
+  }
+  if args.len() == 1 && args[0] == "--test-notify" {
+   let owner = Win.hidden(0,c"STATIC",c"Blood Libs",0,0,0,0,0,0,0,0,0)
+   if owner == 0 { return 5 }
+   defer { let x = Win.destroy(owner) }
+   let sent = try { notify.show(owner,707,"Blood Libs","Тест уведомлений",.Info)?; true } catch { _ => false }
+   if !sent { return 6 }
+   if !notify.remove(owner,707) { return 7 }
+   return 0
+  }
+  let sh = ui.Window.open(440.0,380.0,"Blood Libs",.Dark,ui.SurfaceMode.Standard {})
+  if !sh.is_open() { return 2 }
+  defer sh.close()
+  let h = Win.active()
+  let scene = ui.Scene.new<Msg>(440.0,380.0)
+  let state = State {}
+  sh.run_with(mut scene,mut state,16,draw,on)
+  let removed = notify.remove(h,707)
+  0
+ }
+}
