@@ -31,6 +31,9 @@ jobs:
       - name: Install Blood and LLVM-MinGW
         run: ./scripts/ci/install-toolchain.ps1
 
+      - name: Configure shared Blood package cache
+        run: '"BLOOD_CACHE_DIR=$(Join-Path $env:RUNNER_TEMP "blood-libs-cache")" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding utf8'
+
       - name: Build native demo from locked packages
         run: ./build.ps1
 
