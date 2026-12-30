@@ -9,10 +9,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple, Optional
 
 URL = "https://github.com/kirillsql1kaa11/blood-libs.git"
-TAG = "v0.1.0"
-RELEASE_COMMIT = "7bc1ea39987a12aef37782d932227e7e9d1d7f34"
 BLOOD_VERSION = "0.0.25"
 BLOOD_REPO = "https://github.com/anomalyco/blood.git"
 BLOOD_COMMIT = "427981f4d5a53da52eaa1f70b75170bd23c2de46"
@@ -25,13 +24,46 @@ PACKAGES = {
 FILES = ("package.blood", "package.lock")
 
 
+class Release(NamedTuple):
+    version: str
+    tag: str
+    commit: str
+
+
+COMMON_RELEASE = Release("0.1.0", "v0.1.0", "7bc1ea39987a12aef37782d932227e7e9d1d7f34")
+RELEASES = {
+    "docx": (COMMON_RELEASE,),
+    "notify": (COMMON_RELEASE,),
+    "bui": (COMMON_RELEASE, Release("0.2.0", "blood-ui-v0.2.0", "866803f024ba3e89658de3b15fd9d285aa167860")),
+}
+
+
+class Target(NamedTuple):
+    key: str
+    args: list
+    release: Optional[Release]
+
+
 class InstallError(Exception):
     pass
 
 
-def plan(names, version):
-    if version not in (TAG, TAG[1:]):
-        raise InstallError(f"Unknown release {version!r}. Available: {TAG}.")
+def package_release(key, version="latest"):
+    releases = RELEASES[key]
+    if version == "latest":
+        return releases[-1]
+    exact = [release for release in releases if version == release.tag]
+    matches = exact or [
+        release for release in releases
+        if version in (release.version, "v" + release.version)
+    ]
+    if len(matches) != 1:
+        available = ", ".join(release.tag for release in releases)
+        raise InstallError(f"Unknown or ambiguous release {version!r} for {PACKAGES[key][0]}. Available: {available}.")
+    return matches[0]
+
+
+def plan(names, version="latest"):
     aliases = {key: key for key in PACKAGES}
     aliases.update({value[0]: key for key, value in PACKAGES.items()})
     if "all" in names and names != ["all"]:
@@ -44,12 +76,13 @@ def plan(names, version):
             selected.append(aliases[name])
     result = []
     for key in selected:
+        release = package_release(key, version)
         if key == "bui":
-            result.append(("ui", ["ui", "--allow-ffi", f"--allow-callback={CALLBACK}"]))
-        args = [URL, f"--tag={TAG}", f"--name={key}", f"--path={PACKAGES[key][0]}"]
+            result.append(Target("ui", ["ui", "--allow-ffi", f"--allow-callback={CALLBACK}"], None))
+        args = [URL, f"--tag={release.tag}", f"--name={key}", f"--path={PACKAGES[key][0]}"]
         if key in ("notify", "bui"):
             args.append("--allow-ffi")
-        result.append((key, args))
+        result.append(Target(key, args, release))
     return result
 
 
@@ -113,7 +146,8 @@ def run(binary, cwd, args):
     return proc.stdout.strip()
 
 
-def verify_release(binary, stage, key):
+def verify_release(binary, stage, target):
+    key, _, release = target
     info = json.loads(run(binary, stage, ["pkg", "info", key, "--json"]))
     src = info.get("source", {})
     if key == "ui":
@@ -122,10 +156,10 @@ def verify_release(binary, stage, key):
                  and src.get("path") == "pkg/ui" and info.get("allow_ffi") is True
                  and info.get("allow_callbacks") == [CALLBACK])
     else:
-        valid = (src.get("url") == URL and src.get("tag") == TAG
-                 and src.get("commit") == RELEASE_COMMIT and src.get("path") == PACKAGES[key][0]
+        valid = (src.get("kind") == "git" and src.get("url") == URL and src.get("tag") == release.tag
+                 and src.get("commit") == release.commit and src.get("path") == PACKAGES[key][0]
                  and info.get("allow_ffi") is (key in ("notify", "bui"))
-                 and info.get("version") == TAG[1:])
+                 and info.get("version") == release.version)
     if not valid or info.get("name") != key or not info.get("cached"):
         raise InstallError(f"Resolved {key!r} does not match the reviewed release or is not cached.")
 
@@ -156,8 +190,8 @@ def install(args):
     extras = ["--offline"] if args.offline else []
     if args.dry_run:
         print("Command preview only; no files, network or cache accessed by Blood.")
-        for _, spec in targets:
-            print("blood pkg add", *spec, *extras)
+        for target in targets:
+            print("blood pkg add", *target.args, *extras)
         print("blood pkg fetch --frozen", *extras)
         return
     location = shutil.which(args.blood)
@@ -173,7 +207,7 @@ def install(args):
         actual = run(binary, stage, ["--version"])
         if not re.match(r"^blood " + re.escape(BLOOD_VERSION) + r"(?:\s|$)", actual):
             raise InstallError(f"Expected Blood {BLOOD_VERSION}; found {actual!r}.")
-        for key, spec in targets:
+        for key, spec, _ in targets:
             print(f"Resolving {key}...", flush=True)
             out = run(binary, stage, ["pkg", "add", *spec, *extras, "--format=compact", "--no-color"])
             lines = out.splitlines()
@@ -183,11 +217,12 @@ def install(args):
             if any(line.startswith(("  ~ ", "  - ")) for line in lines[1:]):
                 raise InstallError(f"Refusing to change an existing dependency pin.\n{out}")
         run(binary, stage, ["pkg", "fetch", "--frozen", *extras, "--format=compact"])
-        for key, _ in targets:
-            verify_release(binary, stage, key)
+        for target in targets:
+            verify_release(binary, stage, target)
         result = {name: (stage / name).read_bytes() for name in FILES}
         changed = publish(project, original, result)
-    print(f"{'Installed' if changed else 'Already installed'}: {', '.join(k for k, _ in targets)} ({TAG}).")
+    summary = ", ".join(f"{target.key} ({target.release.tag})" for target in targets if target.release)
+    print(f"{'Installed' if changed else 'Already installed'}: {summary}.")
 
 
 def main(argv=None):
@@ -197,7 +232,7 @@ def main(argv=None):
     sub = cmds.add_parser("install", help="add packages to an existing standalone package.blood")
     sub.add_argument("packages", nargs="+", help="full package names, namespaces, or all")
     sub.add_argument("--project", type=Path, default=Path.cwd(), help="standalone project directory (default: current directory)")
-    sub.add_argument("--version", default=TAG, help=f"reviewed release tag (default: {TAG})")
+    sub.add_argument("--version", default="latest", help="reviewed version or tag for every selected package (default: latest per package)")
     sub.add_argument("--dry-run", action="store_true", help="print the exact plan without running Blood")
     sub.add_argument("--offline", action="store_true", help="use Blood's previously populated package cache")
     sub.add_argument("--blood", default="blood", help="Blood executable (default: blood on PATH)")
@@ -205,7 +240,10 @@ def main(argv=None):
     try:
         if args.cmd == "list":
             for key, (name, description) in PACKAGES.items():
-                print(f"{name:14} {key:8} {TAG:8} {description}")
+                latest = package_release(key)
+                older = [release.tag for release in RELEASES[key] if release != latest]
+                available = f"; older: {', '.join(older)}" if older else ""
+                print(f"{name:14} {key:8} {latest.tag:20} {description}{available}")
         else:
             install(args)
     except (OSError, InstallError, ValueError) as e:

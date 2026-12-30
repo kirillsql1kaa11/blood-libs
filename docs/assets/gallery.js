@@ -20,7 +20,10 @@
     return n;
   };
   const model = { key: 'card', dark: true, preset: 0, checked: false, enabled: true, value: 75, width: 280, count: 0 };
-  const keys = Object.keys(text);
+  const extra = window.BloodGallery;
+  const links = [...document.querySelectorAll("[data-select]")];
+  const keys = links.map(a => a.dataset.select);
+  let refreshExtra = null;
   const preview = $('preview');
   const controls = $('settings');
   const toggleLabel = t('Уведомления', 'Notifications');
@@ -28,6 +31,7 @@
   const bool = n => n ? 'true' : 'false';
   const quote = JSON.stringify;
   function showCode() {
+    if (refreshExtra) { refreshExtra(); return; }
     const dark = bool(model.dark), [title, body] = presets[model.preset];
     const args = {
       card: ['"file"', quote(title), quote(body), dark],
@@ -88,7 +92,12 @@
     input.addEventListener('input', () => { model[mKey]=Number(input.value); renderProgress(); });
   }
   function createPreview(key) {
-    controls.replaceChildren(); preview.replaceChildren();
+    controls.replaceChildren(); preview.replaceChildren(); refreshExtra = null;
+    const note = $('g-extra-note'); note.hidden = true; note.textContent = '';
+    if (extra.has(key)) {
+      refreshExtra = extra.render(key,{ preview, controls, field, el, note, code:$('snippet'), theme:()=>model.dark });
+      refreshExtra(); return;
+    }
     if (key === 'card') {
       const card = el('div','g-ui-card');
       const heading = el('strong'), body = el('span');
@@ -131,10 +140,45 @@
     document.querySelectorAll('[data-select]').forEach(a => {
       if(a.dataset.select === model.key) a.setAttribute('aria-current','true'); else a.removeAttribute('aria-current');
     });
-    $('g-index').textContent = '0'+(keys.indexOf(model.key)+1)+' / 04';
-    [$('g-title').textContent,$('g-desc').textContent] = text[model.key];
+    $('g-index').textContent = String(keys.indexOf(model.key)+1).padStart(2,'0')+' / '+keys.length;
+    [$('g-title').textContent,$('g-desc').textContent] = text[model.key] || [$(model.key).querySelector('strong').textContent,extra.details(model.key)];
+    const keyPart = model.key;
+    const guide = ['input','select','checkbox','radio','slider'].includes(keyPart) ? 'forms'
+      : ['modal','tabs','sidebar','drag','page'].includes(keyPart) ? 'navigation'
+      : ['loader','surface'].includes(keyPart) ? 'effects' : 'README';
+    $('g-reference').href = 'https://github.com/kirillsql1kaa11/blood-libs/blob/blood-ui-v0.2.0/blood-ui/'+guide+'.md';
     createPreview(model.key);
   }
+  links.forEach(a => a.addEventListener('click', e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    if (location.hash !== a.hash) {
+      history.pushState(null, '', a.hash);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    }
+    $('g-title').focus({preventScroll:true});
+  }));
+  function filterCatalog() {
+    const query = $('g-search').value.trim().toLocaleLowerCase();
+    let count = 0;
+    document.querySelectorAll('.g-group').forEach(group => {
+      let visible = 0;
+      group.querySelectorAll('[data-select]').forEach(a => {
+        a.hidden = ![a.textContent,a.dataset.select,group.querySelector('h3').textContent].join(' ').toLocaleLowerCase().includes(query);
+        if (!a.hidden) visible++;
+      });
+      group.hidden = visible===0; count += visible;
+    });
+    $('g-total').textContent = '/ ' + count;
+    const result = $('g-results');
+    result.hidden = !query;
+    result.textContent = count ? t('Найдено: ','Matches: ') + count : t('Совпадений нет. Попробуйте имя API.', 'No matches. Try an API name.');
+  }
+  $('g-search').addEventListener('input',filterCatalog);
+  $('g-search').addEventListener('keydown',e => {
+    if (e.key === 'Escape') { e.currentTarget.value=''; filterCatalog(); }
+    else if (e.key==='Enter') { const first=links.find(a=>!a.hidden); if(first) first.click(); }
+  });
   $('theme').value='dark';
   function theme() {model.dark = $('theme').value === 'dark'; $('stage').dataset.theme = model.dark ? 'dark' : 'light'; showCode();}
   $('theme').addEventListener('change',theme);

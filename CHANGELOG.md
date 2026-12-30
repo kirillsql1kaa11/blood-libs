@@ -19,6 +19,20 @@ Notable changes to the Blood Libs workspace are listed here.
 
 - Restyled the documentation site with a dark, red-accented, monospaced visual language inspired by Blood.
 
+## [blood-ui-v0.2.0] - 2026-12-30
+
+### Added
+
+- Native text inputs, dropdowns, checkboxes, radio groups and sliders with plain, outlined and filled variants.
+- Native modal dialogs, bottom sheets, tabs, left/right navigation drawers and in-app drag-and-drop with keyboard activation.
+- Six animated loading indicators, configurable gradients, shadows, rounded surfaces and glass-style materials; reduced-motion support and keyed page transitions.
+- Expanded interactive browser gallery on both documentation languages and a native Windows UI showcase.
+- Independent blood-ui version and installer release selection; blood-docx and blood-notify stay at 0.1.0.
+
+### Changed
+
+- GitHub Actions exercises the new native component tests and expanded browser gallery alongside existing checks.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added
@@ -30,4 +44,5 @@ Notable changes to the Blood Libs workspace are listed here.
 - PowerShell scripts to build the workspace and test DOCX output, overwrite protection, and (optionally) Windows notification registration.
 
 [Unreleased]: https://github.com/kirillsql1kaa11/blood-libs/compare/v0.1.0...HEAD
+[blood-ui-v0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.2.0
 [0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.1.0

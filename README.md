@@ -6,17 +6,18 @@
   <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/latest/download/Demo.exe"><img src="https://img.shields.io/badge/Download_demo-Windows_x64-e32948?style=for-the-badge" alt="Download the Windows x64 demo"></a>
   <p>
     <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-24242e" alt="Release v0.1.0"></a>
+    <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.2.0"><img src="https://img.shields.io/badge/blood--ui-v0.2.0-e32948" alt="Blood UI v0.2.0"></a>
     <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="https://img.shields.io/badge/Blood-0.0.25-e32948" alt="Tested with Blood 0.0.25"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-18745b" alt="MIT license"></a>
     <a href="https://github.com/kirillsql1kaa11/blood-libs/actions/workflows/ci.yml"><img src="https://github.com/kirillsql1kaa11/blood-libs/actions/workflows/ci.yml/badge.svg?branch=main" alt="Automated checks"></a>
   </p>
 </div>
 
-| Package | Namespace | What it does |
-| --- | --- | --- |
-| [blood-docx](blood-docx) | `docx` | Create DOCX documents, extract text and edit text runs in memory |
-| [blood-notify](blood-notify) | `notify` | Show and remove Windows x64 notification area icons with balloon messages |
-| [blood-ui](blood-ui) | `bui` | Cards, buttons, switches and animated progress bars for Blood UI |
+| Package | Namespace | Version | What it does |
+| --- | --- | --- | --- |
+| [blood-docx](blood-docx) | `docx` | 0.1.0 | Create DOCX documents, extract text and edit text runs in memory |
+| [blood-notify](blood-notify) | `notify` | 0.1.0 | Show and remove Windows x64 notification area icons with balloon messages |
+| [blood-ui](blood-ui) | `bui` | 0.2.0 | Native form controls, navigation, loaders, motion, and configurable surfaces |
 
 ## Try all three in one app
 
@@ -30,6 +31,10 @@
 1. Switch the theme with **Тёмная тема** and turn Windows notifications on or off with **Уведомления Windows**.
 2. Click **Создать DOCX** to create `blood-report.docx` in the working directory.
 3. Open the file to see the heading and edited text. To run the demo again, rename the file first. The demo never overwrites it.
+
+## Native UI showcase
+
+After building the current Windows demo, launch `./out/Demo.exe --showcase` to explore a native form, navigation, drag-and-drop, loaders and material effects. The [web gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/) is a browser preview of the same APIs.
 
 ## Examples
 
@@ -84,7 +89,7 @@ python installer/blood_libs.py install blood-docx blood-notify --project ../my-a
 python installer/blood_libs.py install all --project ../my-app --dry-run
 ```
 
-Use `docx`, `notify`, `bui` or their full package names. The installer uses Blood's package manager and the current published tag `v0.1.0`; UI also installs the official `ui` dependency with the necessary capabilities. `--dry-run` previews an installation without applying it. The installer keeps existing dependency pins, refuses conflicting versions and only writes the manifest and lockfile after successful resolution. Workspace-root installation is not supported. Use `--blood PATH` to select the compiler and `--offline` to use an already populated cache.
+Use `docx`, `notify`, `bui` or their full package names. The installer uses Blood's package manager and the latest reviewed tag for each package (`v0.1.0` for docx/notify, `blood-ui-v0.2.0` for UI); UI also installs the official `ui` dependency with the necessary capabilities. `--dry-run` previews an installation without applying it. The installer keeps existing dependency pins, refuses conflicting versions and only writes the manifest and lockfile after successful resolution. Workspace-root installation is not supported. Use `--version v0.1.0` for the original packages, or `--version 0.2.0` when installing only blood-ui. Use `--blood PATH` to select the compiler and `--offline` to use an already populated cache.
 
 ### Manual installation
 
@@ -101,7 +106,7 @@ Dep {
 }
 ```
 
-For the Windows package use `name: "notify"`, `path: "blood-notify"` and `allow_ffi: true`. For the components use `name: "bui"`, `path: "blood-ui"` and include the official `ui` dependency as in the [demo manifest](examples/package.blood). All application and library source is Blood. Native Windows calls and the official UI backend require FFI.
+For the Windows package use `name: "notify"`, `path: "blood-notify"` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.2.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). All application and library source is Blood. Native Windows calls and the official UI backend require FFI.
 
 ## Build and test
 
@@ -135,7 +140,7 @@ Planned work, open to feedback:
 
 - **DOCX** — tables, images and replacement across adjacent text runs.
 - **Notify** — a reusable notification owner for command-line programs.
-- **UI** — text inputs, dialogs and more native components.
+- **UI** — further native controls and refinements to the 0.2 component set.
 - **Tooling** — compatibility checks for newer Blood releases.
 
 [Request a feature or report an issue](https://github.com/kirillsql1kaa11/blood-libs/issues). Include your Blood version, OS and a minimal example.

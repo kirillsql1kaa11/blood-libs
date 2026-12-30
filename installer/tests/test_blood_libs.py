@@ -41,7 +41,9 @@ class InstallTests(unittest.TestCase):
         for key, (name, _) in CLI.PACKAGES.items():
             self.assertIn(name, out)
             self.assertIn(key, out)
-        self.assertEqual(out.count(CLI.TAG), 3)
+            row = next(line for line in out.splitlines() if line.startswith(name + " "))
+            for release in CLI.RELEASES[key]:
+                self.assertIn(release.tag, row)
 
     def test_unknown_options_leave_project_intact(self):
         for args in (["typo"], ["docx", "all"], ["docx", "--version", "v9.9.9"]):
@@ -62,6 +64,57 @@ class InstallTests(unittest.TestCase):
         self.assertIn("--name=notify --path=blood-notify --allow-ffi", out)
         self.assertNotIn("--allow-ffi", next(l for l in out.splitlines() if "--name=docx" in l))
         self.assertEqual(snapshot(self.project), old)
+
+    def test_independent_release_catalog(self):
+        new = CLI.Release("0.2.0", "blood-ui-v0.2.0", "a" * 40)
+        releases = {
+            "docx": (CLI.COMMON_RELEASE,),
+            "notify": (CLI.COMMON_RELEASE,),
+            "bui": (CLI.COMMON_RELEASE, new),
+        }
+        with mock.patch.object(CLI, "RELEASES", releases):
+            self.assertEqual(
+                {t.key: t.release for t in CLI.plan(["all"]) if t.release},
+                {"docx": CLI.COMMON_RELEASE, "notify": CLI.COMMON_RELEASE, "bui": new},
+            )
+            self.assertEqual(
+                {t.key: t.release for t in CLI.plan(["all"], "v0.1.0") if t.release},
+                {k: CLI.COMMON_RELEASE for k in releases},
+            )
+            for version in ("0.2.0", "v0.2.0", "blood-ui-v0.2.0", "latest"):
+                self.assertEqual(CLI.plan(["blood-ui"], version)[-1].release, new)
+            status, out, err = self.cli("list")
+            self.assertEqual(status, 0, err)
+            ui_row = next(line for line in out.splitlines() if line.startswith("blood-ui"))
+            self.assertIn(new.tag, ui_row)
+            self.assertIn(CLI.COMMON_RELEASE.tag, ui_row)
+            old = snapshot(self.project)
+            for selected in ("all", "docx", "notify"):
+                status, _, error = self.cli("install", selected, "--version", "v0.2.0",
+                                            "--project", str(self.project), "--dry-run")
+                self.assertNotEqual(status, 0)
+                self.assertIn("Available:", error)
+            self.assertEqual(snapshot(self.project), old)
+
+    def test_verifier_uses_selected_release_metadata(self):
+        new = CLI.Release("0.2.0", "blood-ui-v0.2.0", "a" * 40)
+        with mock.patch.dict(CLI.RELEASES, {"bui": (CLI.COMMON_RELEASE, new)}):
+            target = CLI.plan(["bui"])[-1]
+            info = {"name": "bui", "version": new.version, "allow_ffi": True, "cached": True,
+                    "source": {"kind": "git", "url": CLI.URL, "path": "blood-ui",
+                               "tag": new.tag, "commit": new.commit}}
+            with mock.patch.object(CLI, "run", return_value=json.dumps(info)):
+                CLI.verify_release("blood", self.project, target)
+            for field, value in (("commit", CLI.COMMON_RELEASE.commit), ("tag", CLI.COMMON_RELEASE.tag),
+                                 ("path", "blood-docx"), ("url", "https://example.invalid/repo.git")):
+                with self.subTest(field=field):
+                    wrong = {**info, "source": {**info["source"], field: value}}
+                    with mock.patch.object(CLI, "run", return_value=json.dumps(wrong)):
+                        with self.assertRaises(CLI.InstallError):
+                            CLI.verify_release("blood", self.project, target)
+            with mock.patch.object(CLI, "run", return_value=json.dumps({**info, "version": "0.1.0"})):
+                with self.assertRaises(CLI.InstallError):
+                    CLI.verify_release("blood", self.project, target)
 
     def test_workspace_and_missing_project_are_refused(self):
         (self.root / "workspace.blood").write_text('Workspace { members: ["project with spaces"] }')
@@ -150,11 +203,44 @@ class RealBloodTests(unittest.TestCase):
             if key == "ui":
                 self.assertEqual(info["allow_callbacks"], [CLI.CALLBACK])
             else:
-                self.assertEqual(info["source"]["commit"], CLI.RELEASE_COMMIT)
+                release = CLI.package_release(key)
+                self.assertEqual(info["source"]["commit"], release.commit)
+                self.assertEqual(info["source"]["tag"], release.tag)
+                self.assertEqual(info["version"], release.version)
         self.native("pkg", "fetch", "--frozen", *self.offline)
         old = snapshot(self.project)
         self.assertIn("Already installed", self.install("blood-docx", "blood-notify", "blood-ui", *self.offline))
         self.assertEqual(snapshot(self.project), old)
+
+    def test_explicit_common_release_is_still_available(self):
+        self.install("all", "--version", "v0.1.0", *self.offline)
+        for key in ("docx", "notify", "bui"):
+            info = json.loads(self.native("pkg", "info", key, "--json"))
+            self.assertEqual(info["source"]["commit"], CLI.COMMON_RELEASE.commit)
+            self.assertEqual(info["source"]["tag"], CLI.COMMON_RELEASE.tag)
+            self.assertEqual(info["version"], CLI.COMMON_RELEASE.version)
+        prior = snapshot(self.project)
+        if CLI.package_release("bui") != CLI.COMMON_RELEASE:
+            failure = self.install("bui", *self.offline, expected=1)
+            self.assertIn("Refusing to replace", failure)
+            self.assertEqual(snapshot(self.project), prior)
+
+    def test_explicit_ui_release_exposes_native_function(self):
+        release = CLI.package_release("bui", "blood-ui-v0.2.0")
+        self.install("blood-ui", "--version", "0.2.0", *self.offline)
+        info = json.loads(self.native("pkg", "info", "bui", "--json"))
+        self.assertEqual(info["source"]["commit"], release.commit)
+        self.assertEqual(info["source"]["tag"], release.tag)
+        self.assertEqual(info["version"], "0.2.0")
+        (self.project / "main.blood").write_text(
+            'namespace consumer\n'
+            'fn read_size() -> ui.Size {\n'
+            ' bui.loader_size(bui.LoaderSpec { kind: .Skeleton, size: 20.0 })\n}\n'
+            'test "published ui loader size" {\n'
+            ' let size = read_size()\n assert size.w == 64.0\n assert size.h == 20.0\n}\n',
+            encoding="utf-8")
+        self.native("check", "--frozen")
+        self.assertIn("passed=1", self.native("test", "--frozen", "--engine", "native"))
 
     def test_docx_in_a_real_consumer(self):
         self.install("docx", *self.offline)
@@ -165,7 +251,7 @@ class RealBloodTests(unittest.TestCase):
         self.native("test", "--frozen")
 
     def test_batch_conflict_rolls_back(self):
-        self.native("pkg", "add", CLI.URL, "--rev=" + CLI.RELEASE_COMMIT, "--name=notify",
+        self.native("pkg", "add", CLI.URL, "--rev=" + CLI.COMMON_RELEASE.commit, "--name=notify",
                     "--path=blood-notify", "--allow-ffi", *self.offline)
         old = snapshot(self.project)
         output = self.install("docx", "notify", *self.offline, expected=1)

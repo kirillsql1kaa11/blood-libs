@@ -6,6 +6,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "https://github.com/kirillsql1kaa11/blood-libs"
 RU = {
+    "Native text inputs, dropdowns, checkboxes, radio groups and sliders with plain, outlined and filled variants.": "Нативные поля ввода, выпадающие списки, чекбоксы, радиогруппы и слайдеры в трёх вариантах оформления.",
+    "Native modal dialogs, bottom sheets, tabs, left/right navigation drawers and in-app drag-and-drop with keyboard activation.": "Нативные модальные окна, нижние панели, вкладки, боковая навигация слева и справа, перетаскивание внутри приложения с управлением клавиатурой.",
+    "Six animated loading indicators, configurable gradients, shadows, rounded surfaces and glass-style materials; reduced-motion support and keyed page transitions.": "Шесть анимированных индикаторов, настраиваемые градиенты, тени, скругления и стеклянные материалы; уменьшенная анимация и плавные переходы страниц.",
+    "Expanded interactive browser gallery on both documentation languages and a native Windows UI showcase.": "Расширенная браузерная галерея на двух языках и нативная витрина UI для Windows.",
+    "Independent blood-ui version and installer release selection; blood-docx and blood-notify stay at 0.1.0.": "Независимая версия blood-ui и выбор релиза в установщике; blood-docx и blood-notify остаются на 0.1.0.",
+    "GitHub Actions exercises the new native component tests and expanded browser gallery alongside existing checks.": "GitHub Actions проверяет новые нативные компоненты и расширенную галерею вместе с существующими тестами.",
     "A documentation site for GitHub Pages covering all three libraries.": "Сайт документации GitHub Pages для всех трёх библиотек.",
     "This changelog, with release tags and a comparison link for changes since the latest release.": "Журнал изменений с тегами релизов и ссылкой для сравнения версий.",
     "Dedicated Russian and English changelog pages generated from the repository history.": "Отдельные страницы истории изменений на русском и английском языках, сформированные из журнала репозитория.",
@@ -66,8 +72,8 @@ def render(sections, links, ru):
     for section in sections:
         version = section["version"]
         unreleased = version == "Unreleased"
-        identifier = "unreleased" if unreleased else "v" + version
-        label = t("В разработке", "Unreleased") if unreleased else "v" + version
+        identifier = "unreleased" if unreleased else version if version.startswith("blood-") else "v" + version
+        label = t("В разработке", "Unreleased") if unreleased else ("Blood UI " + version.removeprefix("blood-ui-") if version.startswith("blood-ui-") else "v" + version)
         date = t("Ещё не выпущено отдельным релизом", "Not released separately yet") if unreleased else section["date"]
         groups = []
         for group in section["groups"]:

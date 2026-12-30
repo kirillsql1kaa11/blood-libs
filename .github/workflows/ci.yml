@@ -37,6 +37,9 @@ jobs:
       - name: Verify DOCX, no-overwrite and notification validation without a desktop
         run: ./test.ps1
 
+      - name: Run native Blood UI component tests
+        run: blood test --frozen -k 'bui.' --engine native
+
       - name: Exercise installer against real Blood package manager
         env:
           BLOOD_LIBS_INTEGRATION: '1'
@@ -45,6 +48,15 @@ jobs:
       - name: Measure native DOCX workloads
         if: github.event_name != 'pull_request'
         run: ./benchmark.ps1 -Warmup 2 -Samples 7 -OutputPath out/benchmark-results.json
+
+      - name: Save Windows demo with native UI showcase
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: blood-ui-demo-windows-x64
+          path: out/Demo.exe
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Save benchmark JSON
         if: github.event_name != 'pull_request'
@@ -82,3 +94,6 @@ jobs:
 
       - name: Exercise all four controls on both documentation sites
         run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery.py'
+
+      - name: Exercise expanded UI gallery and variants
+        run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery_expanded.py'
