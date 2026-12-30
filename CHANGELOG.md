@@ -47,6 +47,10 @@ Notable changes to the Blood Libs workspace are listed here.
 - Stable, beta and nightly release channels with authenticated P-256 signed manifests, caller-provisioned trusted keys and anti-replay sequence checks.
 - Bounded range downloads with pause, resume, progress and verified checkpoints; hash-verified differential updates, version catalogs and explicit rollback.
 
+### Fixed
+
+- Request stable synchronization of verified backup bytes and POSIX parent directories before replacement; preserve ordinary executable permissions and document Windows filesystem durability limits.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

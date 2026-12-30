@@ -21,12 +21,54 @@ pub fn installed_checksum(target:str)->str needs { std.sys.Fs, Digest } fails { 
  checksum(file(target)?)?
 }
 
+// Flush directory metadata before replacing the installed file. A strict POSIX directory fsync
+// is required; Blood's std.os.sync_dir_bytes tolerates unsupported filesystems and is a no-op on Windows.
+// Windows still flushes each file and the atomic replacement temp via FlushFileBuffers (.Stable).
+fn flush_parent(path:str) needs {std.sys.Fs} fails {Error} {
+ if std.os.target()==.Windows {return}
+ let parent=std.path.parent_in(std.path.host_flavor(),path) ?? fail Error.Storage
+ let fd=std.sys.Fs.open(parent,.Read) ?? fail Error.Storage
+ let result=try {
+  let st=std.sys.Fs.stat_fd(fd) ?? fail Error.Storage
+  if !(st.kind is .Dir){fail Error.Storage}
+  std.sys.Fs.sync(fd,.Stable) ?? fail Error.Storage
+ }
+ std.sys.Fs.close(move fd) ?? fail Error.Storage
+ if result.is_err(){fail Error.Storage}
+}
+
+// Refuse privilege bits before performing any backup or replacement; retain ordinary rwx subject to umask.
+fn target_mode(path:str)->u32 needs {std.sys.Fs} fails {Error} {
+ let st=std.sys.Fs.stat(path) ?? fail Error.Storage
+ if !(st.kind is .File){fail Error.InvalidArgument}
+ if std.os.target()==.Windows{return 438u32}
+ if (st.mode & 3584u16)!=0{fail Error.InvalidArgument}
+ (st.mode & 511u16).to_u32()
+}
+
 // Exclusive destination creation avoids trampling a pre-existing, unrelated sidecar.
-fn write_new_sidecar(path:str,bytes:[u8]) needs {std.sys.Fs} fails {Error} {
- let fd=std.sys.Fs.open(path,.CreateNew) ?? fail Error.Conflict
+fn write_new_sidecar(path:str,bytes:[u8],mode:u32) needs {std.sys.Fs} fails {Error} {
+ let fd=std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,mode) ?? fail Error.Conflict
  let result=try {std.sys.Fs.write_all(fd,bytes)?;std.sys.Fs.sync(fd,.Stable)?}
  std.sys.Fs.close(move fd) ?? fail Error.Storage
  if result.is_err(){fail Error.Storage}
+ flush_parent(path)?
+}
+
+// Existing files may come from an interrupted older update. Reopen without following symlinks,
+// flush the verified ordinary file itself (Windows requires write access for FlushFileBuffers), then its directory.
+// Private caller-controlled directory and serialized updates are still required.
+fn flush_existing_sidecar(path:str) needs {std.sys.Fs} fails {Error} {
+ let how:std.sys.OpenHow=if std.os.target()==.Windows{.ReadWriteNoFollow}else{.ReadNonBlockNoFollow}
+ let fd=std.sys.Fs.open(path,how) ?? fail Error.Storage
+ let result=try {
+  let st=std.sys.Fs.stat_fd(fd) ?? fail Error.Storage
+  if !(st.kind is .File)||(std.os.target()!=.Windows&&(st.mode & 3584u16)!=0){fail Error.Storage}
+  std.sys.Fs.sync(fd,.Stable) ?? fail Error.Storage
+ }
+ std.sys.Fs.close(move fd) ?? fail Error.Storage
+ if result.is_err(){fail Error.Storage}
+ flush_parent(path)?
 }
 
 pub fn stage(target:str,c:Candidate,pin:Pin,move bytes:Vec<u8>) needs { std.sys.Fs, Digest } fails { Error } {
@@ -38,9 +80,10 @@ pub fn stage(target:str,c:Candidate,pin:Pin,move bytes:Vec<u8>) needs { std.sys.
  if exists(next)? {
   let prev = file(next)?
   verify(c,pin,prev)?
+  flush_existing_sidecar(next)?
   return
  }
- write_new_sidecar(next,bytes.view_of())?
+ write_new_sidecar(next,bytes.view_of(),384u32)?
 }
 
 pub fn prepare(s:Source,current:str,pin:Pin,target:str)->bool needs { std.sys.Process, std.sys.Fs, Digest } fails { Error } {
@@ -65,10 +108,8 @@ pub fn apply(target:str,current:str,pin:Pin)->str needs { std.sys.Fs, Digest } f
 // Preserve ordinary POSIX file permissions (especially the executable bit) during atomic replacement.
 // Special privilege bits are refused rather than inherited by downloaded bytes. Caller owns the private directory.
 fn replace_existing(target:str,bytes:[u8]) needs {std.sys.Fs} fails {Error} {
- if std.os.target()==.Windows {std.sys.Fs.write_atomic(target,bytes) ?? fail Error.Storage;return}
- let st=std.sys.Fs.stat(target) ?? fail Error.Storage
- if !(st.kind is .File)||(st.mode & 3584u16)!=0 {fail Error.InvalidArgument}
- let tx=std.sys.AtomicFile.create(target,(st.mode & 511u16).to_u32()) ?? fail Error.Storage
+ let mode=target_mode(target)?
+ let tx=std.sys.AtomicFile.create(target,mode) ?? fail Error.Storage
  if (try std.sys.AtomicFile.write_all(tx,bytes)).is_err(){std.sys.AtomicFile.abort(move tx);fail Error.Storage}
  std.sys.AtomicFile.commit_durable(move tx,.Stable) ?? fail Error.Storage
 }
@@ -81,13 +122,16 @@ fn apply_exact(target:str,pin:Pin)->str needs {std.sys.Fs,Digest} fails {Error} 
  let original = file(target)?
  let original_sha = checksum(original)?
  if original_sha == pin.sha256 { fail Error.Conflict }
+ let mode=target_mode(target)?
  let backup = "${target}.blood-prev"
  if exists(backup)? {
   if checksum(file(backup)?)? != original_sha { fail Error.Conflict }
  } else {
-  let _ = std.sys.Fs.copy_file_with(target,backup,std.sys.CopyOptions { overwrite:.FailIfExists }) ?? fail Error.Storage
+  write_new_sidecar(backup,original.view_of(),mode)?
  }
  if checksum(file(backup)?)? != original_sha { fail Error.Integrity }
+ // Flush an existing backup too. Never replace the target before its verified backup is stable.
+ flush_existing_sidecar(backup)?
  // Existing verified backup is not rewritten. Atomically replace just the explicit target.
  replace_existing(target,staged.view_of())?
  original_sha
@@ -98,6 +142,8 @@ pub fn rollback(target:str,installed_sha:str,backup_sha:str) needs { std.sys.Fs,
  let now = file(target)?
  let prior = file("${target}.blood-prev")?
  if checksum(now)? != installed_sha || checksum(prior)? != backup_sha { fail Error.Integrity }
+ let _=target_mode(target)?
+ flush_existing_sidecar("${target}.blood-prev")?
  replace_existing(target,prior.view_of())?
 }
 

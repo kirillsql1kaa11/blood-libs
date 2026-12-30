@@ -138,6 +138,9 @@ jobs:
       - name: Exercise resumable updater over loopback HTTPS
         run: python3 blood-updater/smoke/range_local.py
 
+      - name: Inject backup and directory flush faults in a synthetic updater
+        run: python3 blood-updater/smoke/backup_durability.py
+
       - name: Install independent Office interoperability tools
         run: |
           sudo apt-get update

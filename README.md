@@ -55,6 +55,8 @@ Run from a writable folder on Windows x64 with Direct3D 12; no Blood installatio
 
 ## Native UI showcase 0.5.0
 
+<p align="center"><img src="assets/ui05-preview.png" width="880" alt="Actual native Blood UI 0.5 showcase rendered on Windows: rich text and editable chart"></p>
+
 [Download the prebuilt UI 0.5.0 Demo.exe](https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.5.0/Demo.exe) for Windows x64. Open PowerShell in its folder and run:
 
 ```powershell

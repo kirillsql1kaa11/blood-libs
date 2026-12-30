@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "https://github.com/kirillsql1kaa11/blood-libs"
 RU = {
+    "Request stable synchronization of verified backup bytes and POSIX parent directories before replacement; preserve ordinary executable permissions and document Windows filesystem durability limits.": "Стабильная синхронизация проверенной резервной копии и каталогов POSIX до замены, сохранение обычных прав выполнения и документированные ограничения долговечности Windows.",
     "Native rich text editing, interactive line, bar and pie charts, independent window lifecycles, and distinct visual variants across the component catalog.": "Нативный редактор форматированного текста, интерактивные линейные, столбчатые и круговые диаграммы, независимый жизненный цикл окон и разные варианты оформления компонентов.",
     "Event-driven update panel with explicit confirmation and a native showcase for the new controls.": "Панель обновления с событиями и явным подтверждением, нативная витрина новых компонентов.",
     "Editable Word charts with embedded Excel workbooks and caches, vector drawing shapes, configurable paragraph and heading styles with outline levels.": "Редактируемые диаграммы Word со встроенными книгами Excel и кэшами, векторные фигуры, настраиваемые стили абзацев и заголовков с уровнями структуры.",

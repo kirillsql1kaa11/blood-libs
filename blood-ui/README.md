@@ -53,6 +53,8 @@ The installer resolves the official `ui` dependency with the required FFI and ca
 
 ## Native showcase
 
+<img src="../assets/ui05-preview.png" width="880" alt="Actual Blood UI 0.5 native Windows showcase">
+
 Build the Windows demo from the repository root and open its native studio:
 
 ```powershell

@@ -1,0 +1,29 @@
+// Synthetic signed update fixture; only public test key and signature (no private key).
+namespace auditprobe
+const SIGNED_FIXTURE:str="BLOOD-UPDATER/1\nacme|app|v1.4.0-beta.2|beta|42\nF|App.exe|35|6aec23c3f48f90a54854fa83f64087f5e5ff6b52b65f662cd5ea9b706fa8542c\nF|Arm.exe|3|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\nD|App.exe|App.delta|13|5851101e96e8b370bee357089237c91a7d19850b299f14836090c7afb72df990|v1.3.0|e16c47d1b5ac3fa04692682c1dc00e933ee270a4ed4a2cb07732ed32fa932377|6aec23c3f48f90a54854fa83f64087f5e5ff6b52b65f662cd5ea9b706fa8542c|35\n"
+const KEY_X:str="4061ae7b6110199a292684079273acd86cd39cf26d8a45ee3fd7ede8874bbcbb"
+const KEY_Y:str="5d3750021c7fdf63cbf6f735b4d65bb45668dcde953eca02a6daed1660364f39"
+const SIG_FIXTURE:str="65a3c4197fcc0c136bed91cf2e3e69b2c7e4c837dc68e0e1a725e7431418ce57a20801481a6083e708a074e0ddd1ab39b970dcee7d6317f70c24fb99df6f3103"
+const SIG_MALFORMED:str="be6a1b098aad88efc1e616eead69f105a88e24926ddc629de5f8d9ff0458797b30d4dc56a4c2d8577f07dbfd1f96d3d9ac689e52202041e1d1b9e17deadabec8"
+const FIXTURE_BASE:str="old app"
+const FIXTURE_TARGET:str="verified replacement binary fixture"
+const FIXTURE_OLD_SHA:str="e16c47d1b5ac3fa04692682c1dc00e933ee270a4ed4a2cb07732ed32fa932377"
+const FIXTURE_TARGET_SHA:str="6aec23c3f48f90a54854fa83f64087f5e5ff6b52b65f662cd5ea9b706fa8542c"
+pub fn main()->u8 {
+ provide {std.sys.SystemFs,std.sys.SystemEnv,updater.Digest,updater.ManifestCrypto} {
+  let args=std.os.args();if args.len()!=1 {return 1}
+  let source=updater.Source{owner:"acme",repo:"app",asset:"App.exe"}
+  let sig=std.enc.hex_decode_vec(SIG_FIXTURE) ?? return 2
+  let m=updater.verify_signed_manifest(SIGNED_FIXTURE,sig,updater.TrustedKey{x:KEY_X.clone(),y:KEY_Y.clone()},source,"v1.3.0",.Beta,41) ?? return 3
+  let c=updater.initial_catalog(source,.Beta,updater.Pin{tag:"v1.3.0",name:"App.exe",sha256:FIXTURE_OLD_SHA.clone()},FIXTURE_BASE.len(),41) ?? return 4
+  let target=args[0]
+  updater.validate_catalog(target,c) ?? return 5
+  updater.stage_signed(target,c,m,std.bytes.of_str(FIXTURE_TARGET)) ?? return 6
+  let changed=updater.apply_signed(target,c,m) ?? return 7
+  updater.validate_catalog(target,changed) ?? return 8
+  let restored=updater.rollback_catalog(target,changed) ?? return 9
+  if restored.high_water!=42 || !(try updater.catalog_after(restored,m)).is_err() {return 10}
+  updater.validate_catalog(target,restored) ?? return 11
+  return 0
+ }
+}
