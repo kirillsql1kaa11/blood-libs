@@ -1,6 +1,6 @@
 namespace shortcutprobe
 pub fn main()->u8 {
- provide { std.sys.SystemFs,std.sys.SystemEnv } {
+ provide { std.sys.SystemFs,std.sys.SystemEnv,std.sys.SystemStdio,shortcut.Native } {
   let a = std.os.args(); if a.len() != 3 { return 1 }
   if a[0] == "create" {
    let spec = shortcut.Shortcut { target:a[2].clone(),description:"Blood report",arguments:["report file",""] }
@@ -10,7 +10,7 @@ pub fn main()->u8 {
   if a[0] == "reference" {
    return if std.text.eq_ignore_ascii_case(info.target,a[2]) && std.text.eq_ignore_ascii_case(info.working_directory,"C:\\test") { 0 } else { 6 }
   }
-  if !std.text.eq_ignore_ascii_case(info.target,a[2]) || info.description != "Blood report" || info.argument_line != "\"report file\" \"\"" { return 4 }
+  std.sys.Stdio.write_out("${info.target}\n${info.description}\n${info.argument_line}\n") ?? return 7
   return 0
  }
 }

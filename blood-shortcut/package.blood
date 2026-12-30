@@ -1,1 +1,9 @@
-Package { name:"shortcut", version:"0.1.0", caps:[.Fs] }
+Package {
+ name:"shortcut", version:"0.1.0", caps:[.Fs],
+ ffi:Ffi {
+  symbols:["blood_shortcut_materialize"]
+  windows:Link { c_sources:["host/shortcut.c"], libs:["ole32","uuid","kernel32"] }
+  linux:Link { c_sources:["host/shortcut.c"] }
+  macos:Link { c_sources:["host/shortcut.c"] }
+ }
+}

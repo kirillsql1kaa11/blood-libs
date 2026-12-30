@@ -1,16 +1,51 @@
 namespace shortcut
 
+pub extern service Native {
+ priv fn materialize(@ptr input:[u16],count:u64,icon_index:i32,directory:u32,@ptr mut out:[u8],cap:u64,@ptr mut written:[u64])->u32 = "blood_shortcut_materialize"
+}
 fn link_name(path:str)->bool {
  clean(path) && path.len > 4 && std.text.ascii_lower_str(path).ends_with(".lnk")
 }
-/// Use a caller-selected filename. Never creates directories or replaces a file.
-pub fn save_new(path:str,s:Shortcut) needs { std.sys.Fs } fails { Error } {
+fn terminated(mut input:Vec<u16>,s:str) {
+ let chars = std.utf16.utf8_to_utf16(s)
+ for c in chars { input.push(c) }; input.push(0)
+}
+/// Native Shell persistence on Windows. On other local platforms create the
+/// portable binary representation instead. No target is executed or resolved.
+pub fn native_bytes(s:Shortcut)->Vec<u8> needs { Native } fails { Error } {
+ // Same validation and quoting as the format-only portable writer.
+ let portable = encode(s)?
+ if !(std.os.target() is .Windows) { return move portable }
+ let args = argument_line(s.arguments)?
+ let input:Vec<u16> = []
+ terminated(mut input,s.target); terminated(mut input,args); terminated(mut input,s.description)
+ terminated(mut input,s.working_directory); terminated(mut input,s.icon)
+ let storage = Vec.filled<u8>(LIMIT,0)
+ let size = Vec.filled<u64>(1,0)
+ let result = Native.materialize(input.view_of(),input.len(),s.icon_index,if s.directory { 1u32 } else { 0u32 },mut storage,LIMIT,mut size)
+ if result == 1 { fail Error.InvalidArgument }; if result == 3 { fail Error.TooLarge }
+ if result != 0 || size[0] < 80 || size[0] > LIMIT { fail Error.Storage }
+ let data:Vec<u8> = []; for i in 0..size[0] { data.push(storage[i]) }; data
+}
+fn save_bytes(path:str,bytes:[u8]) needs { std.sys.Fs } fails { Error } {
  if !link_name(path) { fail Error.InvalidArgument }
- let data = encode(s)?
  let fd = std.sys.Fs.open(path,.CreateNew) ?? fail Error.Storage
- let outcome = try std.sys.Fs.write_all(fd,data.view_of())
+ let outcome = try std.sys.Fs.write_all(fd,bytes)
  std.sys.Fs.close(move fd) ?? fail Error.Storage
  match move outcome { .Ok(_) => (), .Err(_) => fail Error.Storage }
+}
+/// Use a caller-selected filename. Never creates directories or replaces a file.
+/// Windows applications should use this native writer for Explorer compatibility.
+pub fn save_new(path:str,s:Shortcut) needs { std.sys.Fs, Native } fails { Error } {
+ if !link_name(path) { fail Error.InvalidArgument }
+ let data = native_bytes(s)?
+ save_bytes(path,data.view_of())?
+}
+/// File-only portable MS-SHLLINK serialization; Explorer's display of
+/// LinkInfo-only records is not dependable. Useful for archives/codec exchange.
+pub fn save_portable(path:str,s:Shortcut) needs { std.sys.Fs } fails { Error } {
+ let data = encode(s)?
+ save_bytes(path,data.view_of())?
 }
 pub fn read(path:str)->LinkInfo needs { std.sys.Fs } fails { Error } {
  if !link_name(path) { fail Error.InvalidArgument }

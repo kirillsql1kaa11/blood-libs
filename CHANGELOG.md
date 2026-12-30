@@ -51,7 +51,7 @@ Notable changes to the Blood Libs workspace are listed here.
 
 ### Added
 
-- Pure Blood codec and no-overwrite file helpers for local Windows .lnk shortcuts; no target execution.
+- Pure Blood .lnk codec and native Windows Shell Link creation with no-overwrite file helpers; no target execution.
 
 ## [blood-capture-v0.1.0] - 2026-12-30
 
