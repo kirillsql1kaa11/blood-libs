@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" width="104" height="104" alt="Blood Libs logo">
   <h1>Blood Libs</h1>
   <p>Create Word documents, send Windows notifications and build desktop interfaces in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
-  <p><a href="https://kirillsql1kaa11.github.io/blood-libs/">Documentation (RU)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/en/">Documentation (EN)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/gallery/">UI gallery</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/benchmarks/">Benchmarks</a> · <a href="CHANGELOG.md">Changelog</a></p>
+  <p><a href="https://kirillsql1kaa11.github.io/blood-libs/">Documentation (RU)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/en/">Documentation (EN)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/gallery/">UI gallery</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/benchmarks/">Benchmarks</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/changelog/">Changelog</a> · <a href="CHANGELOG.md">Change log source</a></p>
   <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/latest/download/Demo.exe"><img src="https://img.shields.io/badge/Download_demo-Windows_x64-e32948?style=for-the-badge" alt="Download the Windows x64 demo"></a>
   <p>
     <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-24242e" alt="Release v0.1.0"></a>

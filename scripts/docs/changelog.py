@@ -1,0 +1,108 @@
+import argparse
+import html
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BASE = "https://github.com/kirillsql1kaa11/blood-libs"
+RU = {
+    "A documentation site for GitHub Pages covering all three libraries.": "Сайт документации GitHub Pages для всех трёх библиотек.",
+    "This changelog, with release tags and a comparison link for changes since the latest release.": "Журнал изменений с тегами релизов и ссылкой для сравнения версий.",
+    "Dedicated Russian and English changelog pages generated from the repository history.": "Отдельные страницы истории изменений на русском и английском языках, сформированные из журнала репозитория.",
+    "An interactive RU/EN gallery for the four existing blood-ui components, with adjustable parameters and copyable Blood calls.": "Интерактивная галерея четырёх компонентов blood-ui на двух языках с настройкой параметров и копированием вызовов Blood.",
+    "GitHub Actions for the Windows x64 build and headless checks, with benchmark JSON artifacts.": "GitHub Actions для сборки Windows x64 и автоматических проверок, с JSON-артефактами бенчмарков.",
+    "Reproducible native DOCX benchmarks for document creation, opening, replacement, and serialization.": "Воспроизводимые нативные замеры создания, открытия, замены текста и сериализации DOCX.",
+    "GitHub issue forms for bug reports and feature requests, with a pull request testing checklist.": "Формы Issues для ошибок и предложений, чек-лист тестирования Pull Request.",
+    "A unified CLI installer with package selection, pinned versions, dry-run, and transactional manifest/lockfile updates.": "Единый CLI-установщик с выбором пакетов, закреплёнными версиями, предварительным просмотром и безопасным обновлением манифеста и lock-файла.",
+    "Restyled the documentation site with a dark, red-accented, monospaced visual language inspired by Blood.": "Документация оформлена в чёрно-красном моноширинном стиле Blood.",
+    "**blood-docx:** Create DOCX files in memory, add headings and paragraphs, extract text, and replace text within individual Word text elements.": "**blood-docx:** создание DOCX в памяти, добавление заголовков и абзацев, извлечение и замена текста в отдельных текстовых элементах Word.",
+    "**blood-notify:** Show, update, and remove Windows x64 notification area icons with balloon messages.": "**blood-notify:** показ, обновление и удаление значков Windows x64 с всплывающими уведомлениями.",
+    "**blood-ui:** Build light and dark interfaces with cards, primary buttons, switches, and animated progress bars.": "**blood-ui:** светлые и тёмные интерфейсы с карточками, кнопками, переключателями и анимированными индикаторами прогресса.",
+    "A Windows desktop demo that combines the three packages: switch themes, export a report, and send a notification.": "Демо Windows объединяет три пакета: переключает тему, экспортирует отчёт и отправляет уведомление.",
+    "PowerShell scripts to build the workspace and test DOCX output, overwrite protection, and (optionally) Windows notification registration.": "PowerShell-скрипты сборки и проверки DOCX, защиты от перезаписи и, опционально, регистрации уведомлений Windows.",
+}
+CATEGORIES = {"Added": "Добавлено", "Changed": "Изменено", "Fixed": "Исправлено", "Removed": "Удалено", "Deprecated": "Устарело", "Security": "Безопасность"}
+
+
+def parse(source):
+    sections = []
+    links = {}
+    release = category = None
+    for line in source.splitlines():
+        if m := re.fullmatch(r"## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?", line):
+            release = {"version": m[1], "date": m[2], "groups": []}
+            sections.append(release)
+            category = None
+        elif m := re.fullmatch(r"### (.+)", line):
+            if release is None:
+                raise ValueError(f"Unscoped category: {line}")
+            category = {"title": m[1], "entries": []}
+            release["groups"].append(category)
+        elif line.startswith("- "):
+            if category is None:
+                raise ValueError(f"Unscoped entry: {line}")
+            category["entries"].append(line[2:])
+        elif m := re.fullmatch(r"\[([^\]]+)\]: (https://[^\s]+)", line):
+            links[m[1]] = m[2]
+        elif not line or line == "# Changelog" or line == "Notable changes to the Blood Libs workspace are listed here.":
+            continue
+        else:
+            raise ValueError(f"Unsupported changelog line: {line}")
+    if not sections or any(release["version"] not in links for release in sections):
+        raise ValueError("Changelog is missing a release section or link")
+    return sections, links
+
+
+def inline(text):
+    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", html.escape(text))
+
+
+def render(sections, links, ru):
+    a = "../assets" if ru else "../../assets"
+    other = "../en/changelog/" if ru else "../../changelog/"
+    t = lambda x, y: x if ru else y
+    title = t("История изменений", "Changelog")
+    items = []
+    for section in sections:
+        version = section["version"]
+        unreleased = version == "Unreleased"
+        identifier = "unreleased" if unreleased else "v" + version
+        label = t("В разработке", "Unreleased") if unreleased else "v" + version
+        date = t("Ещё не выпущено отдельным релизом", "Not released separately yet") if unreleased else section["date"]
+        groups = []
+        for group in section["groups"]:
+            entries = []
+            for entry in group["entries"]:
+                translated = RU.get(entry) if ru else None
+                fallback = ' lang="en"' if ru and translated is None else ""
+                entries.append(f"<li{fallback}>{inline(translated or entry)}</li>")
+            category = CATEGORIES.get(group["title"], group["title"]) if ru else group["title"]
+            groups.append(f'<h3>{html.escape(category)}</h3><ul class="detail-list">{"".join(entries)}</ul>')
+        action = t("Сравнить изменения", "Compare changes") if unreleased else t("Открыть релиз", "Open release")
+        items.append(f'<section class="change-entry" id="{html.escape(identifier)}"><div><div class="sectnum">{t("Текущая разработка","Work in progress") if unreleased else t("Релиз","Release")}</div><h2>{html.escape(label)}</h2><p>{html.escape(date or "")}</p><a class="textlink" href="{html.escape(links[version])}">{action} ↗</a></div><div>{"".join(groups)}</div></section>')
+    lang = t("ru", "en")
+    return f'''<!doctype html>
+<html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0d0d0d"><title>{title} · Blood Libs</title><link rel="icon" href="{a}/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="{a}/site.css"><link rel="stylesheet" href="{a}/changelog.css"></head>
+<body><a class="skip" href="#history">{t("К истории","Skip to history")}</a><header><div class="wrap bar"><a class="brand" href="../index.html"><img src="{a}/logo.svg" alt="" width="34" height="34">Blood Libs</a><nav aria-label="{t("Главное меню","Main navigation")}"><a href="../index.html">{t("Документация","Docs")}</a><a href="{BASE}/releases" class="longnav">{t("Релизы","Releases")}</a><a class="locale" href="{other}" hreflang="{t("en","ru")}">{t("EN","RU")}</a></nav></div></header>
+<main class="wrap change"><div class="change-intro"><div class="over">Blood Libs / releases</div><h1>{title}</h1><p>{t("От первого релиза до текущей разработки. Здесь перечислены изменения из официального CHANGELOG.md нашего репозитория.","From the first release to current development. Changes from the repository’s canonical CHANGELOG.md.")}</p><a class="textlink" href="{BASE}/blob/main/CHANGELOG.md">{t("Исходный CHANGELOG.md","Source CHANGELOG.md")} ↗</a></div><div id="history">{"".join(items)}</div></main><footer><div class="wrap foot"><b>Blood Libs</b><a href="../index.html">{t("Документация","Documentation")}</a><a href="{BASE}">GitHub ↗</a></div></footer></body></html>
+'''
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate the website changelog from CHANGELOG.md")
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    sections, links = parse((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    for ru, output in [(True, "docs/changelog/index.html"), (False, "docs/en/changelog/index.html")]:
+        path = ROOT / output
+        expected = render(sections, links, ru)
+        if args.check:
+            if not path.exists() or path.read_text(encoding="utf-8") != expected:
+                parser.error(f"{output} is stale; run python scripts/docs/changelog.py")
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(expected, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

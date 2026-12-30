@@ -68,6 +68,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check that published changelog matches source
+        run: python3 scripts/docs/changelog.py --check
+
       - name: Test installer command planning and safe failure
         run: python3 -m unittest discover -s installer/tests -v
 

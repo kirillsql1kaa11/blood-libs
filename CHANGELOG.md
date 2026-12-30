@@ -8,6 +8,7 @@ Notable changes to the Blood Libs workspace are listed here.
 
 - A documentation site for GitHub Pages covering all three libraries.
 - This changelog, with release tags and a comparison link for changes since the latest release.
+- Dedicated Russian and English changelog pages generated from the repository history.
 - An interactive RU/EN gallery for the four existing blood-ui components, with adjustable parameters and copyable Blood calls.
 - GitHub Actions for the Windows x64 build and headless checks, with benchmark JSON artifacts.
 - Reproducible native DOCX benchmarks for document creation, opening, replacement, and serialization.
