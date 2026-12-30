@@ -1,0 +1,45 @@
+namespace notify
+
+pub extern service Shell {
+ fn icon(instance:u64,id:u64)->u64 = "LoadIconW"
+ fn utf16(cp:u32,flags:u32,@ptr input:[u8],length:i32,@ptr mut dest:[u16],capacity:i32)->i32 = "MultiByteToWideChar"
+ fn send(action:u32,@ptr data:[u16])->i32 = "Shell_NotifyIconW"
+}
+
+@derive(Copy) pub enum Kind { Info, Warning, Error }
+pub enum Error { InvalidWindow, InvalidText, Rejected }
+
+fn number(mut buf:Vec<u16>,at:u64,value:u64) {
+ for i in 0..4u64 { buf[at+i] = ((value >> (16*i)) & 65535).to_u16() }
+}
+
+fn field(mut buf:Vec<u16>,at:u64,cap:u64,s:str)->bool needs { Shell } {
+ if s.is_empty() || s.contains("\0") { return false }
+ let temp = Vec.filled<u16>(cap,0)
+ let n = Shell.utf16(65001,8,s,s.len().to_i32(),mut temp,cap.to_i32()-1)
+ if n <= 0 { return false }
+ for i in 0..n.to_u64() { buf[at+i] = temp[i] }
+ true
+}
+
+fn base(hwnd:u64,id:u32)->Vec<u16> {
+ let data = Vec.filled<u16>(488,0)
+ data[0] = 976
+ number(mut data,4,hwnd)
+ number(mut data,8,id.to_u64())
+ data
+}
+
+pub fn show(hwnd:u64,id:u32,title:str,body:str,kind:Kind) needs { Shell } fails { Error } {
+ if hwnd == 0 { fail Error.InvalidWindow }
+ let data = base(hwnd,id)
+ if !field(mut data,410,64,title) || !field(mut data,152,256,body) || !field(mut data,20,128,title) { fail Error.InvalidText }
+ data[10] = 22
+ data[474] = match kind { .Info => 1, .Warning => 2, .Error => 3 }
+ number(mut data,16,Shell.icon(0,32512))
+ if Shell.send(0,data) == 0 && Shell.send(1,data) == 0 { fail Error.Rejected }
+}
+
+pub fn remove(hwnd:u64,id:u32)->bool needs { Shell } {
+ hwnd != 0 && Shell.send(2,base(hwnd,id)) != 0
+}
