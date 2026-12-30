@@ -1,0 +1,97 @@
+namespace docxbench
+
+priv const HEADING: str = "Дорожный журнал"
+priv const ORIGINAL: str = "draft"
+priv const UPDATED: str = "ready"
+
+priv fn paragraph(i: u64, needle: str) -> str {
+    let state: str = if i % 4 == 0 { needle } else { "stable" }
+    "Шаг ${i}: <A> & <B> | status=${state}"
+}
+
+priv fn document(rows: u64) -> docx.Document fails { docx.Error } {
+    let doc = docx.Document.new()?
+    doc.heading(HEADING, 1)?
+    for i in 0..rows { doc.paragraph(paragraph(i, ORIGINAL)) }
+    doc
+}
+
+priv fn expected(rows: u64, needle: str) -> str {
+    let result: str = "${HEADING}\n"
+    for i in 0..rows {
+        result.push(paragraph(i, needle))
+        result.push("\n")
+    }
+    result
+}
+
+priv fn sample(job: u64, rows: u64, fixture: [u8], original: str, updated: str) -> u64 fails { docx.Error } {
+    if job == 0 {
+        let t = std.perf.now_ns()
+        let doc = document(rows)?
+        let ns = std.perf.now_ns() - t
+        if doc.text() != original { fail docx.Error.InvalidXml }
+        return ns
+    }
+    if job == 1 {
+        let t = std.perf.now_ns()
+        let opened = docx.Document.open(fixture)?
+        let ns = std.perf.now_ns() - t
+        if opened.text() != original { fail docx.Error.InvalidXml }
+        return ns
+    }
+    let prepared = docx.Document.open(fixture)?
+    if job == 2 {
+        let t = std.perf.now_ns()
+        let changed = prepared.replace(ORIGINAL, UPDATED)
+        let ns = std.perf.now_ns() - t
+        if changed != (rows + 3) / 4 || prepared.text() != updated { fail docx.Error.InvalidXml }
+        return ns
+    }
+    let t = std.perf.now_ns()
+    let serialized = prepared.bytes()?
+    let ns = std.perf.now_ns() - t
+    let reopened = docx.Document.open(serialized)?
+    if reopened.text() != original { fail docx.Error.InvalidXml }
+    ns
+}
+
+priv fn suite(rows: u64, warmup: u64, samples: u64) -> bool needs { std.sys.Stdio } fails { docx.Error, std.sys.IoError } {
+    let seed = document(rows)?
+    let fixture = seed.bytes()?
+    let original = expected(rows, ORIGINAL)
+    let updated = expected(rows, UPDATED)
+    let names: Vec<str> = ["create", "open", "replace", "serialize"]
+    for round in 0..(warmup + samples) {
+        for step in 0u64..4u64 {
+            let job = (round + step) % 4
+            let ns = sample(job, rows, fixture, original, updated)?
+            if ns == 0 { return false }
+            if round >= warmup {
+                let index = round - warmup + 1
+                let name = names[job]
+                let length = fixture.len()
+                std.sys.Stdio.write_out("SAMPLE|${name}|${rows}|${length}|${index}|${ns}\n")?
+            }
+        }
+    }
+    true
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio } {
+        let args = std.os.args()
+        if args.len() != 2 { std.sys.Stdio.eprintln("usage: docx-bench WARMUP SAMPLES"); return 2 }
+        let warmup = std.text.parse_u64(args[0]) ?? 0
+        let samples = std.text.parse_u64(args[1]) ?? 0
+        if warmup < 1 || warmup > 100 || samples < 3 || samples > 200 {
+            std.sys.Stdio.eprintln("expected 1..100 warmups and 3..200 samples")
+            return 2
+        }
+        if !(suite(8, warmup, samples) ?? false) || !(suite(64, warmup, samples) ?? false) {
+            std.sys.Stdio.eprintln("DOCX benchmark failed validation; discard all timings")
+            return 1
+        }
+        0
+    }
+}

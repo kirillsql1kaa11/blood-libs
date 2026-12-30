@@ -1,0 +1,6 @@
+Package {
+    name: "docxbench"
+    entry: "docxbench.main"
+    deps: [Dep { name: "docx" }]
+    caps: [.Env, .Stdio]
+}

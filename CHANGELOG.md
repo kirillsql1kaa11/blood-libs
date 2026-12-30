@@ -8,6 +8,13 @@ Notable changes to the Blood Libs workspace are listed here.
 
 - A documentation site for GitHub Pages covering all three libraries.
 - This changelog, with release tags and a comparison link for changes since the latest release.
+- An interactive RU/EN gallery for the four existing blood-ui components, with adjustable parameters and copyable Blood calls.
+- GitHub Actions for the Windows x64 build and headless checks, with benchmark JSON artifacts.
+- Reproducible native DOCX benchmarks for document creation, opening, replacement, and serialization.
+
+### Changed
+
+- Restyled the documentation site with a dark, red-accented, monospaced visual language inspired by Blood.
 
 ## [0.1.0] - 2026-12-30
 

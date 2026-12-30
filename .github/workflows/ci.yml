@@ -1,0 +1,73 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-libs-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  native:
+    name: Windows x64 / Blood 0.0.25
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Install Blood and LLVM-MinGW
+        run: ./scripts/ci/install-toolchain.ps1
+
+      - name: Build native demo from locked packages
+        run: ./build.ps1
+
+      - name: Verify DOCX, no-overwrite and notification validation without a desktop
+        run: ./test.ps1
+
+      - name: Measure native DOCX workloads
+        if: github.event_name != 'pull_request'
+        run: ./benchmark.ps1 -Warmup 2 -Samples 7 -OutputPath out/benchmark-results.json
+
+      - name: Save benchmark JSON
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: blood-benchmarks-windows-x64
+          path: out/benchmark-results.json
+          if-no-files-found: error
+          retention-days: 30
+
+  gallery:
+    name: Gallery / Chromium
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Install browser test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/gallery"
+          "$RUNNER_TEMP/gallery/bin/pip" install playwright==1.62.0
+          "$RUNNER_TEMP/gallery/bin/python" -m playwright install --with-deps chromium
+
+      - name: Exercise all four controls on both documentation sites
+        run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery.py'

@@ -1,1 +1,1 @@
-Workspace { members: ["blood-docx","blood-notify","blood-ui","examples"] }
+Workspace { members: ["blood-docx","blood-notify","blood-ui","examples","benchmarks"] }

@@ -1,0 +1,34 @@
+# Blood DOCX benchmarks
+
+[Русский](#русский) · [English](#english)
+
+## Русский
+
+Из корня репозитория запустите в PowerShell 7:
+
+```powershell
+./benchmark.ps1 -Warmup 2 -Samples 7 -OutputPath out/benchmark-results.json
+```
+
+Нужны Blood 0.0.25 и Clang в `PATH` (для Windows x64 используйте тот же LLVM-MinGW, что и при сборке демо). При первом запуске `blood pkg fetch` загружает зависимости из `package.lock`. Скрипт собирает отдельный консольный исполняемый файл в release-режиме. Окно приложения и Microsoft Word не нужны. Команда работает и на Linux x86-64 с нативным Blood, Clang и PowerShell 7; это не делает Windows-уведомления или демо кроссплатформенными.
+
+В одном процессе измеряются четыре операции для двух размеров документа: один заголовок и **8 или 64 абзаца**. Текст фиксирован, содержит кириллицу, специальные символы XML и номер абзаца. Каждая четвёртая строка содержит заменяемое слово.
+
+| Операция | Что действительно измеряется |
+| --- | --- |
+| `create` | `Document.new`, формирование строк, добавление заголовка и абзацев. Без сериализации. |
+| `open` | `Document.open` на готовом DOCX в памяти. Без чтения файла или извлечения текста. |
+| `replace` | Замена `draft` на `ready` в свежем открытом документе; подготовка не измеряется. |
+| `serialize` | `Document.bytes` на свежем открытом документе, включая XML и упаковку ZIP. Без записи на диск. |
+
+Таймер монотонный: `std.perf.now_ns()`. Один замер соответствует одной операции, а начальная операция в каждом раунде меняется. После каждой операции, в том числе при прогреве, проверяется точный текст документа. Для `replace` проверяется ещё и число замен, для `serialize` документ открывается заново. Проверки, запуск процесса, создание архива-образца и вывод результатов не входят в интервалы. При ошибке проверки скрипт завершается с ненулевым кодом и не заменяет прошлый отчёт.
+
+Таблица показывает медиану в микросекундах на операцию. JSON содержит все отдельные значения, минимум, медиану и максимум **в наносекундах**, размер DOCX в байтах, настройки, ОС, CPU и версии инструментов. Для сравнения версий запускайте их на одной машине и в одинаковых условиях; результаты CI не являются нормативом производительности. Время отрисовки UI и доставки уведомления не измеряется: для них нужны графическая сессия или Windows Shell и другой сценарий измерения.
+
+## English
+
+From the repository root in PowerShell 7, run the command above. Install Blood 0.0.25 and Clang on `PATH`; on Windows x64, use the LLVM-MinGW toolchain from the demo build. The first run fetches locked dependencies. It builds a dedicated release console executable. Neither Word nor a desktop session is required for these DOCX measurements. A native Linux x86-64 Blood toolchain and PowerShell 7 also work for this suite.
+
+Each deterministic fixture has one heading and either 8 or 64 numbered paragraphs with Cyrillic text and XML metacharacters. Every fourth paragraph matches the replacement. `create` constructs the strings and document in memory; `open` parses the prepared DOCX bytes; `replace` changes `draft` to `ready` in a freshly opened copy; `serialize` writes XML and ZIP bytes from a freshly opened copy. No workload performs file I/O. Fixture setup, validation and reporting are outside each timed interval.
+
+All operations run in one native process, rotating the first operation of each round. Each sample times one document operation with `std.perf.now_ns()`. After every pass, including warmups, exact text is checked; replacement counts and serialized round trips are checked too. A validation failure exits nonzero and no new report is written. Warmups are discarded. The terminal table shows median **µs/op**; JSON includes all samples and min/median/max **ns/op**, ZIP byte sizes, environment and parameters. Even sample counts average the two middle values. Compare on the same host and toolchain rather than treating shared CI times as a regression threshold. UI frame times and notification delivery are intentionally not estimated by this headless suite.
