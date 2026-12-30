@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Blood Libs">
+  <rect x="3" y="3" width="122" height="122" rx="31" fill="#14141b" stroke="#393945" stroke-width="2"/>
+  <path d="M20 78 64 101 108 78V90L64 113 20 90Z" fill="#bd193e"/>
+  <path d="M20 58 64 81 108 58V70L64 93 20 70Z" fill="#fa3855"/>
+  <path d="M20 49 64 25 108 49 64 73Z" fill="#ff6374"/>
+  <path d="M64 12C59 25 47 35 47 46a17 17 0 0 0 34 0c0-11-12-21-17-34Z" fill="#fff5ec" stroke="#14141b" stroke-width="5"/>
+  <path d="M55 46q1 8 9 9" fill="none" stroke="#fa3855" stroke-width="4" stroke-linecap="round"/>
+</svg>

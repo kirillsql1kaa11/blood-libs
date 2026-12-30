@@ -1,0 +1,23 @@
+# Changelog
+
+Notable changes to the Blood Libs workspace are listed here.
+
+## [Unreleased]
+
+### Added
+
+- A documentation site for GitHub Pages covering all three libraries.
+- This changelog, with release tags and a comparison link for changes since the latest release.
+
+## [0.1.0] - 2026-12-30
+
+### Added
+
+- **blood-docx:** Create DOCX files in memory, add headings and paragraphs, extract text, and replace text within individual Word text elements.
+- **blood-notify:** Show, update, and remove Windows x64 notification area icons with balloon messages.
+- **blood-ui:** Build light and dark interfaces with cards, primary buttons, switches, and animated progress bars.
+- A Windows desktop demo that combines the three packages: switch themes, export a report, and send a notification.
+- PowerShell scripts to build the workspace and test DOCX output, overwrite protection, and (optionally) Windows notification registration.
+
+[Unreleased]: https://github.com/kirillsql1kaa11/blood-libs/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.1.0
