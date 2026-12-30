@@ -266,7 +266,7 @@ class RealBloodTests(unittest.TestCase):
             self.assertIn("passed=1", self.native("test", "--frozen", "--engine", "native"))
 
     def test_current_notification_and_ui_examples_compile(self):
-        if CLI.package_release("notify") == CLI.COMMON_RELEASE or CLI.package_release("bui").version not in ("0.3.0", "0.4.0"):
+        if CLI.package_release("notify") == CLI.COMMON_RELEASE or CLI.package_release("bui").version not in ("0.3.0", "0.4.0", "0.5.0"):
             self.skipTest("new independent tags not yet published")
         self.install("notify", "bui", *self.offline)
         n = json.loads(self.native("pkg", "info", "notify", "--json"))
@@ -298,6 +298,18 @@ class RealBloodTests(unittest.TestCase):
             code = blocks[1] if key == "docx" else blocks[0]
             functions.append(html.unescape(code))
         (self.project / "main.blood").write_text("namespace consumer\n" + "\n\n".join(functions), encoding="utf-8")
+        self.native("check", "--frozen")
+
+    def test_current_05_release_examples_compile(self):
+        expected = {"docx":"0.4.0","xlsx":"0.3.0","bui":"0.5.0","updater":"0.2.0"}
+        if any(CLI.package_release(k).version != v for k,v in expected.items()):
+            self.skipTest("new independent tags not yet published")
+        self.install(*expected, *self.offline)
+        for lang,filepath in [("ru","docs/index.html"),("en","docs/en/index.html")]:
+            source=(SCRIPT.parents[1] / filepath).read_text(encoding="utf-8")
+            samples=re.findall(r'<code data-release-example="([^"]+)">(.*?)</code>',source,re.S)
+            self.assertEqual({name for name,_ in samples},set(expected))
+            (self.project / f"{lang}.blood").write_text(f"namespace consumer.{lang}\n"+"\n\n".join(html.unescape(code) for _,code in samples),encoding="utf-8")
         self.native("check", "--frozen")
 
     def test_batch_conflict_rolls_back(self):

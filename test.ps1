@@ -101,3 +101,18 @@ try {
     }
     Write-Output 'Workbench native demo sequence: five genuine frames, actual document export and offline fixtures PASS'
 } finally { $env:BLOOD_UI_FORCE_WARP = $previousWarp }
+
+$previousWarp = $env:BLOOD_UI_FORCE_WARP
+try {
+    $env:BLOOD_UI_FORCE_WARP = '1'
+    Invoke-WorkbenchTest '--test-ui05' 0
+    Invoke-WorkbenchTest '--render-ui05' 0
+    $ui05 = Join-Path $dir.FullName 'workbench-ui05.png'
+    $bytes = [IO.File]::ReadAllBytes($ui05)
+    if ($bytes.Length -lt 1000 -or $bytes.Length -gt 3000000 -or [BitConverter]::ToString($bytes,0,8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw 'UI 0.5 native screenshot invalid' }
+    $hash = (Get-FileHash $ui05).Hash
+    Invoke-WorkbenchTest '--render-ui05' 57
+    if ((Get-FileHash $ui05).Hash -ne $hash) { throw 'UI 0.5 preview overwrote existing PNG' }
+    Copy-Item $ui05 (Join-Path $PWD 'out/workbench-ui05.png') -Force
+    Write-Output 'Blood UI 0.5 native rich editing, chart action, two independent offscreen surfaces and preview PASS'
+} finally { $env:BLOOD_UI_FORCE_WARP = $previousWarp }

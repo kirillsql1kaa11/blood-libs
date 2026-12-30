@@ -1,0 +1,98 @@
+/// Independent native windows with caller-owned application state.
+/// One deck owns exactly one shell and one scene. Pump several decks on the
+/// same UI thread; closing one never invalidates another.
+namespace bui
+
+pub struct WindowDeck<S,Msg> {
+    pub state:S
+    priv shell:ui.Window
+    priv scene:ui.Scene<Msg>
+    priv alive:bool=true
+    priv native:bool=true
+}
+
+/// For deterministic tests. Headless construction does not open an OS window.
+pub fn WindowDeck.headless<S,Msg:std.Clone + std.Storable>(id:u64,w:f32,h:f32,move state:S,
+    dark:bool) -> WindowDeck<S,Msg> {
+    let theme:ui.tokens.Theme=if dark {.Dark}else{.Light}
+    let scene=ui.Scene.open<Msg>(id,w,h);scene.prefer(.Instant)
+    WindowDeck<S,Msg> {state:move state,shell:ui.Window.headless(theme),scene:move scene,native:false}
+}
+/// For native desktop applications. Give each window a distinct stable id.
+/// Must be called and pumped on the UI thread.
+pub fn WindowDeck.open<S,Msg:std.Clone + std.Storable>(id:u64,w:f32,h:f32,title:str,move state:S,
+    dark:bool) -> WindowDeck<S,Msg> needs {ui.WindowHost} {
+    let theme:ui.tokens.Theme=if dark {.Dark}else{.Light}
+    let shell=ui.Window.open(w,h,title,theme,.Standard {})
+    let alive=shell.is_open()
+    WindowDeck<S,Msg> {state:move state,shell:move shell,scene:ui.Scene.open<Msg>(id,w,h),alive}
+}
+/// Genuine native offscreen host for screenshot/CI and independent-lifecycle
+/// testing. Unlike headless(), this opens the platform GPU-backed shell.
+pub fn WindowDeck.offscreen<S,Msg:std.Clone + std.Storable>(id:u64,w:f32,h:f32,title:str,move state:S,
+    dark:bool) -> WindowDeck<S,Msg> needs {ui.WindowHost} {
+    let theme:ui.tokens.Theme=if dark {.Dark}else{.Light}
+    let shell=ui.Window.open(w,h,title,theme,.Headless {scale:.Scale1x})
+    let alive=shell.is_open()
+    WindowDeck<S,Msg> {state:move state,shell:move shell,scene:ui.Scene.open<Msg>(id,w,h),alive}
+}
+pub fn WindowDeck.render<S,Msg:std.Clone + std.Storable>(mut d:WindowDeck<S,Msg>,
+    draw:|S,mut ui.View<Msg>| -> ()) -> bool needs {ui.WindowHost} {
+    if !d.native || !d.alive {return false}
+    let frame=d.scene.step_host_with(d.state,mut d.shell,draw)
+    let _=d.shell.present_offscreen(mut d.scene,frame,false)
+    true
+}
+pub fn WindowDeck.read_pixels<S,Msg>(mut d:WindowDeck<S,Msg>,mut bytes:[u8]) -> u64 needs {ui.WindowHost} {
+    if !d.native || !d.alive {return 0}
+    d.shell.read_pixels(mut bytes)
+}
+pub fn WindowDeck.pixel_size<S,Msg>(d:WindowDeck<S,Msg>) -> ui.PixelSize needs {ui.WindowHost} {d.shell.pixel_size()}
+pub fn WindowDeck.is_open<S,Msg>(d:WindowDeck<S,Msg>) -> bool {d.alive}
+pub fn WindowDeck.host_handle<S,Msg>(d:WindowDeck<S,Msg>) -> u64 {d.shell.host_handle()}
+pub fn WindowDeck.invalidate<S,Msg>(mut d:WindowDeck<S,Msg>) {d.scene.invalidate()}
+pub fn WindowDeck.font<S,Msg>(mut d:WindowDeck<S,Msg>,face:u8,spec:str,weight:u8) -> bool needs {ui.WindowHost} {
+    d.native && d.alive && d.shell.font(face,spec,weight)
+}
+pub fn WindowDeck.rect<S,Msg>(d:WindowDeck<S,Msg>,id:ui.Id) -> Option<ui.Rect> {d.scene.rect_of(id)}
+
+/// Set a native title or show a previously hidden native window. OS window
+/// managers retain authority over which window has keyboard focus.
+pub fn WindowDeck.title<S,Msg>(d:WindowDeck<S,Msg>,title:str) -> bool needs {ui.WindowHost} {d.native && d.alive && d.shell.set_title(title)}
+pub fn WindowDeck.show<S,Msg>(mut d:WindowDeck<S,Msg>,visible:bool) needs {ui.WindowHost} {
+    if d.native && d.alive {d.shell.set_visible(visible)}
+}
+
+/// Drive one headless scene; matches the native window's draw/update routing.
+pub fn WindowDeck.step<S,Msg:std.Clone + std.Storable>(mut d:WindowDeck<S,Msg>,
+    draw:|S,mut ui.View<Msg>| -> ()) needs {ui.WindowHost} {
+    if d.alive {let _=d.scene.step_with(d.state,mut d.shell,ui.OutlineText {},draw)}
+}
+pub fn WindowDeck.input<S,Msg:std.Clone + std.Storable>(mut d:WindowDeck<S,Msg>,move event:ui.Input,
+    draw:|S,mut ui.View<Msg>| -> (),on:|mut S,move Msg,move ui.Cmds<Msg>| -> ui.Cmds<Msg> from {d,on}) needs {ui.WindowHost} {
+    if d.alive {d.scene.input_with(mut d.state,event,draw,on)}
+    if d.scene.quit {d.close()}
+}
+/// Draw/present/poll only this native window. Use a short wait (or zero) for
+/// secondary windows. On either native close or application quit, close this
+/// shell immediately and return false without touching any other deck.
+pub fn WindowDeck.poll<S,Msg:std.Clone + std.Storable>(mut d:WindowDeck<S,Msg>,wait_ms:u64,
+    draw:|S,mut ui.View<Msg>| -> (),on:|mut S,move Msg,move ui.Cmds<Msg>| -> ui.Cmds<Msg> from {d,on}) -> bool needs {ui.WindowHost} {
+    if !d.alive || !d.native {return false}
+    let frame=d.scene.step_host_with(d.state,mut d.shell,draw)
+    if !(frame is .Idle) || d.shell.has_pending_submit() {let _=d.shell.present(mut d.scene,frame,d.scene.wants_frame())}
+    let events=std.buf.filled<ui.engine.HostEvent>(32u64,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
+    let into:[ui.engine.HostEvent]=std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,32)
+    let ok=d.shell.poll_inputs_with(wait_ms,mut into,mut d.scene,mut d.state,ui.OutlineText {},draw,on)
+    if !ok || d.scene.quit {
+        d.shell.close();d.alive=false;return false
+    }
+    true
+}
+/// Idempotent explicit shutdown. Use on all remaining decks before returning
+/// from the application's root; independently opened native shells are never
+/// substituted for modal panels.
+pub fn WindowDeck.close<S,Msg>(mut d:WindowDeck<S,Msg>) needs {ui.WindowHost} {
+    if d.native {d.shell.close()}
+    d.alive=false
+}

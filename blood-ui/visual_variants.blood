@@ -1,0 +1,253 @@
+namespace bui
+@derive(Copy,Eq,Show)
+pub enum VisualLook { Flat, Depth, Glass, Soft }
+@derive(Copy)
+pub struct VisualSpec {
+    pub look:VisualLook=.Flat
+    pub dark:bool=true
+    pub density:bui.ControlDensity=.Regular
+    pub radius:f32=10.0
+    pub animate:bool=true
+}
+priv fn visual_theme(spec:VisualSpec)->ui.Theme {if spec.dark {ui.Theme.dark()} else {ui.Theme.light()}}
+priv fn visual_height(spec:VisualSpec)->f32 {match spec.density {.Compact=>30.0,.Regular=>38.0,.Roomy=>48.0}}
+priv fn visual_padding(spec:VisualSpec)->f32 {match spec.density {.Compact=>8.0,.Regular=>12.0,.Roomy=>18.0}}
+priv fn visual_radius(spec:VisualSpec)->f32 {
+    if spec.look==.Flat {0.0}
+    else if spec.look==.Soft {visual_height(spec)*0.5}
+    else if std.f32.is_finite(spec.radius) {std.num.clamp<f32>(spec.radius,0.0,24.0)}
+    else {10.0}
+}
+/// Exposed for consistent custom controls and testable real paint properties.
+pub fn visual_surface_style(spec:VisualSpec)->ui.Style {
+    let t=visual_theme(spec)
+    let common=ui.Style{radius:visual_radius(spec),bg:.Some(t.surface),color:.Some(t.text),border:.Some(t.border),border_w:1.0,
+        pad:ui.Insets.xy(visual_padding(spec),8.0)}
+    match spec.look {
+        .Flat=>ui.Style{bg:.Some(t.bg),..common}
+        .Depth=>ui.Style{shadow_blur:6.0,shadow_alpha:0.36,shadow_dy:4.0,
+            border:.Some(t.subtle),..common}
+        // Portable translucent material; this does not claim that Windows blurs its backdrop.
+        .Glass=>ui.Style{bg:.Some(t.surface.with_alpha(0.60)),border:.Some(t.text.with_alpha(0.30)),
+            gradient:.Some(ui.Gradient{from:ui.Color.over_srgb(t.surface,t.accent,0.17).with_alpha(0.72),to:t.surface.with_alpha(0.35),vertical:true,rim_alpha:0.12}),
+            ..common}
+        .Soft=>ui.Style{bg:.Some(ui.Color.over_srgb(t.surface,t.accent,0.11)),border_w:0.0,..common}
+    }
+}
+priv fn visual_button_style<Msg>(mut v:ui.View<Msg>,key:str,spec:VisualSpec,tone:bui.ButtonTone,held:bool)->ui.Style {
+    let t=visual_theme(spec)
+    let b=visual_surface_style(spec)
+    let id=v.scope_id().child(key)
+    let active=spec.animate && v.springs.pref==ui.MotionPref.Full
+    let amount=if active {v.spring(key,if held {1.0} else if v.is_hovered(id) {0.35} else {0.0},motion.POP)} else {if held {1.0} else {0.0}}
+    let a=ui.clamp01(amount)
+    let c=match tone {
+        .Solid=>t.accent
+        .Destructive=>ui.Color.from_rgb(if spec.dark {0x9d1838u32} else {0xbb1b3du32},1.0)
+        .Quiet=>t.surface.with_alpha(0.25)
+        .Outline=>b.bg ?? t.surface
+    }
+    let fg=if tone==.Solid || tone==.Destructive {ui.Color.from_rgb(0xffffffu32,1.0)} else {t.text}
+    let hot=ui.Color.over_srgb(c,if tone==.Solid || tone==.Destructive {ui.Color.from_rgb(0x000000u32,1.0)} else {t.accent},0.12)
+    let pane:Option<ui.Gradient> = if spec.look==.Glass && tone!=.Destructive {
+        .Some(ui.Gradient{from:ui.Color.over_srgb(c,t.text,0.14).with_alpha(0.82),to:c.with_alpha(0.42),vertical:true,rim_alpha:0.22})
+    } else {.None}
+    ui.Style{bg:.Some(c),color:.Some(fg),hover_bg:.Some(hot),pressed_bg:.Some(ui.Color.over_srgb(hot,t.bg,0.13)),
+        gradient:pane,font:ui.Font.aligned(13.0,ui.FACE_SEMIBOLD,.Center),focus_for:id,
+        border_w:if tone==.Quiet {0.0} else {b.border_w},
+        shadow_dy:if spec.look==.Depth {4.0*(1.0-a)} else {b.shadow_dy},
+        shadow_alpha:if spec.look==.Depth {0.36*(1.0-0.65*a)} else {b.shadow_alpha},
+        scale:if spec.look==.Depth || spec.look==.Soft {1.0-0.040*a} else if spec.look==.Glass {1.0-0.018*a} else {1.0},
+        opacity:if spec.look==.Glass {1.0-0.035*a}else{1.0},
+        ..b}
+}
+pub fn visual_button<Msg>(mut v:ui.View<Msg>,key:str,label:str,tone:bui.ButtonTone,spec:VisualSpec,enabled:bool,move msg:Msg) {
+    let st=visual_button_style(mut v,key,spec,tone,false)
+    if enabled {v.button_box(key,label,.Hug,.Fixed(visual_height(spec)),v.style(st),move msg)}
+    else {
+        let _=move msg
+        v.row(key,ui.Box{w:.Hug,h:.Fixed(visual_height(spec)),style:v.style(ui.Style{opacity:0.42,..st}),align:.Center},|mut v|{
+            v.describe(ui.DISABLED,"")
+            v.text("label",label,v.style(ui.Style{color:st.color,font:st.font}))
+        })
+    }
+}
+/// Real sprung depth/scale feedback; caller updates held from the typed gesture.
+pub fn visual_press_button<Msg>(mut v:ui.View<Msg>,key:str,label:str,tone:bui.ButtonTone,spec:VisualSpec,held:bool,send:|bui.ButtonGesture|->Msg) {
+    let st=visual_button_style(mut v,key,spec,tone,held)
+    v.button_box(key,label,.Hug,.Fixed(visual_height(spec)),v.style(st),send(.Activate))
+    v.on_drag(|ev| -> Option<Msg> {
+        match bui.gesture(ev) {.Some(g)=>.Some(send(g)),.None=>.None}
+    })
+}
+pub fn visual_input<Msg>(mut v:ui.View<Msg>,key:str,label:str,value:str,spec:VisualSpec,send:|move str|->Msg) {
+    let t=visual_theme(spec)
+    v.col(key,ui.Box{w:.Fill,h:.Hug,gap:5.0},|mut v|{
+        v.text("label",label,v.style(ui.Style{color:.Some(t.text),font:ui.Font.sized(12.5,ui.FACE_MEDIUM)}))
+        let st=visual_surface_style(spec)
+        let id=v.scope_id().child("field")
+        let field=if spec.look==.Flat {ui.Style{border_w:0.0,..st}} else if spec.look==.Depth {
+            ui.Style{bg:.Some(t.bg),gradient:.None,shadow_alpha:0.0,border_w:2.0,..st}
+        } else {st}
+        v.field("field",label,value,ui.FieldSpec{w:.Fill,h:.Fixed(visual_height(spec)),style:v.style(ui.Style{focus_for:id,..field})},send)
+        if spec.look==.Flat {v.rect("underline",ui.Box{w:.Fill,h:.Fixed(1.0),style:v.style(ui.Style{bg:.Some(t.border)})});v.decorative()}
+    })
+}
+pub fn visual_card<Msg>(mut v:ui.View<Msg>,key:str,title:str,detail:str,spec:VisualSpec,body:|mut ui.View<Msg>|->()) {
+    let t=visual_theme(spec)
+    let base=visual_surface_style(spec)
+    let st=v.style(ui.Style{radius:if spec.look==.Soft {24.0}else{base.radius},pad:ui.Insets.all(visual_padding(spec)+6.0),..base})
+    v.col(key,ui.Box{w:.Fill,h:.Hug,gap:8.0,style:st},|mut v|{
+        if spec.look==.Flat {v.rect("rule",ui.Box{w:.Fill,h:.Fixed(2.0),style:v.style(ui.Style{bg:.Some(t.accent)})});v.decorative()}
+        v.text("title",title,v.style(ui.Style{color:.Some(t.text),font:ui.Font.sized(18.0,ui.FACE_SEMIBOLD)}))
+        v.text("detail",detail,v.style(ui.Style{color:.Some(t.muted)}))
+        body(mut v)
+    })
+}
+/// Flat thumb switch, depth mechanical key, glass rocker, soft state chip.
+pub fn visual_toggle<Msg>(mut v:ui.View<Msg>,key:str,label:str,value:bool,spec:VisualSpec,move msg:Msg) {
+    if spec.look==.Flat {
+        ui.kit.switch(mut v,key,label,value,move msg,if spec.dark {.Dark}else{.Light})
+    } else {
+        let text=match spec.look {
+            .Depth=>if value {"●  ON  ·  $label"} else {"○  OFF  ·  $label"},
+            .Glass=>if value {"◀  $label   I"}else{"O   $label  ▶"},
+            _=>if value {"✓  $label"}else{"+  $label"}
+        }
+        let st=visual_button_style(mut v,key,spec,if value {.Solid}else{.Outline},value && spec.look==.Depth)
+        v.button_box(key,text,.Hug,.Fixed(visual_height(spec)),v.style(st),move msg)
+        v.describe_switch(value)
+    }
+}
+/// Three-state check, with native On/Off/mixed accessibility.
+pub fn visual_check<Msg>(mut v:ui.View<Msg>,key:str,label:str,state:ui.kit.CheckState,spec:VisualSpec,move msg:Msg) {
+    if spec.look==.Flat {
+        ui.kit.checkbox(mut v,key,label,state,move msg,if spec.dark {.Dark}else{.Light})
+    } else {
+        let mark=match state {.Checked=>"✓",.Unchecked=>if spec.look==.Soft {"+"}else{"□"},.Indeterminate=>"−"}
+        let selected=!(state is .Unchecked)
+        let st=visual_button_style(mut v,key,spec,if selected {.Solid}else{.Outline},selected && spec.look==.Depth)
+        v.button_box(key,"$mark  $label",.Hug,.Fixed(visual_height(spec)),v.style(st),move msg)
+        v.describe_switch(state is .Checked)
+        if state is .Indeterminate {v.describe(0,"mixed")}
+    }
+}
+/// Flat radio rows; depth/glass tiles; soft segmented pill row.
+pub fn visual_radio<Msg>(mut v:ui.View<Msg>,key:str,labels:[str],selected:Option<u64>,spec:VisualSpec,pick:|u64|->Msg) {
+    if spec.look==.Flat {
+        ui.kit.radio_group(mut v,key,labels,selected ?? labels.len(),if spec.dark {.Dark}else{.Light},pick)
+    } else {
+        let host=if spec.look==.Soft && labels.len()<=4 {v.open_row(key,ui.Box{h:.Hug,gap:5.0})} else {v.open_col(key,ui.Box{h:.Hug,gap:5.0})}
+        for i in 0..labels.len() {
+            let item=v.open_col_ix(i,ui.Box{w:.Hug,h:.Hug})
+            let active=selected==.Some(i)
+            let glyph=if active {"●"}else{"○"}
+            let st=visual_button_style(mut v,"option",spec,if active {.Solid}else{.Outline},spec.look==.Depth && active)
+            v.button_box("option","$glyph  ${labels[i]}",.Hug,.Fixed(visual_height(spec)),v.style(st),pick(i))
+            v.describe_radio(active)
+            if labels.len()>1 {
+                v.on_key(.Left,ui.Mods{},pick(if i>0 {i-1}else{labels.len()-1}))
+                v.on_key(.Up,ui.Mods{},pick(if i>0 {i-1}else{labels.len()-1}))
+                v.on_key(.Right,ui.Mods{},pick((i+1)%labels.len()))
+                v.on_key(.Down,ui.Mods{},pick((i+1)%labels.len()))
+            }
+            v.end(move item)
+        }
+        v.end(move host)
+    }
+}
+/// Native in-flow dropdown with expanded state, selectable choices and keyboard activation.
+pub fn visual_select<Msg:std.Clone>(mut v:ui.View<Msg>,key:str,placeholder:str,options:[str],selected:Option<u64>,open:bool,
+    spec:VisualSpec,move toggle:Msg,pick:|u64|->Msg) {
+    let root=v.open_col(key,ui.Box{w:.Fill,h:.Hug,gap:5.0})
+    let shown=if options.len()>0 && selected is .Some(i) && i<options.len() {options[i]}else{placeholder}
+    let active=open && options.len()>0
+    let glyph=if active {"▴"}else{"▾"}
+    let st=visual_button_style(mut v,"trigger",spec,.Outline,false)
+    v.button_box("trigger","$shown   $glyph",.Fill,.Fixed(visual_height(spec)),v.style(st),toggle.clone())
+    v.describe(if active {ui.EXPANDED}else{0u8},"")
+    if active {v.on_key(.Escape,ui.Mods{},toggle.clone())}
+    if options.len()>0 {
+        let selected_index=selected ?? 0u64
+        let up=std.num.min(options.len()-1,selected_index.saturating_sub(1))
+        let down=if selected is .None {0u64}else{std.num.min(options.len()-1,selected_index.saturating_add(1))}
+        v.on_key(.Up,ui.Mods{},pick(up));v.on_key(.Down,ui.Mods{},pick(down))
+    }
+    if active {
+        let menu=v.open_col("menu",ui.Box{w:.Fill,h:.Hug,gap:3.0,style:v.style(visual_surface_style(spec))})
+        for i in 0..options.len() {
+            let item=v.open_col_ix(i,ui.Box{w:.Fill,h:.Hug})
+            let chosen=selected==.Some(i)
+            let button=visual_button_style(mut v,"item",spec,if chosen {.Solid}else{.Quiet},false)
+            v.button_box("item",options[i],.Fill,.Fixed(visual_height(spec)),v.style(button),pick(i))
+            v.describe(if chosen {ui.SELECTABLE|ui.SELECTED}else{ui.SELECTABLE},"")
+            v.on_key(.Escape,ui.Mods{},toggle.clone())
+            v.end(move item)
+        }
+        v.end(move menu)
+    }
+    v.end(move root)
+    let _=move toggle
+}
+/// Styled range with different thickness and thumb geometry; all gestures use kit clamp/snap.
+pub fn visual_slider<Msg:std.Clone>(mut v:ui.View<Msg>,key:str,label:str,value:f32,range:ui.kit.SliderSpec,
+    spec:VisualSpec,send:|f32|->Msg) {
+    let t=visual_theme(spec)
+    let width=if std.f32.is_finite(range.width) && range.width>=42.0 {std.num.min<f32>(range.width,1000.0)}else{180.0}
+    let h=visual_height(spec)
+    let thumb=match spec.look {.Flat=>12.0,.Depth=>22.0,.Glass=>20.0,.Soft=>28.0}
+    let thickness=match spec.look {.Flat=>2.0,.Depth=>8.0,.Glass=>12.0,.Soft=>20.0}
+    let r=ui.kit.slider_ratio(value,range)
+    let rtl=v.rtl()
+    let x=(width-thumb)*r
+    let fill=if r>0.0 {(width-thumb)*r+thumb*0.5}else{0.0}
+    let group=v.open_stack(key,ui.Box{w:.Fixed(width),h:.Fixed(h),style:v.style(ui.Style{opacity:if range.disabled {0.48}else{1.0}})})
+    let id=v.scope_id().child("action")
+    if !range.disabled {
+        let st=v.style(ui.Style{bg:.Some(ui.Color.clear()),font:ui.Font.sized(0.0,0u8),pad:ui.Insets.zero()})
+        v.button_box("action",label,.Fill,.Fill,st,send(ui.kit.slider_step_by(value,1,range)))
+        v.describe_range(ui.kit.slider_clamp(value,range),ui.kit.slider_from_ratio(0.0,range),ui.kit.slider_from_ratio(1.0,range),true,true)
+        v.on_drag(|ev|->Option<Msg>{
+            if ev.kind is .Cancel {return .None}
+            let ratio=(ev.x-ev.rect.x-thumb*0.5)/std.num.max<f32>(1.0,ev.rect.w-thumb)
+            let next=ui.kit.slider_from_ratio(if rtl {1.0-ratio}else{ratio},range)
+            if next==value {.None}else{.Some(send(next))}
+        })
+        v.on_key(if rtl {.Right}else{.Left},ui.Mods{},send(ui.kit.slider_step_by(value,-1,range)))
+        v.on_key(.Down,ui.Mods{},send(ui.kit.slider_step_by(value,-1,range)))
+        v.on_key(if rtl {.Left}else{.Right},ui.Mods{},send(ui.kit.slider_step_by(value,1,range)))
+        v.on_key(.Up,ui.Mods{},send(ui.kit.slider_step_by(value,1,range)))
+        v.on_key(.PageDown,ui.Mods{},send(ui.kit.slider_step_by(value,-10,range)))
+        v.on_key(.PageUp,ui.Mods{},send(ui.kit.slider_step_by(value,10,range)))
+        v.on_key(.Home,ui.Mods{},send(ui.kit.slider_from_ratio(0.0,range)))
+        v.on_key(.End,ui.Mods{},send(ui.kit.slider_from_ratio(1.0,range)))
+    }else{
+        v.col("action",ui.Box.fill(),|mut v|{v.describe(ui.DISABLED,label)})
+    }
+    v.stack("visual",ui.Box.fill(),|mut v|{
+        v.decorative()
+        let row=v.open_row("track-row",ui.Box{w:.Fill,h:.Fill,align:.Center})
+        let track=v.open_row("track",ui.Box{w:.Fill,h:.Fixed(thickness),style:v.style(ui.Style{
+            corners:if spec.look==.Flat {.Sharp}else{.Capsule},bg:.Some(t.border),clip_children:true})})
+        v.rect("fill",ui.Box{w:.Fixed(fill),h:.Fill,style:v.style(ui.Style{bg:.Some(t.accent)})})
+        v.end(move track);v.end(move row)
+        let rr=v.open_row("knob-row",ui.Box{w:.Fill,h:.Fill,align:.Center,style:v.style(ui.Style{
+            pad:ui.Insets{left:x,right:width-thumb-x,top:0.0,bottom:0.0}})})
+        let base=visual_surface_style(spec)
+        let th=if spec.look==.Depth {thumb-5.0}else{thumb}
+        v.rect("knob",ui.Box{w:.Fixed(thumb),h:.Fixed(th),style:v.style(ui.Style{
+            radius:if spec.look==.Flat {0.0}else if spec.look==.Depth {4.0}else{thumb*0.5},
+            bg:.Some(t.text),gradient:.None,pad:ui.Insets.zero(),focus_for:id,..base})})
+        v.end(move rr)
+    })
+    v.end(move group)
+}
+@derive(Copy,Eq,Show)
+pub enum LoaderFace { Minimal, Orbit, Blocks, Panel }
+pub fn visual_loader<Msg>(mut v:ui.View<Msg>,key:str,face:LoaderFace,size:f32,spec:VisualSpec) {
+    let kind:bui.LoaderKind=match face {.Minimal=>.Spinner,.Orbit=>.PulseRing,.Blocks=>.Bars,.Panel=>.Skeleton}
+    if face==.Minimal {bui.loader(mut v,key,bui.LoaderSpec{kind,size,animate:spec.animate},spec.dark);return}
+    let root=v.open_col(key,ui.Box{w:.Hug,h:.Hug,gap:4.0,style:v.style(visual_surface_style(spec))})
+    bui.loader(mut v,"indicator",bui.LoaderSpec{kind,size,animate:spec.animate},spec.dark)
+    v.end(move root)
+}

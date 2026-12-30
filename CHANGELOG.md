@@ -19,6 +19,34 @@ Notable changes to the Blood Libs workspace are listed here.
 
 - Restyled the documentation site with a dark, red-accented, monospaced visual language inspired by Blood.
 
+## [blood-ui-v0.5.0] - 2026-12-30
+
+### Added
+
+- Native rich text editing, interactive line, bar and pie charts, independent window lifecycles, and distinct visual variants across the component catalog.
+- Event-driven update panel with explicit confirmation and a native showcase for the new controls.
+
+## [blood-docx-v0.4.0] - 2026-12-30
+
+### Added
+
+- Editable Word charts with embedded Excel workbooks and caches, vector drawing shapes, configurable paragraph and heading styles with outline levels.
+- Batch generation of independently serialized DOCX documents from a template and records or table rows.
+
+## [blood-xlsx-v0.3.0] - 2026-12-30
+
+### Added
+
+- Native conditional formatting, differential styles, validation and dropdowns, and worksheet/cell edit protection (not encryption).
+- Native PivotTables with cache definitions and records and Sum, Count and Average aggregations.
+
+## [blood-updater-v0.2.0] - 2026-12-30
+
+### Added
+
+- Stable, beta and nightly release channels with authenticated P-256 signed manifests, caller-provisioned trusted keys and anti-replay sequence checks.
+- Bounded range downloads with pause, resume, progress and verified checkpoints; hash-verified differential updates, version catalogs and explicit rollback.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added
@@ -177,6 +205,10 @@ Notable changes to the Blood Libs workspace are listed here.
 - PowerShell scripts to build the workspace and test DOCX output, overwrite protection, and (optionally) Windows notification registration.
 
 [Unreleased]: https://github.com/kirillsql1kaa11/blood-libs/compare/v0.2.0...HEAD
+[blood-ui-v0.5.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.5.0
+[blood-docx-v0.4.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-docx-v0.4.0
+[blood-xlsx-v0.3.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-xlsx-v0.3.0
+[blood-updater-v0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-updater-v0.2.0
 [0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.2.0
 [blood-ui-v0.4.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.4.0
 [blood-docx-v0.3.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-docx-v0.3.0

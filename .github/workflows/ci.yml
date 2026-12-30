@@ -64,6 +64,18 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Save real native preview frames
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: blood-native-preview-frames
+          path: |
+            out/workbench-preview.png
+            out/workbench-ui05.png
+            out/render-*/workbench-demo-*.png
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Save benchmark JSON
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -120,6 +132,25 @@ jobs:
       - name: Verify the independent native packages
         run: python3 scripts/ci/test-libraries.py
 
+      - name: Compile updated package documentation examples
+        run: python3 scripts/ci/check-release-examples.py
+
+      - name: Exercise resumable updater over loopback HTTPS
+        run: python3 blood-updater/smoke/range_local.py
+
+      - name: Install independent Office interoperability tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc
+          python3 -m venv "$RUNNER_TEMP/office-checks"
+          "$RUNNER_TEMP/office-checks/bin/pip" install python-docx==1.2.0 openpyxl==3.1.5
+
+      - name: Verify native DOCX charts, editable shapes, styles and batch exports
+        run: '"$RUNNER_TEMP/office-checks/bin/python" blood-docx/tools/check_advanced.py'
+
+      - name: Verify native Excel PivotTables, rules, validation and edit protection
+        run: '"$RUNNER_TEMP/office-checks/bin/python" blood-xlsx/qa/verify_advanced.py'
+
       - name: Opt-in live GitHub release metadata probe (no download)
         if: github.event_name == 'workflow_dispatch'
         run: python3 blood-updater/smoke/github_release.py
@@ -168,6 +199,9 @@ jobs:
 
       - name: Exercise all four controls on both documentation sites
         run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery.py'
+
+      - name: Exercise new rich text, charts, visual looks and updater gallery
+        run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery_visual05.py'
 
       - name: Exercise expanded UI gallery and variants
         run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery_expanded.py'

@@ -88,7 +88,8 @@ test "protected sheets and unusual formula groups are never silently edited" {
  let complex=xlsx.Workbook.open(zip.Archive.to_bytes(z))?
  assert !(try { complex.set_text(0,"B1","x")?; true } catch { _=>false })
  z.put("xl/worksheets/sheet1.xml",ws.replace("</worksheet>","<sheetProtection sheet=\"1\"/></worksheet>"),.Deflated)?
- assert !(try { let p=xlsx.Workbook.open(zip.Archive.to_bytes(z))?; true } catch { _=>false })
+ let p=xlsx.Workbook.open(zip.Archive.to_bytes(z))?
+ assert p.sheet_protected(0)? && !(try { p.set_text(0,"A1","x")?; true } catch { _=>false })
 }
 
 test "reserved SpreadsheetML escape sequences and line endings roundtrip literally" {

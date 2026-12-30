@@ -1,0 +1,56 @@
+namespace xlsx
+
+@derive(Copy)
+pub enum Comparison { Less, LessOrEqual, Greater, GreaterOrEqual, Equal, NotEqual, Between, NotBetween }
+pub struct DifferentialStyle { font_rgb:str="", fill_rgb:str="", border_rgb:str="", bold:bool=false, italic:bool=false }
+fn comparison_name(op:Comparison)->str { match op { .Less=>"lessThan", .LessOrEqual=>"lessThanOrEqual", .Greater=>"greaterThan", .GreaterOrEqual=>"greaterThanOrEqual", .Equal=>"equal", .NotEqual=>"notEqual", .Between=>"between", .NotBetween=>"notBetween" } }
+fn numeric_rule(op:Comparison,first:f64,second:Option<f64>,whole:bool) fails { Error } {
+ if !std.f64.is_finite(first) || (whole && std.f64.floor(first)!=first) { fail Error.InvalidValue }
+ let paired=(op is .Between) || (op is .NotBetween)
+ match second { .Some(v)=>{ if !paired || !std.f64.is_finite(v) || v<first || (whole && std.f64.floor(v)!=v) { fail Error.InvalidValue } }, .None=>{ if paired { fail Error.InvalidValue } } }
+}
+fn next_priority(sh:Sheet)->u64 fails { Error } {
+ let max:u64=0; let p=child(1,"worksheet",sh.tree); let n=sh.tree.nodes[p].first
+ while n!=0 { if tag(n,sh.tree)=="conditionalFormatting" { let q=sh.tree.nodes[n].first; while q!=0 { if tag(q,sh.tree)=="cfRule" { let v=std.num.parse_u64(attr(q,"priority",sh.tree)) ?? fail Error.Unsupported; if v>max { max=v } }; q=sh.tree.nodes[q].next } }; n=sh.tree.nodes[n].next }
+ if max>=65535 { fail Error.Limit }; max+1
+}
+fn conditional_parent(a:Rect,mut sh:Sheet)->u64 {
+ let p=child(1,"worksheet",sh.tree); let n=sh.tree.nodes[p].first; let sq=rect_ref(a); let rank=sheet_rank("conditionalFormatting")
+ while n!=0 { let name=tag(n,sh.tree); if name=="conditionalFormatting" && attr(n,"sqref",sh.tree)==sq { return n }; if sheet_rank(name)>rank { break }; n=sh.tree.nodes[n].next }
+ let q=mk_before(p,n,"conditionalFormatting",mut sh.tree); set(q,"sqref",sq,mut sh.tree); q
+}
+fn dxf(style:DifferentialStyle,mut w:Workbook)->u64 fails { Error } {
+ if !checked_rgb(style.font_rgb) || !checked_rgb(style.fill_rgb) || !checked_rgb(style.border_rgb) || (style.font_rgb=="" && style.fill_rgb=="" && style.border_rgb=="" && !style.bold && !style.italic) { fail Error.InvalidValue }
+ load_styles(mut w)?; let r=child(1,"styleSheet",w.styles); let p=child(r,"dxfs",w.styles)
+ if p==0 { let n=w.styles.nodes[r].first; while n!=0 { let name=tag(n,w.styles); if name=="tableStyles" || name=="colors" || name=="extLst" { break }; n=w.styles.nodes[n].next }; p=mk_before(r,n,"dxfs",mut w.styles) }
+ if nchildren(p,"dxf",w.styles)>=65535 || w.styles.nodes.len()>199950 { fail Error.Limit }
+ let (id,number)=grow(p,"dxf",mut w.styles)
+ if style.font_rgb!="" || style.bold || style.italic { let f=element(id,"font",mut w.styles); if style.bold { let _=element(f,"b",mut w.styles) }; if style.italic { let _=element(f,"i",mut w.styles) }; if style.font_rgb!="" { color(f,"color",style.font_rgb,mut w.styles) } }
+ if style.fill_rgb!="" { let f=element(id,"fill",mut w.styles); let pat=sub(f,"patternFill","patternType","solid",mut w.styles); color(pat,"fgColor",style.fill_rgb,mut w.styles); color(pat,"bgColor",style.fill_rgb,mut w.styles) }
+ if style.border_rgb!="" { let b=element(id,"border",mut w.styles); for side in ["left","right","top","bottom"] { let q=sub(b,side,"style","thin",mut w.styles); color(q,"color",style.border_rgb,mut w.styles) } }
+ w.style_dirty=true; number
+}
+/// Real Excel cellIs rules. Formula nodes contain validated numeric constants, not executable expressions.
+pub fn Workbook.conditional_number(mut w:Workbook,sheet:u64,start:str,end:str,op:Comparison,first:f64,second:Option<f64>,style:DifferentialStyle) fails { Error } {
+ editable(w,sheet)?; let a=rect(start,end)?; numeric_rule(op,first,second,false)?; let pri=next_priority(w.sheets[sheet])?; let fmt=dxf(style,mut w)?
+ let p=conditional_parent(a,mut w.sheets[sheet]); let q=sub(p,"cfRule","type","cellIs",mut w.sheets[sheet].tree); set(q,"priority","$pri",mut w.sheets[sheet].tree); set(q,"dxfId","$fmt",mut w.sheets[sheet].tree); set(q,"operator",comparison_name(op),mut w.sheets[sheet].tree); let _=txt(q,"formula",numeric(first),mut w.sheets[sheet].tree); match second { .Some(v)=>{ let _=txt(q,"formula",numeric(v),mut w.sheets[sheet].tree) }, .None=>{} }; w.sheets[sheet].dirty=true
+}
+pub fn Workbook.conditional_scale(mut w:Workbook,sheet:u64,start:str,end:str,low_rgb:str,high_rgb:str) fails { Error } {
+ editable(w,sheet)?; let a=rect(start,end)?; if low_rgb=="" || high_rgb=="" || !checked_rgb(low_rgb) || !checked_rgb(high_rgb) { fail Error.InvalidValue }; let pri=next_priority(w.sheets[sheet])?; let p=conditional_parent(a,mut w.sheets[sheet]); let q=sub(p,"cfRule","type","colorScale",mut w.sheets[sheet].tree); set(q,"priority","$pri",mut w.sheets[sheet].tree); let sc=element(q,"colorScale",mut w.sheets[sheet].tree); let _=sub(sc,"cfvo","type","min",mut w.sheets[sheet].tree); let _=sub(sc,"cfvo","type","max",mut w.sheets[sheet].tree); color(sc,"color",low_rgb,mut w.sheets[sheet].tree); color(sc,"color",high_rgb,mut w.sheets[sheet].tree); w.sheets[sheet].dirty=true
+}
+fn validation_overlap(sh:Sheet,a:Rect)->bool fails { Error } { let p=child(child(1,"worksheet",sh.tree),"dataValidations",sh.tree); let n=sh.tree.nodes[p].first; while n!=0 { if tag(n,sh.tree)=="dataValidation" { let sq=std.text.replace(attr(n,"sqref",sh.tree),"$",""); for s in std.text.split_whitespace(sq) { if intersects(a,range_of(s)?) { return true } } }; n=sh.tree.nodes[n].next }; false }
+fn validation(a:Rect,kind:str,allow_blank:bool,mut sh:Sheet)->u64 fails { Error } {
+ if validation_overlap(sh,a)? { fail Error.InvalidValue }; let p=ws_block("dataValidations",mut sh); if nchildren(p,"dataValidation",sh.tree)>=4096 || sh.tree.nodes.len()>199970 { fail Error.Limit }
+ let (q,_)=grow(p,"dataValidation",mut sh.tree); set(q,"sqref",rect_ref(a),mut sh.tree); set(q,"type",kind,mut sh.tree); set(q,"allowBlank",if allow_blank { "1" } else { "0" },mut sh.tree); set(q,"showErrorMessage","1",mut sh.tree); set(q,"errorStyle","stop",mut sh.tree); sh.dirty=true; q
+}
+pub fn Workbook.validate_numbers(mut w:Workbook,sheet:u64,start:str,end:str,op:Comparison,first:f64,second:Option<f64>,whole:bool,allow_blank:bool) fails { Error } {
+ editable(w,sheet)?; let a=rect(start,end)?; numeric_rule(op,first,second,whole)?; let q=validation(a,if whole { "whole" } else { "decimal" },allow_blank,mut w.sheets[sheet])?; set(q,"operator",comparison_name(op),mut w.sheets[sheet].tree); let _=txt(q,"formula1",numeric(first),mut w.sheets[sheet].tree); match second { .Some(v)=>{ let _=txt(q,"formula2",numeric(v),mut w.sheets[sheet].tree) }, .None=>{} }
+}
+fn validation_dropdown(a:Rect,formula:str,allow_blank:bool,mut sh:Sheet) fails { Error } { let q=validation(a,"list",allow_blank,mut sh)?; set(q,"showDropDown","0",mut sh.tree); let _=txt(q,"formula1",formula,mut sh.tree) }
+pub fn Workbook.validate_list(mut w:Workbook,sheet:u64,start:str,end:str,items:[str],allow_blank:bool) fails { Error } {
+ editable(w,sheet)?; let a=rect(start,end)?; if items.len==0 || items.len>255 { fail Error.InvalidValue }; let out="\""
+ for i in 0..items.len { let item=items[i]; if item=="" || !valid_chars(item,255) || item.contains(",") || item.contains("\"") || item.contains("\n") || item.contains("\r") || item.contains("\t") { fail Error.InvalidValue }; if i!=0 { out.push(",") }; out.push(item) }; out.push("\""); if !valid_chars(out,255) { fail Error.Limit }; validation_dropdown(a,out,allow_blank,mut w.sheets[sheet])?
+}
+pub fn Workbook.validate_list_range(mut w:Workbook,sheet:u64,start:str,end:str,source_start:str,source_end:str,allow_blank:bool) fails { Error } {
+ editable(w,sheet)?; let a=rect(start,end)?; let b=rect(source_start,source_end)?; if (b.r!=b.last_r && b.c!=b.last_c) || intersects(a,b) { fail Error.InvalidValue }; let dollar="$"; let left=letters(b.c); let right=letters(b.last_c); let r=b.r; let rr=b.last_r; let formula="$dollar$left$dollar$r:$dollar$right$dollar$rr"; validation_dropdown(a,formula,allow_blank,mut w.sheets[sheet])?
+}

@@ -1,4 +1,4 @@
-# Blood XLSX 0.2.0
+# Blood XLSX 0.3.0
 
 <img src="../docs/assets/packages/xlsx.svg" width="48" height="48" alt="">
 
@@ -77,11 +77,47 @@ w.add_chart(0, "D1", .Column, "Sales", "A2", "A3", "B2", "B3")?
 
 Создание рисунков проверяет существующие связи и не перезаписывает старые изображения и диаграммы. Необычные пространства имён/отношения явно отклоняются. / Drawing additions allocate free names and relationship IDs and preserve existing drawing objects; unsupported layouts or namespace bindings are refused rather than overwritten.
 
+### Правила, сводные таблицы и защита / Rules, PivotTables and protection (0.3.0)
+
+```blood
+let w = xlsx.Workbook.new("Sales")?
+w.set_text(0,"A1","Region")?
+w.set_text(0,"B1","Revenue")?
+w.set_text(0,"A2","North")?
+w.set_number(0,"B2",120.0)?
+w.set_text(0,"A3","North")?
+w.set_number(0,"B3",90.0)?
+w.conditional_number(0,"B2","B100",.GreaterOrEqual,100.0,.None,
+    xlsx.DifferentialStyle { bold:true, font_rgb:"19623D", fill_rgb:"E8F8EA" })?
+w.validate_numbers(0,"B2","B100",.GreaterOrEqual,0.0,.None,false,false)?
+w.validate_list(0,"C2","C100",["New","Confirmed","Closed"],true)?
+let pivot = w.add_sheet("Summary")?
+let pivot_name = w.add_pivot(0,"A1","B3",1,2,pivot,"A1",.Sum)?
+w.set_locked(0,"B2",false)?
+w.protect_sheet(0,"")? // lock cells except explicitly unlocked input; Excel edit protection only
+let file = w.bytes()?
+```
+
+| Метод / Method | Поведение / Behaviour |
+| --- | --- |
+| `conditional_number(sheet,start,end,comparison,first,second,style)` | Настоящие правила `cellIs` с DXF: цвет текста, жирный/курсив, заливка, тонкая рамка. / Real OOXML numeric `cellIs` comparison with differential style. `.Less`, `.LessOrEqual`, `.Greater`, `.GreaterOrEqual`, `.Equal`, `.NotEqual`, `.Between`, `.NotBetween`; second argument is `.Some(number)` only for the two range operators, otherwise `.None`. |
+| `conditional_scale(sheet,start,end,low_rgb,high_rgb)` | Двухцветная шкала от минимума до максимума диапазона. / Native two-color minimum/maximum color scale. |
+| `validate_numbers(sheet,start,end,comparison,first,second,whole,allow_blank)` | Проверка целых или десятичных чисел, остановка неверного ввода. / Excel whole/decimal validation with Stop error and optional blanks; does not evaluate formulas or validate programmatic writes. |
+| `validate_list(sheet,start,end,items,allow_blank)` | Выпадающий список из строк; суммарно до 255 UTF-16 единиц с разделителями и кавычками. / Literal inline dropdown, forbids commas, quote characters, empty entries and control separators; range formula is not accepted as arbitrary input. |
+| `validate_list_range(sheet,start,end,source_start,source_end,allow_blank)` | Список берётся из одной строки/столбца этого же листа, отдельно от целевого диапазона. / Dropdown from a single row/column on the same worksheet. Supports longer lists and values that contain commas. Overlapping validation ranges are refused instead of replacing existing rules. |
+| `set_locked(sheet,address,locked)` | Клонирует формат ячейки и устанавливает разрешённость изменения в Excel, сохраняя оформление. / Clones the cell's XF and changes protection while retaining other style fields; ambiguous inherited non-default row/column styles are refused. |
+| `protect_sheet(sheet,password)`, `sheet_protected(sheet)` | Защита редактирования листа. Пустая строка без пароля или до 15 печатных ASCII символов для старого Excel-верификатора. / Enables edit restrictions. This is **not encryption or confidentiality**; optional legacy 16-bit sheet password is weak. Configure unlocked cells before enabling. Blood does not bypass the protected worksheet or implement removing its protection. |
+| `add_pivot(source,start,end,row_column,value_column,destination,at,operation)` | Нативная сводная таблица: настоящий `pivotTableDefinition`, `pivotCacheDefinition`, `pivotCacheRecords` и связи, первоначально вычисленная витрина. / Real refreshable, editable Excel PivotTable with one textual row-label field and one measure. `.Sum`, `.Count` (nonempty entries), `.Average`; absolute one-based column numbers; source starts with a unique, nonempty text-header row. Returns generated pivot name. |
+
+**Ограничения сводных / Pivot limits:** 2–32 source columns; up to 2,048 data rows, 25,000 source cells, 512 unique text groups and 1 MiB source text. A distinct empty destination worksheet is required. Sum and average accept numbers and blanks; average requires at least one number in each group. Count accepts nonempty text, numbers and booleans. Source formulas/errors/ISO dates are rejected rather than evaluated. Existing pivot sheets remain untouched and read-only inside Blood; a spreadsheet application may modify the PivotTable. Newly created caches are marked for refresh on load; after editing source data, the saved display/cache may remain stale until Excel/Calc refreshes. Blood's current API does not rearrange existing PivotTables, support OLAP/external caches or implement multiple axis/data fields and custom calculated measures.
+
+**Защита / Protection:** защита листа ограничивает изменение в Excel, но не скрывает содержимое ZIP. Библиотека открывает защищённые листы для чтения и запрещает любые изменения их ячеек (включая те, что разрешены для изменения пользователю в Excel). Сторонние приложения могут игнорировать слабые ограничения. / Sheet protection restricts editing in Excel but does not hide ZIP data. Blood refuses all modifications to protected sheets; unlocked cells are editable in a supporting spreadsheet application. Other tools may ignore edit protection.
+
 ### Совместимость и ограничения / Compatibility and limits
 
 - Поддерживаются динамические связи листов, общие и встроенные строки, включая форматированные фрагменты (возвращаются простым текстом). Неизменённые части ZIP, например стили, темы и диаграммы, сохраняются; неизменённые листы не сериализуются заново. Запись текста заменяет старое посимвольное форматирование только в этой ячейке. / Worksheet relationships, shared strings and inline strings are supported; rich-text runs are read as plain text. Untouched ZIP entries, including styles, themes and charts, are retained. Unchanged sheets are not reserialized. Replacing a cell's text replaces rich formatting within that cell only.
 - Это не вычислитель формул. Нет вставки строк, переноса адресов формул или редактирования старых диаграмм. / Not a calculation engine. Row insertion, formula translation and editing existing chart definitions are not supported.
-- Обычный переходный SpreadsheetML с `xl/workbook.xml`, стандартным пространством имён по умолчанию, связями листов `r:id` и явными адресами в возрастающем порядке. Строгий OOXML, макросы, листы диаграмм вместо обычных листов, зашифрованные, подписанные и защищённые книги не поддерживаются. Для листов с групповыми, массивными или табличными формулами редактирование отклоняется. / Standard transitional SpreadsheetML, conventional workbook path/default namespace and `r:id`, explicitly addressed cells in ascending order. Strict OOXML, macro-enabled workbooks, chart sheets, encrypted, signed and protected workbooks are not supported. Sheets containing shared, array or data-table formulas cannot be edited.
+- Обычный переходный SpreadsheetML с `xl/workbook.xml`, стандартным пространством имён по умолчанию, связями листов `r:id` и явными адресами в возрастающем порядке. Строгий OOXML, макросы, листы диаграмм вместо обычных листов, зашифрованные, подписанные и книги с защитой структуры не поддерживаются. Уже защищённые листы и листы со сводными таблицами открываются только для чтения; редактирование значений листов с групповыми, массивными или табличными формулами отклоняется. / Standard transitional SpreadsheetML, conventional workbook path/default namespace and `r:id`, explicitly addressed cells in ascending order. Strict OOXML, macro-enabled workbooks, chart sheets, encrypted, signed and structure-protected workbooks are not supported. Protected and PivotTable destination sheets are readable and preserved but are not edited by Blood. Cell-value edits on sheets containing shared, array or data-table formulas are refused.
 - Ограничения чтения / Read limits: 256 sheets; 64 MiB archive and declared aggregate uncompressed size; 16 MiB per archive entry; 8 MiB per parsed XML part; 200,000 XML nodes per parsed part; 500,000 total book/sheet/shared-string tree nodes. Sheet names: 31 UTF-16 code units; text: 32,767; formulas: 8,192.
 
 ### Проверка / Verification
@@ -89,3 +125,5 @@ w.add_chart(0, "D1", .Column, "Sales", "A2", "A3", "B2", "B3")?
 `blood test --frozen -k 'xlsx.' --engine native` runs native XLSX tests. The package was also exercised against independently generated openpyxl (inline strings) and XlsxWriter (shared strings) inputs: Blood edited both, kept styles and formulas, and openpyxl reopened the outputs. Excel's desktop UI is not part of this test.
 
 Проверка совместимости / Interoperability: `python3 blood-xlsx/qa/verify_openpyxl.py` builds an isolated Blood consumer, edits a workbook generated in openpyxl, verifies untouched part bytes, and opens and inspects the resulting styles, data order, two charts, point caches and embedded PNG. Requires openpyxl, Pillow and the native Blood toolchain.
+
+Проверка 0.3 / Verification: `python3 blood-xlsx/qa/verify_advanced.py` builds a separate Blood consumer, checks new rules, real cache records, native Sum/Count/Average PivotTables, dropdowns and locked/unlocked states with openpyxl, and optionally performs a LibreOffice headless import/export to verify that the native PivotTables remain intact. Microsoft Excel desktop testing is not claimed.

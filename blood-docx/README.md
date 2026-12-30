@@ -1,4 +1,4 @@
-# Blood DOCX 0.3.0
+# Blood DOCX 0.4.0
 
 <img src="../docs/assets/packages/docx.svg" width="48" height="48" alt="">
 
@@ -71,3 +71,51 @@ d.anchored_image(.Png, pngBytes, 96, 48, "Site plan", docx.ImagePosition {
 - **Independent integration check:** `python blood-docx/tools/check_layout.py` builds a native Blood fixture, opens it with python-docx, renders via LibreOffice, and reads all three pages with pypdf or PyMuPDF. Requires the Blood compiler/cache and test-only tools above.
 
 From a Blood desktop app, copy [the tested optional host adapter](tools/pdf_host.blood.example) into your app namespace, grant the app `.Process`, and call `export_pdf_file(absolutePython, absoluteAdapterScript, absoluteDocx, absolutePdf)?`. This passes arguments directly to Python; it never constructs a shell command.
+
+## Editable charts, shapes, stylesheet and batch generation (0.4)
+
+```blood
+let d = docx.Document.new()?
+d.define_style(docx.ParagraphStyle {
+    id:"ReportTitle", name:"Report title", heading_level:1,
+    align:.Center, after:180,
+    character:docx.RunStyle { font:"Arial", half_points:36, bold:true, color:"B32240" }
+})?
+d.styled_paragraph("ReportTitle", [docx.Run { text:"Report for {{Name}}" }])?
+
+d.chart(docx.ChartSpec {
+    kind:.Column, title:"Quarterly totals",
+    categories:["Q1","Q2","Q3"],
+    series:[docx.ChartSeries { name:"Units", values:[12.0,18.0,15.0] }]
+})?
+d.shape(docx.ShapeSpec {
+    kind:.RoundedRectangle, width_px:160, height_px:65,
+    fill_rgb:"B32240", stroke_rgb:"26384A", stroke_eighth_pt:8,
+    description:"Editable label background"
+})?
+
+let template = d.bytes()?
+let outputs = docx.generate_rows(template, ["Name"], [
+    docx.TemplateRow { cells:["Ada"] },
+    docx.TemplateRow { cells:["Юлия"] }
+])?
+// outputs[0] and outputs[1] are independent DOCX ZIP packages.
+// A host can save each one using an exclusive CreateNew file handle.
+```
+
+| API | Behavior |
+| --- | --- |
+| `d.chart(ChartSpec)?` | Native editable Word DrawingML chart with chart XML, range formulas, string/value caches and a real embedded XLSX workbook. Kinds: `.Column`, `.Line`, `.Pie`. One to eight series, one to 256 categories, finite numeric values. Pie requires one nonnegative series with positive total. Text labels are stored as literal cells, never as Excel formulas. |
+| `d.shape(ShapeSpec)?` | Editable Office 2010+ WordprocessingShape with preset rectangle, rounded rectangle, ellipse or line geometry (`.Rectangle/.RoundedRectangle/.Ellipse/.Line`). Fill and stroke RGB, stroke width in eighths of a point, size in 96-dpi pixels. Empty color means no fill/stroke. The compatibility fallback is an **editable VML vector**, not a bitmap. |
+| `d.define_style(ParagraphStyle)?` | Define or replace one named paragraph style in the real stylesheet part; ID and name, optional existing paragraph `based_on`, body or heading level 1–9, alignment, paragraph spacing, line height, indentation, keep-with-next and character style. Other style IDs stay intact. Self-references and inheritance cycles are rejected. |
+| `d.styled_paragraph(id,runs)?`, `d.apply_paragraph_style(index,id)?` | Assign named paragraph style while retaining any explicit direct run properties. Index is zero-based among direct body paragraphs (including empty paragraphs, drawings and break paragraphs; not table cell paragraphs). Headings from custom styles are included in the TOC outline and offline title cache. |
+| `docx.generate_batch(template,records)?` | One independent DOCX byte vector per `TemplateRecord { values:[TemplateValue...] }`, in caller order. |
+| `docx.generate_rows(template,headers,rows)?` | Tabular generation: headers are case-sensitive placeholder keys; each `TemplateRow { cells:[str...] }` has the same width. Duplicate keys, conflicting widths and excessive input fail. Both functions reuse existing cross-run template expansion; inserted values remain literal, and unspecified keys remain in the document. No files are read/written or overwritten. |
+
+**Units and limits:** charts and shapes accept dimensions 1–4096 px. Chart labels and descriptions are capped at 512 UTF-8 bytes. Shape stroke 1–96 eighths of a point. Paragraph spacing and indentation use twips (1440 = 1 inch); line spacing uses 240ths of a line (`line:240` = single spacing). Positive `first_line` indents; negative creates a hanging indent. A heading style automatically keeps with the following paragraph; direct formatting on imported paragraphs still has priority. Character/style inheritance follows Word's ordinary style and toggle rules.
+
+Batch limits: template 16 MiB, up to 256 records, 256 fields per record, 64 KiB per value, 16 MiB total key/value bytes, 128 MiB combined generated output. Returns no partial output on error; file names and exclusive saving are the application's responsibility. Core package remains in-memory, without added dependencies, network or file capability.
+
+**Editing and interoperability:** charts are inserted with independently editable data rather than rendered screenshots; they can be edited in Word or supported editors. Reopening and saving preserves chart and workbook parts; no API to modify the chart's embedded data from Blood yet. A DOCX containing charts supplied as the **second** document to structural `merged()` explicitly fails with `UnsupportedMerge` rather than dropping relationships. Word 2010+ shapes are editable in the modern representation; older viewers may use the VML vector. Shapes in this release are inline preset geometry; no freeform paths, text boxes, rotation or grouping.
+
+**Independent checks:** `python blood-docx/tools/check_advanced.py` builds a native Blood fixture, independently opens its styles and two batch reports with python-docx, verifies all three embedded XLSX files and chart caches using openpyxl, then round-trips the DOCX through LibreOffice (preserving three native chart parts and two editable vector shapes) and renders PDF. Requires Python packages python-docx/openpyxl and LibreOffice only for this integration test; Microsoft Word's UI has not been tested.

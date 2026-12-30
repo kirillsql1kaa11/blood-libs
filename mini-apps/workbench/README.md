@@ -34,3 +34,7 @@ The individual package APIs, supported platforms, and independent version tags a
 ### Reproduce the demo visuals
 
 For automated, offscreen visuals only, run `Demo.exe --render-demo` from an empty writable directory on Windows. The mode produces five PNG frames of the real native dashboard and actual document export/offline fixture results, plus the two sample Office files. No desktop recording is involved. It refuses to overwrite existing files.
+
+### Blood UI 0.5 laboratory
+
+With the independent Blood UI 0.5 release build, run `.\Demo.exe --showcase` to explore the native rich text editor, editable charts, distinct visual looks and the separate inspector window. `--test-ui05` exercises the independent native offscreen surfaces and scene input, and `--render-ui05` renders a genuine synthetic PNG of the showcase to a fresh `workbench-ui05.png`. The original v0.2.0 release remains unchanged.

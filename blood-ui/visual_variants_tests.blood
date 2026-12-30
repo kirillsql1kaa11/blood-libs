@@ -1,0 +1,115 @@
+namespace bui.visual_tests
+
+enum Msg { Tap, Holding(bui.ButtonGesture), Text(str), Flip, Check, Open, Pick(u64), Slide(f32) }
+struct Model {
+    look:bui.VisualLook=.Depth, text:str="oak", checked:bool=false, check:ui.kit.CheckState=.Indeterminate,
+    held:bool=false, count:u64=0, selected:Option<u64> = .Some(0), open:bool=false, value:f32=4.0
+}
+priv fn draw(s:Model,mut v:ui.View<Msg>){
+    let st=bui.VisualSpec{look:s.look,animate:false}
+    let root=v.open_col("root",ui.Box{w:.Fill,h:.Hug,gap:6.0})
+    bui.visual_button(mut v,"button","Action",.Solid,st,true,.Tap)
+    bui.visual_button(mut v,"disabled","Disabled",.Destructive,st,false,.Tap)
+    bui.visual_press_button(mut v,"press","Press",.Solid,st,s.held,|g| Msg.Holding(g))
+    bui.visual_input(mut v,"name","Name",s.text,st,|move txt| Msg.Text(move txt))
+    bui.visual_toggle(mut v,"switch","Sync",s.checked,st,.Flip)
+    bui.visual_check(mut v,"check","Select",s.check,st,.Check)
+    bui.visual_radio(mut v,"radio",["A","B"],s.selected,st,|i| Msg.Pick(i))
+    bui.visual_select(mut v,"select","Choose",["A","B"],s.selected,s.open,st,.Open,|i| Msg.Pick(i))
+    bui.visual_slider(mut v,"slider","Gain",s.value,ui.kit.SliderSpec{min:0.0,max:10.0,step:1.0,width:220.0},st,|x| Msg.Slide(x))
+    bui.visual_slider(mut v,"disabled-slider","Gain",s.value,ui.kit.SliderSpec{min:0.0,max:10.0,step:1.0,disabled:true},st,|x| Msg.Slide(x))
+    bui.visual_card(mut v,"example","Card","Detail",st,|mut v|{v.label("Content")})
+    bui.visual_loader(mut v,"loader",.Orbit,24.0,st)
+    v.end(move root)
+}
+priv fn update(mut s:Model,move msg:Msg,move cmd:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Tap=>s.count+=1
+        .Holding(g)=>match g {
+            .Held=>s.held=true
+            .Cancelled=>s.held=false
+            .Released{activate}=>{s.held=false;if activate {s.count+=1}}
+            .Activate=>s.count+=1
+        }
+        .Text(x)=>s.text=move x
+        .Flip=>s.checked=!s.checked
+        .Check=>s.check=.Checked
+        .Open=>s.open=!s.open
+        .Pick(i)=>{s.selected=.Some(i);s.open=false}
+        .Slide(x)=>s.value=x
+    }
+    move cmd
+}
+test "bui visual looks have distinct native material, thickness and corner geometry" {
+    let a=bui.visual_surface_style(bui.VisualSpec{look:.Flat})
+    let b=bui.visual_surface_style(bui.VisualSpec{look:.Depth})
+    let c=bui.visual_surface_style(bui.VisualSpec{look:.Glass})
+    let d=bui.visual_surface_style(bui.VisualSpec{look:.Soft})
+    assert a.radius==0.0 && b.radius>0.0 && b.shadow_dy==4.0
+    assert c.gradient is .Some && d.border_w==0.0 && d.radius>b.radius
+    let s=Model{}
+    let scene=ui.Scene.open<Msg>(300,650.0,1000.0)
+    let w=ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let root=ui.key("root")
+    let track=root.child("slider").child("visual").child("track-row").child("track")
+    let knob=root.child("slider").child("visual").child("knob-row").child("knob")
+    let heights:[f32;4]=[2.0,8.0,12.0,20.0]
+    let widths:[f32;4]=[12.0,22.0,20.0,28.0]
+    let looks:[bui.VisualLook;4]=[.Flat,.Depth,.Glass,.Soft]
+    for i in 0..4 {
+        s.look=looks[i];scene.invalidate()
+        let _=scene.step_with(s,mut w,ui.OutlineText{},draw)
+        let .Some(tr)=scene.rect_of(track) else {assert false;return}
+        let .Some(k)=scene.rect_of(knob) else {assert false;return}
+        assert tr.h==heights[i] && k.w==widths[i]
+    }
+}
+test "bui visual depth controls route edits, keys, selected states and canceled press" {
+    let s=Model{}
+    let scene=ui.Scene.open<Msg>(340,650.0,1000.0)
+    let w=ui.Window.headless(.Dark)
+    scene.prefer(.Instant)
+    let _=scene.step_with(s,mut w,ui.OutlineText{},draw)
+    let root=ui.key("root")
+    scene.input_with(mut s,.Activate{id:root.child("button")},draw,update)
+    scene.input_with(mut s,.Activate{id:root.child("disabled")},draw,update)
+    assert s.count==1
+    let .Some(r)=scene.rect_of(root.child("press")) else {assert false;return}
+    scene.input_with(mut s,.Down{x:r.x+6.0,y:r.y+6.0},draw,update)
+    assert s.held
+    scene.input_with(mut s,.Up{x:r.x+6.0,y:r.y+6.0},draw,update)
+    assert !s.held && s.count==2
+    scene.input_with(mut s,.Down{x:r.x+6.0,y:r.y+6.0},draw,update)
+    scene.input_with(mut s,.Cancel,draw,update)
+    assert !s.held && s.count==2
+    let field=root.child("name").child("field")
+    scene.input_with(mut s,.Focus{id:field},draw,update)
+    assert scene.edit_field_with(mut s,field,ui.FieldChange{operation:.Paste,text:"Ёлка",selection:ui.FieldSelection{anchor:0,caret:3}},draw,update)
+    assert s.text=="Ёлка"
+    let sw=root.child("switch")
+    scene.input_with(mut s,.Activate{id:sw},draw,update)
+    assert s.checked
+    let check=root.child("check")
+    assert scene.a11y.speak(check).contains("mixed")
+    scene.input_with(mut s,.Activate{id:check},draw,update)
+    assert s.check is .Checked
+    let radio=root.child("radio").index(1).child("option")
+    scene.input_with(mut s,.Activate{id:radio},draw,update)
+    assert s.selected==.Some(1u64)
+    let select=root.child("select")
+    scene.input_with(mut s,.Activate{id:select.child("trigger")},draw,update)
+    assert s.open
+    let _=scene.step_with(s,mut w,ui.OutlineText{},draw)
+    scene.input_with(mut s,.Activate{id:select.child("menu").index(0).child("item")},draw,update)
+    assert s.selected==.Some(0u64) && !s.open
+    let _=scene.step_with(s,mut w,ui.OutlineText{},draw)
+    let slider=root.child("slider").child("action")
+    scene.input_with(mut s,.Focus{id:slider},draw,update)
+    scene.input_with(mut s,.Key{key:.Right},draw,update)
+    assert s.value==5.0
+    scene.input_with(mut s,.Key{key:.End},draw,update)
+    assert s.value==10.0
+    scene.input_with(mut s,.Activate{id:root.child("disabled-slider").child("action")},draw,update)
+    assert s.value==10.0
+}

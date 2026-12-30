@@ -1,0 +1,221 @@
+/// Blood UI 0.5.0 native visual, editor, chart and independent-window showcase.
+/// No network, clipboard, system observation, or automatic update installation.
+namespace workbench
+
+priv enum Lab05Msg {
+    Page(u64), Rich(bui.RichAction), Chart(bui.ChartAction), OpenInspector, 
+    Press, Switch, Check, Pick(u64), Change(str), Slide(f32), Updater(bui.UpdaterAction)
+}
+priv struct Lab05 {
+    page:u64=0, rich:bui.RichText, chart:bui.ChartState,
+    want_inspector:bool=false, inspector_open:bool=false, fonts:bool=false,
+    presses:u64=0, switched:bool=true, checked:bool=false, pick:u64=0, query:str="Native component", value:f32=62.0,
+    updater:bui.UpdaterPanelState=bui.UpdaterPanelState {current:"1.2.0",available:"1.3.0",status:.Downloading,received:12,total:50}
+}
+priv fn lab05() -> Lab05 {
+    let rich=bui.RichText.new("The native editor\nA styled document, editable in place.\nSelect text and choose B, I or U.\nUndo and redo preserve the formatting.")
+    rich.apply(.Edit(.Select(ui.doc.Selection {anchor:0,caret:17})))
+    rich.apply(.Toggle(.Bold))
+    rich.apply(.Edit(.Select(ui.doc.Selection {anchor:18,caret:35})))
+    rich.apply(.Toggle(.Italic))
+    rich.apply(.Edit(.Select(ui.doc.Selection {anchor:55,caret:66})))
+    rich.apply(.Toggle(.Underline))
+    rich.apply(.Edit(.Select(ui.doc.Selection {anchor:0,caret:0})))
+    let chart=bui.ChartState.new(.Bar,["Draft","Review","Ready","Shipped"],[16.0f32,27.0,41.0,34.0])
+    chart.apply(.Select(2))
+    Lab05 {rich:move rich,chart:move chart}
+}
+priv fn lab05_title(mut v:ui.View<Lab05Msg>,key:str,text:str,size:f32) {
+    v.text(key,text,v.style(ui.Style {color:.Some(ui.Color.from_rgb(0xf4eeefu32,1.0)),font:ui.Font.sized(size,ui.FACE_BOLD)}))
+}
+priv fn lab05_note(mut v:ui.View<Lab05Msg>,key:str,text:str) {
+    v.text(key,text,v.style(ui.Style {color:.Some(ui.Color.from_rgb(0xb6adb5u32,1.0)),font:ui.Font.sized(12.0,ui.FACE_REGULAR)}))
+}
+priv fn lab05_draw(s:Lab05,mut v:ui.View<Lab05Msg>) {
+    let background=v.style(ui.Style {bg:.Some(ui.Color.from_rgb(0x151215u32,1.0)),pad:ui.Insets.all(15.0)})
+    let root=v.open_col("ui05",ui.Box {w:.Fill,h:.Fill,style:background,gap:12.0})
+    let top=v.open_row("header",ui.Box {w:.Fill,h:.Hug,align:.Center,gap:8.0})
+    let title=v.open_col("title",ui.Box {w:.Fill,h:.Hug,gap:3.0})
+    lab05_title(mut v,"name","BLOOD UI 0.5 · native showcase",24.0)
+    lab05_note(mut v,"desc","Rich text  /  editable visualizations  /  reusable surfaces")
+    v.end(move title)
+    bui.visual_button(mut v,"inspector",if s.inspector_open {"Inspector open"}else{"Open inspector ↗"},.Solid,
+        bui.VisualSpec {look:.Depth,dark:true,animate:true},!s.inspector_open,.OpenInspector)
+    v.end(move top)
+    bui.tabs(mut v,"pages",["Editor & charts","Visual styles","Updater fixture"],s.page,.Pill,true,|i|Lab05Msg.Page(i))
+    let scroll=v.open_scroll("scroll",ui.Box {w:.Fill,h:.Fill,gap:12.0})
+    let main=v.open_col("main",ui.Box {w:.Fill,h:.Hug,gap:12.0})
+    if s.page==0 {
+        let work=v.open_row("work",ui.Box {w:.Fill,h:.Hug,gap:12.0,align:.Start})
+        let a=v.open_col("rich",ui.Box {w:.Fill,h:.Hug,gap:7.0})
+        lab05_title(mut v,"heading","Rich text editor",18.0)
+        lab05_note(mut v,"hint",if s.fonts {"Registered italic fonts · true rich text ranges"}else{"Italic ranges retained · custom font registration unavailable"})
+        bui.rich_text_editor(mut v,"editor",s.rich,true,|move e|Lab05Msg.Rich(move e))
+        lab05_note(mut v,"keys","Select by drag or Shift+arrow; Ctrl+B/I/U; undo/redo")
+        v.end(move a)
+        let b=v.open_col("charts",ui.Box {w:.Fixed(474.0),h:.Hug,gap:7.0})
+        lab05_title(mut v,"heading","Editable chart",18.0)
+        lab05_note(mut v,"hint","Select a point or slice and edit its value.")
+        bui.editable_chart(mut v,"chart",s.chart,true,|move e|Lab05Msg.Chart(move e))
+        v.end(move b);v.end(move work)
+        let note=v.open_col("note",ui.Box {w:.Fill,h:.Hug,gap:4.0})
+        lab05_title(mut v,"heading","Separate windows",16.0)
+        lab05_note(mut v,"body","Open the inspector: it is an independent OS window with its own scene and counter. Closing it leaves this document intact.")
+        v.end(move note)
+    } else if s.page==1 {
+        let looks=[bui.VisualLook.Flat,.Depth,.Glass,.Soft]
+        let names=["Flat","Depth","Glass","Soft"]
+        let cards=v.open_row("looks",ui.Box {w:.Fill,h:.Hug,gap:8.0})
+        for i in 0..4 {
+            let item=v.open_col_ix(i,ui.Box {w:.Fill,h:.Hug,gap:8.0})
+            let spec=bui.VisualSpec {look:looks[i],dark:true,animate:true}
+            bui.visual_card(mut v,"card",names[i],"Native control family",spec,|mut v| {
+                bui.visual_button(mut v,"press","Press",.Solid,spec,true,.Press)
+                bui.visual_input(mut v,"field","Label",s.query,spec,|move x|Lab05Msg.Change(move x))
+                bui.visual_toggle(mut v,"switch","Enabled",s.switched,spec,.Switch)
+                bui.visual_check(mut v,"check","Checked",if s.checked {.Checked}else{.Unchecked},spec,.Check)
+                bui.visual_slider(mut v,"slider","Opacity",s.value,ui.kit.SliderSpec {min:0.0,max:100.0},spec,|x|Lab05Msg.Slide(x))
+                bui.visual_loader(mut v,"loader",.Orbit,30.0,spec)
+            })
+            v.end(move item)
+        }
+        v.end(move cards)
+        lab05_note(mut v,"status","${s.presses} button activation(s) · editing controls are connected to the state")
+    } else {
+        lab05_title(mut v,"fixture","Updater UI · local synthetic fixture",18.0)
+        lab05_note(mut v,"guard","No downloads, updates, or installations occur. This panel demonstrates the controlled state machine.")
+        bui.updater_panel(mut v,"updater",s.updater,true,|a|Lab05Msg.Updater(a))
+    }
+    v.end(move main);v.end(move scroll);v.end(move root)
+}
+priv fn lab05_on(mut s:Lab05,move m:Lab05Msg,move cmd:ui.Cmds<Lab05Msg>) -> ui.Cmds<Lab05Msg> {
+    match move m {
+        .Page(p)=>s.page=p
+        .Rich(a)=>{
+            if a is .Toggle(_) {cmd.focus(bui.rich_input_id(ui.key("ui05").child("scroll").child("main").child("work").child("rich"),"editor"))}
+            s.rich.apply(move a)
+        }
+        .Chart(a)=>s.chart.apply(move a)
+        .OpenInspector=>s.want_inspector=true
+        .Press=>s.presses+=1
+        .Switch=>s.switched=!s.switched
+        .Check=>s.checked=!s.checked
+        .Pick(i)=>s.pick=i
+        .Change(x)=>s.query=move x
+        .Slide(x)=>s.value=x
+        .Updater(a)=>{let _=bui.updater_transition(mut s.updater,a)}
+    }
+    move cmd
+}
+priv enum Inspector05Msg {Inc,Reset,Close}
+priv struct Inspector05 {count:u64=0,closed:bool=false}
+priv fn inspector05_draw(s:Inspector05,mut v:ui.View<Inspector05Msg>) {
+    let t=ui.Theme.dark()
+    let g=v.open_col("inspector05",ui.Box {w:.Fill,h:.Fill,gap:12.0,
+        style:v.style(ui.Style {bg:.Some(t.bg),pad:ui.Insets.all(18.0)})})
+    v.text("title","Independent inspector",v.style(ui.Style {font:ui.Font.sized(23.0,ui.FACE_BOLD),color:.Some(t.text)}))
+    v.text("note","This window has its own state and scene.",v.style(ui.Style {color:.Some(t.muted)}))
+    v.text("count","Count · ${s.count}",v.style(ui.Style {font:ui.Font.sized(32.0,ui.FACE_BOLD),color:.Some(t.accent)}))
+    bui.primary(mut v,"plus","Increment",true,true,.Inc)
+    ui.kit.button(mut v,"reset","Reset",ui.kit.ButtonStyle {kind:.Secondary},.Dark,.Reset)
+    ui.kit.button(mut v,"close","Close inspector",ui.kit.ButtonStyle {kind:.Ghost},.Dark,.Close)
+    v.end(move g)
+}
+priv fn inspector05_on(mut s:Inspector05,move m:Inspector05Msg,move cmd:ui.Cmds<Inspector05Msg>) -> ui.Cmds<Inspector05Msg> {
+    match m {.Inc=>s.count+=1,.Reset=>s.count=0,.Close=>{s.closed=true;cmd.quit()}}
+    move cmd
+}
+priv fn lab05_fonts(mut w:bui.WindowDeck<Lab05,Lab05Msg>) needs {ui.WindowHost,std.sys.Env} {
+    if std.os.target() is .Windows {
+        let base=std.sys.Env.var("WINDIR") ?? "C:\\Windows"
+        let dir=std.path.join(base,"Fonts")
+        let a=w.font(16u8,std.path.join(dir,"segoeuii.ttf"),4u8)
+        let b=w.font(17u8,std.path.join(dir,"segoeuiz.ttf"),7u8)
+        w.state.fonts=a && b
+    }
+}
+/// Real desktop windows; explicit actions alone open an inspector.
+pub fn ui05_showcase() -> u8 needs {ui.WindowHost,std.sys.Env} {
+    if !(std.os.target() is .Windows) {return 3}
+    let main=bui.WindowDeck.open<Lab05,Lab05Msg>(1501,1080.0,740.0,"Blood UI 0.5 / Showcase",lab05(),true)
+    if !main.is_open() {return 4}
+    lab05_fonts(mut main)
+    let inspectors:Vec<bui.WindowDeck<Inspector05,Inspector05Msg>> = []
+    let next_id=1502u64
+    defer {
+        for p in mut inspectors {p.close()}
+        main.close()
+    }
+    loop {
+        if main.state.want_inspector {
+            main.state.want_inspector=false
+            if inspectors.len()==0 {
+                let p=bui.WindowDeck.open<Inspector05,Inspector05Msg>(next_id,420.0,320.0,"Blood UI / Inspector",Inspector05 {},true)
+                next_id+=1
+                if p.is_open() {inspectors.push(move p);main.state.inspector_open=true}
+                main.invalidate()
+            }
+        }
+        if !main.poll(if inspectors.len()>0 {8u64}else{16u64},lab05_draw,lab05_on) {break}
+        if inspectors.len()>0 {
+            if !inspectors[0].poll(0,inspector05_draw,inspector05_on) || inspectors[0].state.closed {
+                inspectors[0].close();let _=inspectors.try_remove(0)
+                main.state.inspector_open=false;main.invalidate()
+            }
+        }
+    }
+    0
+}
+
+/// CI opens two independent real offscreen host surfaces, not fake popups.
+pub fn ui05_test() -> u8 needs {ui.WindowHost,std.sys.Env} {
+    if !(std.os.target() is .Windows) {return 3}
+    let a=bui.WindowDeck.offscreen<Lab05,Lab05Msg>(1601,1080.0,740.0,"Blood UI 0.5 test",lab05(),true)
+    let b=bui.WindowDeck.offscreen<Inspector05,Inspector05Msg>(1602,420.0,320.0,"Blood inspector test",Inspector05 {},true)
+    defer {a.close();b.close()}
+    if !a.is_open() || !b.is_open() || a.host_handle()==0 || b.host_handle()==0 || a.host_handle()==b.host_handle() {return 41}
+    lab05_fonts(mut a)
+    if !a.render(lab05_draw) || !b.render(inspector05_draw) {return 42}
+    let work=ui.key("ui05").child("scroll").child("main").child("work")
+    let rich=work.child("rich").child("editor").child("editor")
+    let chart=work.child("charts").child("chart")
+    if !(a.rect(rich) is .Some(_)) || !(a.rect(chart.child("plot")) is .Some(_)) {return 43}
+    // Real native scene input; each independent shell owns its own focus and state.
+    b.input(.Activate {id:ui.key("inspector05").child("plus")},inspector05_draw,inspector05_on)
+    a.input(.Activate {id:chart.index(1).child("pick")},lab05_draw,lab05_on)
+    if b.state.count!=1 || a.state.chart.selected!=.Some(1u64) {return 44}
+    a.input(.Focus {id:rich},lab05_draw,lab05_on)
+    a.input(.Key {key:.Char {ch:'a'},mods:ui.Mods {cmd:true}},lab05_draw,lab05_on)
+    a.input(.Commit {text:"Verified rich text"},lab05_draw,lab05_on)
+    if a.state.rich.text()!="Verified rich text" || b.state.count!=1 {return 45}
+    b.close()
+    if b.is_open() || !a.is_open() || !a.render(lab05_draw) {return 46}
+    0
+}
+/// Authentic GPU-rendered image of the showcase. Exclusive local output only.
+pub fn ui05_preview() -> u8 needs {ui.WindowHost,std.sys.Env,std.sys.Fs} {
+    if !(std.os.target() is .Windows) {return 3}
+    let a=bui.WindowDeck.offscreen<Lab05,Lab05Msg>(1603,1080.0,740.0,"Blood UI 0.5 preview",lab05(),true)
+    defer a.close()
+    if !a.is_open() {return 51}
+    lab05_fonts(mut a)
+    if !a.render(lab05_draw) {return 52}
+    let dims=a.pixel_size();if dims.w!=1080 || dims.h!=740 {return 53}
+    let n=1080u64*740u64*4u64
+    let px=std.buf.filled<u8>(n,0)
+    let buffer:[u8]=std.buf.slice_u8_mut(mut px,0,n)
+    if a.read_pixels(mut buffer)!=n {return 54}
+    let rgba=Vec.with_capacity_u8(n);let changed=0u64
+    for i in 0..n/4 {
+        let k=i*4
+        if px[k]!=px[0] || px[k+1]!=px[1] || px[k+2]!=px[2] {changed+=1}
+        rgba.push(px[k+2]);rgba.push(px[k+1]);rgba.push(px[k]);rgba.push(255)
+    }
+    if changed<1000 {return 55}
+    let bytes=capture.png(capture.Frame {width:1080,height:740,rgba:move rgba}) ?? []
+    if bytes.is_empty() {return 56}
+    let fd=std.sys.Fs.open("workbench-ui05.png",.CreateNew) ?? return 57
+    let saved=try std.sys.Fs.write_all(fd,bytes.view_of())
+    let closed=try std.sys.Fs.close(move fd)
+    if saved is .Ok(_) && closed is .Ok(_) {0}else{58}
+}

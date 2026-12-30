@@ -1,0 +1,151 @@
+namespace updater
+
+priv fn resume_fixture(data:[u8])->(Candidate,Pin) needs {Digest} fails {Error} {
+    let c=Candidate{tag:"v2.0.0",name:"App.exe",size:data.len(),download:"https://github.com/acme/app/releases/download/v2.0.0/App.exe"}
+    (c,Pin{tag:"v2.0.0",name:"App.exe",sha256:checksum(data)?})
+}
+priv fn wire_range(h:str,bytes:[u8],status:str="206")->Reply {
+    let out:Vec<u8>=[]
+    out.push_bytes(std.bytes.of_str(h));out.push_bytes(bytes)
+    Reply{status:status.clone(),location:"",body:move out}
+}
+test "resumable chunk parser binds exact Content-Range and identity response, preserves binary" {
+    let header="HTTP/1.1 206 Partial Content\r\ncontent-range: bytes 3-5/9\r\nContent-Length: 3\r\n\r\n"
+    let bytes=[0u8,255,10]
+    assert validated_range(wire_range(header,bytes),3,3,9)?.view_of().eq(bytes)
+    assert (try validated_range(wire_range(header,bytes,"200"),3,3,9)).is_err()
+    assert (try validated_range(wire_range(header.replace("3-5/9","2-4/9"),bytes),3,3,9)).is_err()
+    assert (try validated_range(wire_range(header.replace("3-5/9","3-5/10"),bytes),3,3,9)).is_err()
+    assert (try validated_range(wire_range(header.replace("Content-Length","Content-Range: bytes 3-5/9\r\nContent-Length"),bytes),3,3,9)).is_err()
+    assert (try validated_range(wire_range(header.replace("Content-Length","Content-Encoding: gzip\r\nContent-Length"),bytes),3,3,9)).is_err()
+    assert (try validated_range(wire_range(header.replace("content-range","garbage-range"),bytes),3,3,9)).is_err()
+    assert (try validated_range(wire_range(header,[1u8,2]),3,3,9)).is_err()
+    assert (try validated_range(wire_range(header,[1u8,2,3,4]),3,3,9)).is_err()
+    let cmd=range_command("https://github.com/acme/app/releases/download/v2.0.0/App.exe",123,8)?
+    assert cmd.args.contains("--range") && cmd.args.contains("123-130") && cmd.args.contains("Accept-Encoding: identity")
+    assert cmd.args.contains("--disable") && cmd.args.contains("--max-filesize")
+    assert !cmd.args.contains("--location") && !cmd.args.contains("-k")
+    assert (try range_command("https://github.com/",0,MAX_CHUNK+1)).is_err()
+}
+test "resumable pause never requests, checkpoint resume exact bytes, final SHA verified" {
+    provide {Digest,std.sys.SystemProcess} {
+        let (c,p)=resume_fixture(b"abcdefghi")?
+        let s=begin_resume(c,p)?
+        append_range(mut s,[97u8,98,99],0,3)?
+        resume_pause(mut s)
+        assert resume_step(mut s,3)?.state is .Paused
+        assert resume_progress(s).received==3
+        assert (try append_range(mut s,[100u8,101,102],3,3)).is_err()
+        let cp=resume_checkpoint(s)?
+        let restored=resume_restore(c,p,move cp)?
+        assert resume_progress(restored).state is .Paused
+        resume_continue(mut restored)
+        assert (try append_range(mut restored,[1u8],4,1)).is_err()
+        append_range(mut restored,[100u8,101,102],3,3)?
+        append_range(mut restored,[103u8,104,105],6,3)?
+        assert resume_progress(restored).state is .Ready
+        assert resume_step(mut restored,3)?.received==9
+        assert resume_finish(move restored)?.view_of().eq(b"abcdefghi")
+    }
+}
+test "resumable corrupt final digest resets transfer, invalid checkpoint rejected" {
+    provide {Digest} {
+        let (c,p)=resume_fixture(b"abcdef")?
+        let s=begin_resume(c,p)?
+        append_range(mut s,[97u8,98,99],0,3)?
+        let cp=resume_checkpoint(s)?
+        cp.bytes[0]=0
+        assert (try resume_restore(c,p,move cp)).is_err()
+        assert (try append_range(mut s,[100u8,101,0],3,3)).is_err()
+        assert resume_progress(s).received==0 && resume_progress(s).state==.Paused
+        let fresh=begin_resume(c,p)?
+        let empty=resume_checkpoint(fresh)?
+        let recovered=resume_restore(c,p,move empty)?;assert resume_progress(recovered).received==0
+    }
+}
+test "delta builds smaller authentic patch, restores multiple ranges and shifted suffix" {
+    provide {Digest} {
+        let base=Vec.filled<u8>(45000,0)
+        for i in 0u64..base.len() {base[i]=(i%251).to_u8()}
+        let target=base.clone()
+        target[20]=247;target[22000]=245;target[40000]=222
+        let (c,p)=resume_fixture(target)?
+        let .Some(patch)=build_delta(base,target) else {assert false;return}
+        assert patch.len()<target.len()
+        let bsha=checksum(base)?
+        let psha=checksum(patch)?
+        assert apply_delta(base,patch,bsha,psha,c,p)?.view_of().eq(target.view_of())
+        assert (try apply_delta(b"wrong",patch,bsha,psha,c,p)).is_err()
+        let shifted:Vec<u8>=[]
+        shifted.push_bytes(base.view_range(0,20000));shifted.push_bytes(b"inserted");shifted.push_bytes(base.view_range(20000,base.len()))
+        let (d,q)=resume_fixture(shifted)?
+        let .Some(dp)=build_delta(base,shifted) else {assert false;return}
+        assert apply_delta(base,dp,bsha,checksum(dp)?,d,q)?.view_of().eq(shifted.view_of())
+        assert build_delta(b"abc",b"xyz") is .None
+    }
+}
+test "delta rejects authentic-but-malformed operations, trailing bytes, wrong pin; fallback never returns unsafe bytes" {
+    provide {Digest} {
+        let base=Vec.filled<u8>(8000,7)
+        let target=base.clone();target[0]=8
+        let (c,p)=resume_fixture(target)?
+        let .Some(patch)=build_delta(base,target) else {assert false;return}
+        let bsha=checksum(base)?
+        let wrong=patch.clone();wrong[24]=99
+        assert (try apply_delta(base,wrong,bsha,checksum(wrong)?,c,p)).is_err()
+        let bad=patch.clone();bad.push(0u8)
+        assert (try apply_delta(base,bad,bsha,checksum(bad)?,c,p)).is_err()
+        let changed=patch.clone();changed[8]=255
+        assert delta_or_full(base,changed,bsha,checksum(changed)?,c,p) is .None
+        let cb:Vec<u8>=[]
+        cb.push_bytes(DELTA_MAGIC);put_u64(mut cb,base.len());put_u64(mut cb,target.len())
+        copy_delta(mut cb,18446744073709551615u64,1)
+        assert delta_or_full(base,cb,bsha,checksum(cb)?,c,p) is .None
+        assert delta_or_full(base,patch,bsha,bsha,c,p) is .None
+    }
+}
+
+// Independent signer fixture; only public key, signature and synthetic input digests are retained.
+test "signed delta checkpoint reconstruct stage apply and rollback retain trust" {
+    if std.os.target()!=.Windows && std.os.target()!=.Linux {return}
+    provide {Digest,ManifestCrypto,std.sys.SystemFs,std.os.Libc} {
+        let manifest="BLOOD-UPDATER/1\nacme|app|v2.0.0|stable|101\nF|App.exe|8192|b7a46c84448446135e9b2aaafed57bee05b4d9de0c3bd3f7d0a9f4c95734b30a\nD|App.exe|App.delta|68|d1138508add88f5b677009a819259b67ded88793416e8c7accd48a414fde8416|v1.0.0|f8ca02c69621dd84cd1212ebfd7d6cdc9ba6ad658854f29567723531912d1a35|b7a46c84448446135e9b2aaafed57bee05b4d9de0c3bd3f7d0a9f4c95734b30a|8192\n"
+        let key=TrustedKey{x:"6a5a79d5ba11dc89fe6a7aff3da5c572faeb1443c11a0cee9e5b6e39447a8ec0",y:"d0dae9924e9dc9761e95cb07031421080a44b90010319455de438b4c7ae663af"}
+        let signature=std.enc.hex_decode_vec("ad09359c93ef19ec037c60ff06349b3f363ba365a133fda79858ce538b89a7b7ddb9409e2610d0d65543fdf59d91465e278970efc0f28d4967f827a7b3ed3bb2")?
+        let source=Source{owner:"acme",repo:"app",asset:"App.exe"}
+        let m=verify_signed_manifest(manifest,signature,key,source,"v1.0.0",.Stable,100)?
+        assert (try verify_signed_manifest(manifest.replace("|101","|102"),signature,key,source,"v1.0.0",.Stable,100)).is_err()
+        let old=Vec.filled<u8>(8192,65)
+        let updated=old.clone();updated[4096]=66
+        let .Some(patch)=build_delta(old,updated) else {assert false;return}
+        let .Some(d)=m.delta("v1.0.0",checksum(old)?) else {assert false;return}
+        assert d.pin.sha256==checksum(patch)? && d.target_sha256==checksum(updated)?
+        let transfer=begin_resume(d.candidate,d.pin)?
+        let first:Vec<u8>=[]
+        first.push_bytes(patch.view_range(0,20))
+        append_range(mut transfer,move first,0,20)?
+        resume_pause(mut transfer)
+        let checkpoint=resume_checkpoint(transfer)?
+        let restored=resume_restore(d.candidate,d.pin,move checkpoint)?
+        resume_continue(mut restored)
+        let tail:Vec<u8>=[]
+        tail.push_bytes(patch.view_range(20,patch.len()))
+        append_range(mut restored,move tail,20,patch.len()-20)?
+        let payload=resume_finish(move restored)?
+        let (candidate,pin)=m.full()
+        let reconstructed=apply_delta(old,payload,d.base_sha256,d.pin.sha256,candidate,pin)?
+        assert reconstructed.view_of().eq(updated.view_of())
+        let dir=std.os.temp_dir("/tmp","blood_resume_signed")?
+        defer {let _=(try std.os.remove_all(dir)).ok()}
+        let path=std.path.join_in(std.path.host_flavor(),dir,"App.exe")
+        std.sys.Fs.write(path,old)?
+        let catalog=initial_catalog(source,.Stable,Pin{tag:"v1.0.0",name:"App.exe",sha256:checksum(old)?},old.len(),100)?
+        stage_signed(path,catalog,m,move reconstructed)?
+        assert installed_checksum(path)?==checksum(old)?
+        let applied=apply_signed(path,catalog,m)?
+        assert installed_checksum(path)?==checksum(updated)? && applied.high_water==101
+        let rollback=rollback_catalog(path,applied)?
+        assert installed_checksum(path)?==checksum(old)? && rollback.high_water==101
+        assert (try catalog_after(rollback,m)).is_err()
+    }
+}

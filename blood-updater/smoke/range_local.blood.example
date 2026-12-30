@@ -1,0 +1,42 @@
+// TEST ONLY. This file is copied into an isolated fixture package, never shipped
+// as an Updater module. Production URLs and trust policy are not relaxed.
+namespace updater
+
+pub fn local_range_fixture(port:u64,ca:str)->u8 needs {std.sys.Process,Digest} {
+    let source=Source{owner:"demo",repo:"sample",asset:"Fixture.bin"}
+    let bytes=b"abcdefghi0123456789"
+    let c=Candidate{tag:"v2.0.0",name:source.asset.clone(),size:bytes.len(),download:"https://github.com/demo/sample/releases/download/v2.0.0/Fixture.bin"}
+    let pin=Pin{tag:c.tag.clone(),name:c.name.clone(),sha256:checksum(bytes) ?? return 10}
+    let s=begin_resume(c,pin) ?? return 11
+    let cmd=range_command("https://127.0.0.1:$port/good",0,5) ?? return 12
+    cmd.args.push("--cacert");cmd.args.push(ca.clone())
+    let r=range_run(cmd,5) ?? return 13
+    let part=validated_range(move r,0,5,c.size) ?? return 14
+    append_range(mut s,move part,0,5) ?? return 15
+    resume_pause(mut s)
+    if resume_progress(s).received!=5 || resume_progress(s).state!=.Paused {return 16}
+    let cp=resume_checkpoint(s) ?? return 17
+    let restored=resume_restore(c,pin,move cp) ?? return 18
+    resume_continue(mut restored)
+    while resume_progress(restored).received<c.size {
+        let start=resume_progress(restored).received
+        let amount=std.num.min<u64>(5,c.size-start)
+        let next=range_command("https://127.0.0.1:$port/good",start,amount) ?? return 19
+        next.args.push("--cacert");next.args.push(ca.clone())
+        let raw=range_run(next,amount) ?? return 20
+        let chunk=validated_range(move raw,start,amount,c.size) ?? return 21
+        append_range(mut restored,move chunk,start,amount) ?? return 22
+    }
+    let got=resume_finish(move restored) ?? return 23
+    if !got.view_of().eq(bytes) {return 24}
+    for path in ["wrong-range","ignored","wrong-total","encoded","short"] {
+        let req=range_command("https://127.0.0.1:$port/$path",5,5) ?? return 25
+        req.args.push("--cacert");req.args.push(ca.clone())
+        let okay=try {let raw=range_run(req,5)?;let _=validated_range(move raw,5,5,c.size)?;true} catch {_=>false}
+        if okay {return 26}
+    }
+    // Real TLS request; no test CA provided, so self-signed cert must fail.
+    let untrusted=range_command("https://127.0.0.1:$port/good",0,5) ?? return 27
+    if (try range_run(untrusted,5)).is_ok() {return 28}
+    0
+}

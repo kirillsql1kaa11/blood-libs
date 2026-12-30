@@ -21,10 +21,18 @@ pub fn installed_checksum(target:str)->str needs { std.sys.Fs, Digest } fails { 
  checksum(file(target)?)?
 }
 
+// Exclusive destination creation avoids trampling a pre-existing, unrelated sidecar.
+fn write_new_sidecar(path:str,bytes:[u8]) needs {std.sys.Fs} fails {Error} {
+ let fd=std.sys.Fs.open(path,.CreateNew) ?? fail Error.Conflict
+ let result=try {std.sys.Fs.write_all(fd,bytes)?;std.sys.Fs.sync(fd,.Stable)?}
+ std.sys.Fs.close(move fd) ?? fail Error.Storage
+ if result.is_err(){fail Error.Storage}
+}
+
 pub fn stage(target:str,c:Candidate,pin:Pin,move bytes:Vec<u8>) needs { std.sys.Fs, Digest } fails { Error } {
  if !checked_target(target) { fail Error.InvalidArgument }
- let stat = std.sys.Fs.stat(target) ?? fail Error.Storage
- if !(stat.kind is .File) || stat.len == 0 || stat.len > MAX_ASSET { fail Error.InvalidArgument }
+ let installed=file(target)?
+ if installed.len()==0 {fail Error.InvalidArgument}
  verify(c,pin,bytes)?
  let next = "${target}.blood-next"
  if exists(next)? {
@@ -32,7 +40,7 @@ pub fn stage(target:str,c:Candidate,pin:Pin,move bytes:Vec<u8>) needs { std.sys.
   verify(c,pin,prev)?
   return
  }
- std.sys.Fs.write(next,bytes) ?? fail Error.Storage
+ write_new_sidecar(next,bytes.view_of())?
 }
 
 pub fn prepare(s:Source,current:str,pin:Pin,target:str)->bool needs { std.sys.Process, std.sys.Fs, Digest } fails { Error } {
@@ -51,6 +59,23 @@ pub fn apply(target:str,current:str,pin:Pin)->str needs { std.sys.Fs, Digest } f
  if !checked_target(target) || !valid_pin(pin) { fail Error.InvalidArgument }
  let next_ver = version(pin.tag)?
  if next_ver.is_prerelease() || !(next_ver.cmp_precedence(version(current)?) is .Greater) { fail Error.Rejected }
+ apply_exact(target,pin)?
+}
+
+// Preserve ordinary POSIX file permissions (especially the executable bit) during atomic replacement.
+// Special privilege bits are refused rather than inherited by downloaded bytes. Caller owns the private directory.
+fn replace_existing(target:str,bytes:[u8]) needs {std.sys.Fs} fails {Error} {
+ if std.os.target()==.Windows {std.sys.Fs.write_atomic(target,bytes) ?? fail Error.Storage;return}
+ let st=std.sys.Fs.stat(target) ?? fail Error.Storage
+ if !(st.kind is .File)||(st.mode & 3584u16)!=0 {fail Error.InvalidArgument}
+ let tx=std.sys.AtomicFile.create(target,(st.mode & 511u16).to_u32()) ?? fail Error.Storage
+ if (try std.sys.AtomicFile.write_all(tx,bytes)).is_err(){std.sys.AtomicFile.abort(move tx);fail Error.Storage}
+ std.sys.AtomicFile.commit_durable(move tx,.Stable) ?? fail Error.Storage
+}
+
+// Internal replacement primitive. Public apply checks stable; signed catalog policy checks channel and sequence.
+fn apply_exact(target:str,pin:Pin)->str needs {std.sys.Fs,Digest} fails {Error} {
+ if !checked_target(target) || !valid_pin(pin) {fail Error.InvalidArgument}
  let staged = file("${target}.blood-next")?
  if checksum(staged)? != pin.sha256 { fail Error.Integrity }
  let original = file(target)?
@@ -63,8 +88,8 @@ pub fn apply(target:str,current:str,pin:Pin)->str needs { std.sys.Fs, Digest } f
   let _ = std.sys.Fs.copy_file_with(target,backup,std.sys.CopyOptions { overwrite:.FailIfExists }) ?? fail Error.Storage
  }
  if checksum(file(backup)?)? != original_sha { fail Error.Integrity }
- std.sys.Fs.write(backup,original) ?? fail Error.Storage
- std.sys.Fs.write(target,staged) ?? fail Error.Storage
+ // Existing verified backup is not rewritten. Atomically replace just the explicit target.
+ replace_existing(target,staged.view_of())?
  original_sha
 }
 
@@ -73,7 +98,7 @@ pub fn rollback(target:str,installed_sha:str,backup_sha:str) needs { std.sys.Fs,
  let now = file(target)?
  let prior = file("${target}.blood-prev")?
  if checksum(now)? != installed_sha || checksum(prior)? != backup_sha { fail Error.Integrity }
- std.sys.Fs.write(target,prior) ?? fail Error.Storage
+ replace_existing(target,prior.view_of())?
 }
 
 pub fn clear_staged(target:str,sha:str) needs { std.sys.Fs, Digest } fails { Error } {

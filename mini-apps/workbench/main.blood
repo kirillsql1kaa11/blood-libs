@@ -417,6 +417,9 @@ priv fn render_demo()->bool needs {ui.WindowHost,std.sys.Fs,updater.Digest} {
 pub fn main()->u8 {
     provide {std.sys.SystemEnv,std.sys.SystemFs,std.sys.SystemProcess,std.sys.SystemStdio,std.sys.Clock.Live,std.sys.Random.Live,ui.WindowHost,DesktopHost,tray.Win32,notify.Shell,sysinfo.Host,display.Host,gamepad.XInput,gdi.Native,capture.Host,CapturePreview,clipboard.Win,shortcut.Native,ipc.LocalHost,updater.Digest}{
         let args=std.os.args()
+        if args.len()==1 && args[0]=="--showcase" {return ui05_showcase()}
+        if args.len()==1 && args[0]=="--test-ui05" {return ui05_test()}
+        if args.len()==1 && args[0]=="--render-ui05" {return ui05_preview()}
         if args.len()==1 && args[0]=="--self-test" {return check_entry(false)}
         if args.len()==1 && args[0]=="--self-test-offline" {return check_entry(true)}
         if args.len()==1 && args[0]=="--self-test-ui" {return verify_workspace_ui()}

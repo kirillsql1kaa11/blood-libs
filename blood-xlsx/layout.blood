@@ -8,6 +8,15 @@ fn rect(start:str,end:str)->Rect fails { Error } {
 fn letters(col:u64)->str { let n=col; let s=""; while n>0 { let t=""; t.push_scalar(65+((n-1)%26).to_u32()); t.push(s); s=move t; n=(n-1)/26 }; s }
 fn address(r:u64,c:u64)->str { let lab=letters(c); "$lab$r" }
 fn rect_ref(a:Rect)->str { let start=address(a.r,a.c); let end=address(a.last_r,a.last_c); "$start:$end" }
+fn editable(w:Workbook,sheet:u64) fails { Error } {
+ if sheet>=w.sheets.len() { fail Error.InvalidSheet }
+ if w.sheets[sheet].protected || w.sheets[sheet].pivoted { fail Error.Unsupported }
+}
+fn has_pivot(path:str,a:zip.Archive)->bool fails { Error } {
+ let rp=rel_path(path); if !(a.find(rp) is .Some(_)) { return false }
+ let rels=read_xml(a,rp)?; let p=root(rels,"Relationships",OPC_REL)?; let n=rels.nodes[p].first
+ while n!=0 { if attr(n,"Type",rels)=="$REL_NS/pivotTable" { return true }; n=rels.nodes[n].next }; false
+}
 fn sheet_rank(key:str)->u64 {
  let rank:u64=1
  for n in ["sheetPr","dimension","sheetViews","sheetFormatPr","cols","sheetData","sheetCalcPr","sheetProtection","protectedRanges","scenarios","autoFilter","sortState","dataConsolidate","customSheetViews","mergeCells","phoneticPr","conditionalFormatting","dataValidations","hyperlinks","printOptions","pageMargins","pageSetup","headerFooter","rowBreaks","colBreaks","customProperties","cellWatches","ignoredErrors","smartTags","drawing","legacyDrawing","legacyDrawingHF","picture","oleObjects","controls","webPublishItems","tableParts","extLst"] { if n==key { return rank }; rank+=1 }; 0
@@ -27,22 +36,22 @@ fn merge_subordinate(r:u64,c:u64,sh:Sheet)->bool fails { Error } {
 }
 fn nchildren(id:u64,key:str,t:Tree)->u64 { let count:u64=0; let n=t.nodes[id].first; while n!=0 { if tag(n,t)==key { count+=1 }; n=t.nodes[n].next }; count }
 pub fn Workbook.merge_cells(mut w:Workbook,sheet:u64,start:str,end:str) fails { Error } {
- if sheet>=w.sheets.len() { fail Error.InvalidSheet }; let a=rect(start,end)?
+ editable(w,sheet)?; let a=rect(start,end)?
  if (a.r==a.last_r && a.c==a.last_c) || merge_overlap(a,w.sheets[sheet])? { fail Error.InvalidValue }
  let sh=w.sheets[sheet]; let n=sh.tree.nodes[sh.data].first; while n!=0 { if tag(n,sh.tree)=="row" { let row=std.num.parse_u64(attr(n,"r",sh.tree)) ?? 0; if row>=a.r && row<=a.last_r { let id=sh.tree.nodes[n].first; while id!=0 { if tag(id,sh.tree)=="c" { let (r,c)=coords(attr(id,"r",sh.tree))?; if c>=a.c && c<=a.last_c && (r!=a.r || c!=a.c) && (child(id,"v",sh.tree)!=0 || child(id,"is",sh.tree)!=0 || child(id,"f",sh.tree)!=0) { fail Error.InvalidValue } }; id=sh.tree.nodes[id].next } } }; n=sh.tree.nodes[n].next }
  let mg=ws_block("mergeCells",mut w.sheets[sheet]); let m=element(mg,"mergeCell",mut w.sheets[sheet].tree); set(m,"ref",rect_ref(a),mut w.sheets[sheet].tree); let count=nchildren(mg,"mergeCell",w.sheets[sheet].tree); set(mg,"count","$count",mut w.sheets[sheet].tree); w.sheets[sheet].dirty=true
 }
-pub fn Workbook.set_row_height(mut w:Workbook,sheet:u64,row:u64,points:f64) fails { Error } { if sheet>=w.sheets.len() { fail Error.InvalidSheet }; if row==0 || row>1048576 || !std.f64.is_finite(points) || points<=0.0 || points>409.0 { fail Error.InvalidValue }; let n=row_node(row,mut w.sheets[sheet]); set(n,"ht",numeric(points),mut w.sheets[sheet].tree); set(n,"customHeight","1",mut w.sheets[sheet].tree); w.sheets[sheet].dirty=true }
+pub fn Workbook.set_row_height(mut w:Workbook,sheet:u64,row:u64,points:f64) fails { Error } { editable(w,sheet)?; if row==0 || row>1048576 || !std.f64.is_finite(points) || points<=0.0 || points>409.0 { fail Error.InvalidValue }; let n=row_node(row,mut w.sheets[sheet]); set(n,"ht",numeric(points),mut w.sheets[sheet].tree); set(n,"customHeight","1",mut w.sheets[sheet].tree); w.sheets[sheet].dirty=true }
 pub fn Workbook.set_column_width(mut w:Workbook,sheet:u64,col:u64,width:f64) fails { Error } {
- if sheet>=w.sheets.len() { fail Error.InvalidSheet }; if col==0 || col>16384 || !std.f64.is_finite(width) || width<=0.0 || width>255.0 { fail Error.InvalidValue }
+ editable(w,sheet)?; if col==0 || col>16384 || !std.f64.is_finite(width) || width<=0.0 || width>255.0 { fail Error.InvalidValue }
  let p=ws_block("cols",mut w.sheets[sheet]); let n=w.sheets[sheet].tree.nodes[p].first
  while n!=0 { if tag(n,w.sheets[sheet].tree)=="col" { let lo=std.num.parse_u64(attr(n,"min",w.sheets[sheet].tree)) ?? fail Error.Unsupported; let hi=std.num.parse_u64(attr(n,"max",w.sheets[sheet].tree)) ?? fail Error.Unsupported; if lo>col { break }; if hi>=col { if lo!=col || hi!=col { fail Error.Unsupported }; set(n,"width",numeric(width),mut w.sheets[sheet].tree); set(n,"customWidth","1",mut w.sheets[sheet].tree); w.sheets[sheet].dirty=true; return } }; n=w.sheets[sheet].tree.nodes[n].next }
  let q=mk_before(p,n,"col",mut w.sheets[sheet].tree); set(q,"min","$col",mut w.sheets[sheet].tree); set(q,"max","$col",mut w.sheets[sheet].tree); set(q,"width",numeric(width),mut w.sheets[sheet].tree); set(q,"customWidth","1",mut w.sheets[sheet].tree); w.sheets[sheet].dirty=true
 }
 pub fn Workbook.freeze_panes(mut w:Workbook,sheet:u64,rows:u64,cols:u64) fails { Error } {
- if sheet>=w.sheets.len() { fail Error.InvalidSheet }; if rows>=1048576 || cols>=16384 { fail Error.InvalidValue }
+ editable(w,sheet)?; if rows>=1048576 || cols>=16384 { fail Error.InvalidValue }
  let p=ws_block("sheetViews",mut w.sheets[sheet]); let v=child(p,"sheetView",w.sheets[sheet].tree); if v==0 { v=element(p,"sheetView",mut w.sheets[sheet].tree); set(v,"workbookViewId","0",mut w.sheets[sheet].tree) }
  let pane=child(v,"pane",w.sheets[sheet].tree); if pane!=0 { detach(pane,mut w.sheets[sheet].tree) }; let sel=w.sheets[sheet].tree.nodes[v].first; while sel!=0 { let next=w.sheets[sheet].tree.nodes[sel].next; if tag(sel,w.sheets[sheet].tree)=="selection" { detach(sel,mut w.sheets[sheet].tree) }; sel=next }
  if rows+cols>0 { let n=mk_before(v,w.sheets[sheet].tree.nodes[v].first,"pane",mut w.sheets[sheet].tree); if rows>0 { set(n,"ySplit","$rows",mut w.sheets[sheet].tree) }; if cols>0 { set(n,"xSplit","$cols",mut w.sheets[sheet].tree) }; set(n,"state","frozen",mut w.sheets[sheet].tree); set(n,"topLeftCell",address(rows+1,cols+1),mut w.sheets[sheet].tree); set(n,"activePane",if rows==0 { "topRight" } else if cols==0 { "bottomLeft" } else { "bottomRight" },mut w.sheets[sheet].tree) }; w.sheets[sheet].dirty=true
 }
-pub fn Workbook.auto_filter(mut w:Workbook,sheet:u64,start:str,end:str) fails { Error } { if sheet>=w.sheets.len() { fail Error.InvalidSheet }; let a=rect(start,end)?; let n=ws_block("autoFilter",mut w.sheets[sheet]); if w.sheets[sheet].tree.nodes[n].first!=0 && attr(n,"ref",w.sheets[sheet].tree)!=rect_ref(a) { fail Error.Unsupported }; set(n,"ref",rect_ref(a),mut w.sheets[sheet].tree); w.sheets[sheet].dirty=true }
+pub fn Workbook.auto_filter(mut w:Workbook,sheet:u64,start:str,end:str) fails { Error } { editable(w,sheet)?; let a=rect(start,end)?; let n=ws_block("autoFilter",mut w.sheets[sheet]); if w.sheets[sheet].tree.nodes[n].first!=0 && attr(n,"ref",w.sheets[sheet].tree)!=rect_ref(a) { fail Error.Unsupported }; set(n,"ref",rect_ref(a),mut w.sheets[sheet].tree); w.sheets[sheet].dirty=true }

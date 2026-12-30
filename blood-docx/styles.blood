@@ -1,0 +1,134 @@
+namespace docx
+
+pub enum ParagraphAlign { Left, Center, Right, Justify }
+pub struct ParagraphStyle {
+ pub id:str, pub name:str, pub based_on:str = "",
+ // 0 = body text; 1..9 heading levels.
+ pub heading_level:u64 = 0, pub align:ParagraphAlign = .Left,
+ pub before:u64 = 0, pub after:u64 = 120, pub line:u64 = 240,
+ pub left:u64 = 0, pub right:u64 = 0, pub first_line:i64 = 0,
+ pub keep_next:bool = false, pub character:RunStyle = RunStyle {}
+}
+fn style_id(s:str)->bool {
+ if s.len == 0 || s.len > 64 { return false }
+ let bytes:[u8] = s
+ for i in 0..bytes.len {
+  let c = bytes[i]
+  let letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+  if !letter && !(i > 0 && ((c >= 48 && c <= 57) || c == 95 || c == 45)) { return false }
+ }; true
+}
+fn find_style(id:str,t:Tree)->u64 {
+ let root = child(1,"w:styles",t); let c = t.nodes[root].first
+ while c != 0 { if tag(c,t) == "w:style" && attr(c,"w:styleId",t) == id { return c }; c = t.nodes[c].next }; 0
+}
+fn styles_path(d:Document)->str fails { Error } {
+ let rel = getpart(d.archive,DOCRELS,"Relationships",PKGNS,false)?
+ let r = child(1,"Relationships",rel); let n = rel.nodes[r].first
+ while n != 0 {
+  if tag(n,rel) == "Relationship" && attr(n,"Type",rel) == "$RNS/styles" {
+   let v = attr(n,"Target",rel)
+   if !local_target(v) || attr(n,"TargetMode",rel) == "External" || d.archive.find("word/$v") is .None { fail Error.InvalidXml }
+   return "word/$v"
+  }; n = rel.nodes[n].next
+ }; ""
+}
+fn load_styles(d:Document)->Tree fails { Error } {
+ let path = styles_path(d)?
+ if path != "" { return getpart(d.archive,path,"w:styles",WNS,true)? }
+ let t = Tree {}; t.nodes.push(Node {}); t.nodes.push(Node {})
+ let n = element(1,"w:styles",mut t); attribute(n,"xmlns:w",WNS,mut t); t
+}
+fn style_chain_ok(t:Tree,id:str,base:str)->bool {
+ let current = base.clone()
+ for i in 0..64 {
+  if current == "" { return true }
+  if current == id { return false }
+  let n = find_style(current,t)
+  if n == 0 || attr(n,"w:type",t) != "paragraph" { return false }
+  current = attr(child(n,"w:basedOn",t),"w:val",t)
+ }; false
+}
+fn s_runprops(p:u64,s:RunStyle,mut t:Tree) {
+ if s.font != "" {
+  let f = element(p,"w:rFonts",mut t); set(f,"ascii",s.font,mut t); set(f,"hAnsi",s.font,mut t); set(f,"eastAsia",s.font,mut t); set(f,"cs",s.font,mut t)
+ }
+ // Native Word toggle semantics apply to inherited character properties.
+ let b = valnode(p,"w:b",if s.bold { "1" } else { "0" },mut t)
+ let i = valnode(p,"w:i",if s.italic { "1" } else { "0" },mut t)
+ let strike = valnode(p,"w:strike",if s.strike { "1" } else { "0" },mut t)
+ if s.color != "" { let c = valnode(p,"w:color",s.color,mut t) }
+ if s.half_points != 0 { let sz = valnode(p,"w:sz","${s.half_points}",mut t) }
+ let u = valnode(p,"w:u",if s.underline { "single" } else { "none" },mut t)
+}
+/// Creates or intentionally replaces one named paragraph style. Other style
+/// definitions and direct formatting of assigned paragraphs remain untouched.
+pub fn Document.define_style(mut d:Document,s:ParagraphStyle) fails { Error } {
+ if !style_id(s.id) || s.name == "" || !xml_chars(s.name,128) || (s.based_on != "" && !style_id(s.based_on)) ||
+ s.heading_level > 9 || s.before > 31680 || s.after > 31680 || s.line < 1 || s.line > 31680 ||
+ s.left > 31680 || s.right > 31680 || s.first_line < -31680 || s.first_line > 31680 ||
+ !valid_style(s.character) || !xml_chars(s.character.font,128) { fail Error.InvalidArgument }
+ let current = load_styles(d)?; let old = find_style(s.id,current)
+ if old != 0 && attr(old,"w:type",current) != "paragraph" { fail Error.InvalidArgument }
+ if !style_chain_ok(current,s.id,s.based_on) { fail Error.InvalidArgument }
+ let path = styles_path(d)?
+ if path == "" {
+  let name = if d.archive.find("word/styles.xml") is .None { "styles.xml" } else { unused(d.archive,"styles","xml") }
+  let rel = add_rel(mut d,"styles",name,false)?
+  path = "word/$name"; override_type(mut d.archive,path,"${MIME}styles+xml")?
+ }
+ let t = getpart(d.archive,path,"w:styles",WNS,false)?
+ let root = child(1,"w:styles",t); let old_style = find_style(s.id,t)
+ let n = element(0,"w:style",mut t)
+ set(n,"type","paragraph",mut t); set(n,"styleId",s.id,mut t)
+ if old_style == 0 { set(n,"customStyle","1",mut t); place(root,1,0,n,mut t) }
+ else {
+  let def = attr(old_style,"w:default",t); if def != "" { set(n,"default",def,mut t) }
+  let custom = attr(old_style,"w:customStyle",t); if custom != "" { set(n,"customStyle",custom,mut t) }
+  place(root,0,old_style,n,mut t); detach(old_style,mut t)
+ }
+ let name = valnode(n,"w:name",s.name,mut t)
+ if s.based_on != "" { let base = valnode(n,"w:basedOn",s.based_on,mut t) }
+ let quick = element(n,"w:qFormat",mut t)
+ let p = element(n,"w:pPr",mut t)
+ let keep = valnode(p,"w:keepNext",if s.keep_next || s.heading_level > 0 { "1" } else { "0" },mut t)
+ let spacing = element(p,"w:spacing",mut t); set(spacing,"before","${s.before}",mut t); set(spacing,"after","${s.after}",mut t)
+ set(spacing,"line","${s.line}",mut t); set(spacing,"lineRule","auto",mut t)
+ let indent = element(p,"w:ind",mut t); set(indent,"left","${s.left}",mut t); set(indent,"right","${s.right}",mut t)
+ if s.first_line < 0 { set(indent,"hanging","${-s.first_line}",mut t) } else { set(indent,"firstLine","${s.first_line}",mut t) }
+ let alignment = valnode(p,"w:jc",match s.align { .Left => "left", .Center => "center", .Right => "right", .Justify => "both" },mut t)
+ let level = valnode(p,"w:outlineLvl",if s.heading_level == 0 { "9" } else { "${s.heading_level-1}" },mut t)
+ let r = element(n,"w:rPr",mut t); s_runprops(r,s.character,mut t)
+ savepart(mut d.archive,path,t)?
+}
+fn valid_paragraph_style(d:Document,id:str)->bool fails { Error } {
+ let t = load_styles(d)?; let n = find_style(id,t); n != 0 && attr(n,"w:type",t) == "paragraph"
+}
+pub fn Document.styled_paragraph(mut d:Document,id:str,runs:[Run]) fails { Error } {
+ if !valid_paragraph_style(d,id)? { fail Error.InvalidArgument }
+ for r in runs { if !valid_style(r.style) { fail Error.InvalidArgument } }
+ let p = block(mut d,"w:p"); let pp = element(p,"w:pPr",mut d.tree); let st = valnode(pp,"w:pStyle",id,mut d.tree)
+ for r in runs { rich_run(p,r.text,r.style,mut d.tree) }
+}
+pub fn Document.apply_paragraph_style(mut d:Document,index:u64,id:str) fails { Error } {
+ if !valid_paragraph_style(d,id)? { fail Error.InvalidArgument }
+ let c = d.tree.nodes[d.body].first; let i:u64 = 0
+ while c != 0 {
+  if tag(c,d.tree) == "w:p" {
+   if i == index {
+    let pp = first_prop(c,"w:pPr",mut d.tree)
+    let st = first_prop(pp,"w:pStyle",mut d.tree); set(st,"val",id,mut d.tree); return
+   }; i += 1
+  }; c = d.tree.nodes[c].next
+ }; fail Error.InvalidArgument
+}
+fn outline_from_style(t:Tree,id:str)->Option<u64> {
+ let current = id.clone()
+ for i in 0..64 {
+  if current == "" { return .None }
+  let n = find_style(current,t); if n == 0 || attr(n,"w:type",t) != "paragraph" { return .None }
+  let value = attr(child(child(n,"w:pPr",t),"w:outlineLvl",t),"w:val",t)
+  if value != "" { let k = value.parse_u64() ?? return .None; if k <= 9 { return .Some(k+1) }; return .None }
+  current = attr(child(n,"w:basedOn",t),"w:val",t)
+ }; .None
+}

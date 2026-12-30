@@ -1,0 +1,194 @@
+namespace docx
+
+pub enum ChartKind { Column, Line, Pie }
+pub struct ChartSeries { pub name:str, pub values:Vec<f64> }
+pub struct ChartSpec {
+ pub kind:ChartKind = .Column, pub title:str = "",
+ pub categories:Vec<str>, pub series:Vec<ChartSeries>,
+ pub width_px:u64 = 480, pub height_px:u64 = 300
+}
+const C_NS:str = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+const A_NS:str = "http://schemas.openxmlformats.org/drawingml/2006/main"
+const S_NS:str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+const XLSX_TYPE:str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+const SERIES_COLS:[str;8] = ["B","C","D","E","F","G","H","I"]
+const COLORS:[str;8] = ["B32240","277C9A","35A269","D79433","7665B0","42566C","C95E7A","3D9395"]
+
+fn xml_chars(s:str,max:u64)->bool {
+ if s.len() > max { return false }
+ let bytes:[u8] = s
+ for c in bytes { if c < 32 && c != 9 && c != 10 && c != 13 { return false } }
+ for i in 0..bytes.len {
+  if i+2 < bytes.len && bytes[i] == 239 && bytes[i+1] == 191 && (bytes[i+2] == 190 || bytes[i+2] == 191) { return false }
+ }; true
+}
+fn finite_decimal(n:f64)->str {
+ let s = ""; std.text.push_f64_shortest(mut s,n); s
+}
+fn chart_valid(v:ChartSpec)->bool {
+ if v.width_px < 1 || v.height_px < 1 || v.width_px > 4096 || v.height_px > 4096 ||
+    v.categories.len() == 0 || v.categories.len() > 256 || v.series.len() == 0 || v.series.len() > 8 ||
+    !xml_chars(v.title,512) { return false }
+ if v.kind is .Pie { if v.series.len() != 1 { return false } }
+ for name in v.categories { if !xml_chars(name,512) { return false } }
+ for s in v.series {
+  if !xml_chars(s.name,512) || s.name == "" || s.values.len() != v.categories.len() { return false }
+  let positive = false
+  for x in s.values {
+   if !std.f64.is_finite(x) || x < -1e100 || x > 1e100 { return false }
+   if v.kind is .Pie { if x < 0.0 { return false }; if x > 0.0 { positive = true } }
+  }; if v.kind is .Pie && !positive { return false }
+ }; true
+}
+fn xml_tree(name:str,uri:str)->Tree {
+ let t = Tree {}; t.nodes.push(Node {}); t.nodes.push(Node {})
+ let n = element(1,name,mut t); attribute(n,"xmlns",uri,mut t); t
+}
+fn put_archive(mut a:zip.Archive,path:str,data:[u8]) fails { Error } {
+ let ok = try { a.put(path,data,.Deflated)?; true } catch { _=>false }
+ if !ok { fail Error.Archive }
+}
+fn plain_text_el(p:u64,tagname:str,value:str,mut t:Tree)->u64 {
+ let n = element(p,tagname,mut t); replaceText(n,value,mut t); n
+}
+fn xv(p:u64,k:str,v:str,mut t:Tree)->u64 {
+ let n = element(p,k,mut t); attribute(n,"val",v,mut t); n
+}
+fn ss_cell(p:u64,col:str,row:u64,value:str,text:bool,mut t:Tree) {
+ let n = element(p,"c",mut t); attribute(n,"r","$col$row",mut t)
+ if text {
+  attribute(n,"t","inlineStr",mut t); let s = element(n,"is",mut t)
+  let x = plain_text_el(s,"t",value,mut t); attribute(x,"xml:space","preserve",mut t)
+ } else { let z = plain_text_el(n,"v",value,mut t) }
+}
+const XLS_TYPES:str = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#
+const XLS_RELS:str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#
+const XLS_BOOK:str = r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+const XLS_BOOK_RELS:str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#
+fn chart_book(spec:ChartSpec)->Vec<u8> fails { Error } {
+ let a = zip.Archive.new()
+ let t = xml_tree("worksheet",S_NS); let root = child(1,"worksheet",t)
+ let data = element(root,"sheetData",mut t)
+ let header = element(data,"row",mut t); attribute(header,"r","1",mut t)
+ ss_cell(header,"A",1,"Category",true,mut t)
+ for i in 0..spec.series.len() { ss_cell(header,SERIES_COLS[i],1,spec.series[i].name,true,mut t) }
+ for i in 0..spec.categories.len() {
+  let n = i+2; let row = element(data,"row",mut t); attribute(row,"r","$n",mut t)
+  ss_cell(row,"A",n,spec.categories[i],true,mut t)
+  for j in 0..spec.series.len() { ss_cell(row,SERIES_COLS[j],n,finite_decimal(spec.series[j].values[i]),false,mut t) }
+ }
+ put_archive(mut a,"[Content_Types].xml",XLS_TYPES)?
+ put_archive(mut a,"_rels/.rels",XLS_RELS)?
+ put_archive(mut a,"xl/workbook.xml",XLS_BOOK)?
+ put_archive(mut a,"xl/_rels/workbook.xml.rels",XLS_BOOK_RELS)?
+ savepart(mut a,"xl/worksheets/sheet1.xml",t)?
+ zip.Archive.to_bytes(a)
+}
+fn formula(col:str,start:u64,end:u64)->str {
+ let s = "Data!"
+ s.push("$"); s.push(col); s.push("$"); s.push("$start")
+ if end != start { s.push(":"); s.push("$"); s.push(col); s.push("$"); s.push("$end") }; s
+}
+fn chart_title(p:u64,title:str,mut t:Tree) {
+ let n = element(p,"c:title",mut t); let tx = element(n,"c:tx",mut t); let rich = element(tx,"c:rich",mut t)
+ let body = element(rich,"a:bodyPr",mut t); let list = element(rich,"a:lstStyle",mut t)
+ let para = element(rich,"a:p",mut t); let run = element(para,"a:r",mut t); let rpr = element(run,"a:rPr",mut t)
+ attribute(rpr,"lang","en-US",mut t); let v = plain_text_el(run,"a:t",title,mut t)
+ let layout = element(n,"c:layout",mut t); let overlay = xv(n,"c:overlay","0",mut t)
+}
+fn strings(p:u64,formula_value:str,items:[str],mut t:Tree) {
+ let r = element(p,"c:strRef",mut t); let f = plain_text_el(r,"c:f",formula_value,mut t)
+ let c = element(r,"c:strCache",mut t); let size = xv(c,"c:ptCount","${items.len}",mut t)
+ for i in 0..items.len {
+  let point = element(c,"c:pt",mut t); attribute(point,"idx","$i",mut t)
+  let v = plain_text_el(point,"c:v",items[i],mut t)
+ }
+}
+fn numerics(p:u64,formula_value:str,items:[f64],mut t:Tree) {
+ let r = element(p,"c:numRef",mut t); let f = plain_text_el(r,"c:f",formula_value,mut t)
+ let c = element(r,"c:numCache",mut t); let fmt = plain_text_el(c,"c:formatCode","General",mut t)
+ let size = xv(c,"c:ptCount","${items.len}",mut t)
+ for i in 0..items.len {
+  let point = element(c,"c:pt",mut t); attribute(point,"idx","$i",mut t)
+  let v = plain_text_el(point,"c:v",finite_decimal(items[i]),mut t)
+ }
+}
+fn fill_color(p:u64,c:str,mut t:Tree) { let f = element(p,"a:solidFill",mut t); let v = xv(f,"a:srgbClr",c,mut t) }
+fn series_properties(p:u64,kind:ChartKind,color:str,mut t:Tree) {
+ let pr = element(p,"c:spPr",mut t)
+ if kind is .Line {
+  let ln = element(pr,"a:ln",mut t); attribute(ln,"w","28575",mut t); fill_color(ln,color,mut t)
+ } else { fill_color(pr,color,mut t); let ln = element(pr,"a:ln",mut t); let no = element(ln,"a:noFill",mut t) }
+}
+fn chart_axis(p:u64,category:bool,mut t:Tree) {
+ let k = if category { "c:catAx" } else { "c:valAx" }
+ let n = element(p,k,mut t)
+ let id = xv(n,"c:axId",if category { "10" } else { "20" },mut t)
+ let sc = element(n,"c:scaling",mut t); let orient = xv(sc,"c:orientation","minMax",mut t)
+ let deleted = xv(n,"c:delete","0",mut t); let position = xv(n,"c:axPos",if category { "b" } else { "l" },mut t)
+ if !category {
+  let grids = element(n,"c:majorGridlines",mut t)
+  let fmt = element(n,"c:numFmt",mut t); attribute(fmt,"formatCode","General",mut t); attribute(fmt,"sourceLinked","1",mut t)
+ }
+ let major = xv(n,"c:majorTickMark","none",mut t); let minor = xv(n,"c:minorTickMark","none",mut t)
+ let labels = xv(n,"c:tickLblPos","nextTo",mut t)
+ let cross = xv(n,"c:crossAx",if category { "20" } else { "10" },mut t)
+ let cross_mode = xv(n,"c:crosses","autoZero",mut t)
+ if category {
+  let auto = xv(n,"c:auto","1",mut t); let align = xv(n,"c:lblAlgn","ctr",mut t); let offset = xv(n,"c:lblOffset","100",mut t)
+ } else { let between = xv(n,"c:crossBetween","between",mut t) }
+}
+fn chart_tree(spec:ChartSpec)->Tree {
+ let t = Tree {}; t.nodes.push(Node {}); t.nodes.push(Node {})
+ let root = element(1,"c:chartSpace",mut t); attribute(root,"xmlns:c",C_NS,mut t); attribute(root,"xmlns:a",A_NS,mut t); attribute(root,"xmlns:r",RNS,mut t)
+ let chart = element(root,"c:chart",mut t)
+ if spec.title != "" { chart_title(chart,spec.title,mut t) } else { let none = xv(chart,"c:autoTitleDeleted","1",mut t) }
+ let plot = element(chart,"c:plotArea",mut t); let layout = element(plot,"c:layout",mut t)
+ let series = element(plot,match spec.kind { .Column => "c:barChart", .Line => "c:lineChart", .Pie => "c:pieChart" },mut t)
+ if spec.kind is .Column { let dir = xv(series,"c:barDir","col",mut t); let grp = xv(series,"c:grouping","clustered",mut t) }
+ if spec.kind is .Line { let grp = xv(series,"c:grouping","standard",mut t) }
+ let colors = xv(series,"c:varyColors",if spec.kind is .Pie { "1" } else { "0" },mut t)
+ for i in 0..spec.series.len() {
+  let s = spec.series[i]; let sr = element(series,"c:ser",mut t); let idx = xv(sr,"c:idx","$i",mut t); let order = xv(sr,"c:order","$i",mut t)
+  let tx = element(sr,"c:tx",mut t); strings(tx,formula(SERIES_COLS[i],1,1),[s.name.clone()],mut t)
+  if !(spec.kind is .Pie) { series_properties(sr,spec.kind,COLORS[i],mut t) }
+  let cats = element(sr,"c:cat",mut t); strings(cats,formula("A",2,spec.categories.len()+1),spec.categories.view_of(),mut t)
+  let val = element(sr,"c:val",mut t); numerics(val,formula(SERIES_COLS[i],2,spec.categories.len()+1),s.values.view_of(),mut t)
+  if spec.kind is .Line { let smooth = xv(sr,"c:smooth","0",mut t) }
+ }
+ if spec.kind is .Pie { let slice = xv(series,"c:firstSliceAng","0",mut t) }
+ else {
+  if spec.kind is .Column { let gap = xv(series,"c:gapWidth","150",mut t) }
+  if spec.kind is .Line { let marker = xv(series,"c:marker","1",mut t); let smooth = xv(series,"c:smooth","0",mut t) }
+  let a = xv(series,"c:axId","10",mut t); let b = xv(series,"c:axId","20",mut t)
+  chart_axis(plot,true,mut t); chart_axis(plot,false,mut t)
+ }
+ if spec.series.len() > 1 || spec.kind is .Pie {
+  let legend = element(chart,"c:legend",mut t); let pos = xv(legend,"c:legendPos","b",mut t)
+  let layout = element(legend,"c:layout",mut t); let overlay = xv(legend,"c:overlay","0",mut t)
+ }
+ let visible = xv(chart,"c:plotVisOnly","1",mut t); let blank = xv(chart,"c:dispBlanksAs","gap",mut t)
+ let external = element(root,"c:externalData",mut t); attribute(external,"r:id","rId1",mut t); let auto = xv(external,"c:autoUpdate","0",mut t)
+ t
+}
+const CHART_DRAW:str = r#"<w:drawing xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="@X@" cy="@Y@"/><wp:docPr id="@N@" name="Chart @N@"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="@REL@"/></a:graphicData></a:graphic></wp:inline></w:drawing>"#
+pub fn Document.chart(mut d:Document,spec:ChartSpec) fails { Error } {
+ if !chart_valid(spec) { fail Error.InvalidArgument }
+ let book = chart_book(spec)?; let chart = chart_tree(spec)
+ let i:u64 = 1
+ while d.archive.find("word/charts/chart$i.xml") is .Some(_) || d.archive.find("word/charts/_rels/chart$i.xml.rels") is .Some(_) || d.archive.find("word/embeddings/chart-data$i.xlsx") is .Some(_) { i += 1 }
+ let rels = xml_tree("Relationships",PKGNS); let rr = element(child(1,"Relationships",rels),"Relationship",mut rels)
+ attribute(rr,"Id","rId1",mut rels); attribute(rr,"Type","$RNS/package",mut rels); attribute(rr,"Target","../embeddings/chart-data$i.xlsx",mut rels)
+ let chart_path = "charts/chart$i.xml"; let book_path = "word/embeddings/chart-data$i.xlsx"
+ savepart(mut d.archive,"word/$chart_path",chart)?
+ savepart(mut d.archive,"word/charts/_rels/chart$i.xml.rels",rels)?
+ put_archive(mut d.archive,book_path,book)?
+ override_type(mut d.archive,"word/$chart_path","application/vnd.openxmlformats-officedocument.drawingml.chart+xml")?
+ override_type(mut d.archive,book_path,XLSX_TYPE)?
+ let rel = add_rel(mut d,"chart",chart_path,false)?; let id = next_drawing(d.tree)
+ let raw = CHART_DRAW.replace("@X@","${spec.width_px*9525}").replace("@Y@","${spec.height_px*9525}").replace("@N@","$id").replace("@REL@",rel)
+ let t = Tree {}; if !parse(raw,mut t) { fail Error.InvalidXml }
+ let p = block(mut d,"w:p"); let run = element(p,"w:r",mut d.tree)
+ let n = clone_tree(child(1,"w:drawing",t),t,run,mut d.tree)
+ let pr = child(child(n,"wp:inline",d.tree),"wp:docPr",d.tree); attribute(pr,"descr",spec.title,mut d.tree)
+}

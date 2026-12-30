@@ -1,0 +1,66 @@
+namespace updater
+
+/// Channels are isolated. Beta accepts beta/rc, nightly requires nightly, and stable excludes prereleases.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Channel { Stable, Beta, Nightly }
+
+pub fn Channel.name(ch:Channel)->str {match ch {.Stable=>"stable",.Beta=>"beta",.Nightly=>"nightly"}}
+pub fn parse_channel(s:str)->Channel fails {Error} {match s {"stable"=>.Stable,"beta"=>.Beta,"nightly"=>.Nightly,_=>fail Error.InvalidMetadata}}
+
+pub fn channel_accepts(ch:Channel,tag:str)->bool {
+ let v=version(tag) ?? return false
+ if ch==.Stable {return !v.is_prerelease()}
+ if !v.is_prerelease() {return false}
+ let parts=std.text.splitn(tag,"-",2)
+ if parts.len()!=2 {return false}
+ let pre=parts[1]
+ let label=std.text.splitn(pre,"+",2)
+ if label.len()==0 {return false}
+ let names=std.text.splitn(label[0],".",2)
+ if names.len()==0 {return false}
+ if ch==.Beta {names[0]=="beta" || names[0]=="rc"} else {names[0]=="nightly"}
+}
+
+/// GitHub returns only stable/latest for .Stable. Other channels inspect at most the newest 30 published releases.
+pub fn channel_metadata_url(s:Source,ch:Channel)->str fails {Error} {
+ if ch==.Stable {return metadata_url(s)?}
+ if !safe_source(s) {fail Error.InvalidArgument}
+ "https://api.github.com/repos/${s.owner}/${s.repo}/releases?per_page=30"
+}
+
+/// Metadata selection is NOT authentication. Verify a separately pinned manifest before staging any bytes.
+pub fn select_channel_release(s:Source,current:str,ch:Channel,metadata:[u8])->Option<Candidate> fails {Error} {
+ if ch==.Stable {return select_release(s,current,metadata)?}
+ if !safe_source(s) || metadata.len()==0 || metadata.len()>MAX_METADATA {fail Error.InvalidArgument}
+ let installed=version(current)?
+ let releases=std.json.decode_bytes<Vec<WireRelease>>(metadata) ?? fail Error.InvalidMetadata
+ if releases.len()>30 {fail Error.InvalidMetadata}
+ let best:Option<WireRelease>=.None
+ for r in releases {
+  if !r.draft && r.prerelease && channel_accepts(ch,r.tag_name) {
+   let v=version(r.tag_name)?
+   if v.cmp_precedence(installed) is .Greater {
+    if best is .Some(prev) {
+     match v.cmp_precedence(version(prev.tag_name)?) { .Equal=>fail Error.Rejected,.Greater=>{best=.Some(r.clone())},_=>() }
+    } else {best=.Some(r.clone())}
+   }
+  }
+ }
+ let .Some(release)=best else {return .None}
+ let url="https://github.com/${s.owner}/${s.repo}/releases/download/${release.tag_name}/${s.asset}"
+ let found:Option<Candidate>=.None
+ for item in release.assets {
+  if item.name==s.asset {
+   if found is .Some || item.state!="uploaded" || item.size==0 || item.size>MAX_ASSET || item.browser_download_url!=url {fail Error.Rejected}
+   found=.Some(Candidate{tag:release.tag_name.clone(),name:s.asset.clone(),size:item.size,download:url.clone()})
+  }
+ }
+ if found.is_none(){fail Error.NoAsset}
+ found
+}
+
+pub fn check_channel(s:Source,current:str,ch:Channel)->Option<Candidate> needs {std.sys.Process} fails {Error} {
+ let response=one(channel_metadata_url(s,ch)?,MAX_METADATA)?
+ if response.status!="200" || response.location!="" {fail Error.Transport}
+ select_channel_release(s,current,ch,response.body)?
+}

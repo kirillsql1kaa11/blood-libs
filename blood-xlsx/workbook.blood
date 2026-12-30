@@ -6,7 +6,7 @@ pub enum Error { Archive, InvalidXml, InvalidWorkbook, InvalidSheet, InvalidCell
 @derive(Eq,Show)
 pub enum Cell { Empty, Text { value:str }, Number { value:str }, Boolean { value:bool }, Formula { expression:str }, ErrorValue { value:str }, DateIso { value:str } }
 
-struct Sheet { name:str, path:str, id:u64, tree:Tree, data:u64, dirty:bool=false, complex:bool=false }
+struct Sheet { name:str, path:str, id:u64, tree:Tree, data:u64, dirty:bool=false, complex:bool=false, protected:bool=false, pivoted:bool=false }
 pub struct Workbook {
  priv archive:zip.Archive
  priv book:Tree
@@ -98,7 +98,7 @@ fn rich_text(id:u64,t:Tree)->str {
 
 fn parse_sheet(name:str,path:str,id:u64,move t:Tree)->Sheet fails { Error } {
  let ws=root(t,"worksheet",NS)?
- if child(ws,"sheetProtection",t)!=0 { fail Error.Unsupported }
+ let protected=child(ws,"sheetProtection",t)!=0
  let data=child(ws,"sheetData",t)
  if data==0 { fail Error.InvalidWorkbook }
  let complex=false
@@ -124,7 +124,7 @@ fn parse_sheet(name:str,path:str,id:u64,move t:Tree)->Sheet fails { Error } {
   }
   row=t.nodes[row].next
  }
- Sheet { name:name.clone(),path:path.clone(),id,tree:move t,data,complex }
+ Sheet { name:name.clone(),path:path.clone(),id,tree:move t,data,complex,protected }
 }
 
 pub fn Workbook.new(first_sheet:str)->Workbook fails { Error } {
@@ -216,7 +216,9 @@ pub fn Workbook.open(bytes:[u8])->Workbook fails { Error } {
    let t=read_xml(w.archive,path)?
    nodes+=t.nodes.len()
    if nodes>500000 { fail Error.Limit }
-   w.sheets.push(parse_sheet(name,path,sid,move t)?)
+   let parsed=parse_sheet(name,path,sid,move t)?
+   parsed.pivoted=has_pivot(path,w.archive)?
+   w.sheets.push(move parsed)
   }
   n=w.book.nodes[n].next
  }

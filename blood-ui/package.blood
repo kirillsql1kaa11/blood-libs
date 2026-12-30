@@ -1,4 +1,4 @@
-Package { name:"bui", version:"0.4.0", deps:[Dep { name:"ui", source:.Blood, allow_ffi:true, allow_callbacks:["blood_ui_live_relayout_cb"] }, Dep { name:"motion", source:.Blood }, Dep { name:"syntax", source:.Blood }]
+Package { name:"bui", version:"0.5.0", deps:[Dep { name:"ui", source:.Blood, allow_ffi:true, allow_callbacks:["blood_ui_live_relayout_cb"] }, Dep { name:"motion", source:.Blood }, Dep { name:"syntax", source:.Blood }]
     ffi: Ffi {
         symbols: ["bui_host_appearance"]
         windows: Link { c_sources: ["host/appearance.c"], libs: ["user32","advapi32"] }

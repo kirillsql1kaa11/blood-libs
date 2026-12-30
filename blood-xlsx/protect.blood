@@ -1,0 +1,32 @@
+namespace xlsx
+
+fn clone_element(p:u64,before:u64,id:u64,mut t:Tree)->u64 {
+ let original=t.nodes[id].clone(); let n=mk_before(p,before,original.name,mut t); t.nodes[n].attrs=original.attrs.clone(); t.nodes[n].text=original.text.clone(); t.nodes[n].raw=original.raw
+ let c=original.first; while c!=0 { let _=clone_element(n,0,c,mut t); c=t.nodes[c].next }; n
+}
+fn count_subtree(id:u64,t:Tree)->u64 { let count:u64=1; let n=t.nodes[id].first; while n!=0 { count+=count_subtree(n,t); if count>1000 { return count }; n=t.nodes[n].next }; count }
+fn nth(p:u64,name:str,index:u64,t:Tree)->u64 { let n=t.nodes[p].first; let i:u64=0; while n!=0 { if tag(n,t)==name { if i==index { return n }; i+=1 }; n=t.nodes[n].next }; 0 }
+fn direct_style(w:Workbook,sheet:u64,address:str)->u64 fails { Error } {
+ let (r,c)=coords(address)?; let sh=w.sheets[sheet]; let (row,_)=row_at(r,sh); let (id,_)=cell_at(row,c,sh.tree); let v=attr(id,"s",sh.tree)
+ if v!="" { return std.num.parse_u64(v) ?? fail Error.Unsupported }; if attr(row,"s",sh.tree)!="" && attr(row,"s",sh.tree)!="0" { fail Error.Unsupported }
+ let cols=child(child(1,"worksheet",sh.tree),"cols",sh.tree); let n=sh.tree.nodes[cols].first; while n!=0 { if tag(n,sh.tree)=="col" { let lo=std.num.parse_u64(attr(n,"min",sh.tree)) ?? fail Error.Unsupported; let hi=std.num.parse_u64(attr(n,"max",sh.tree)) ?? fail Error.Unsupported; if c>=lo && c<=hi && attr(n,"style",sh.tree)!="" && attr(n,"style",sh.tree)!="0" { fail Error.Unsupported } }; n=sh.tree.nodes[n].next }; 0
+}
+/// Clone a complete existing cell XF, retaining fonts, fills, borders, alignment and other fields.
+pub fn Workbook.set_locked(mut w:Workbook,sheet:u64,address:str,locked:bool) fails { Error } {
+ editable(w,sheet)?; let (r,c)=coords(address)?; let original=direct_style(w,sheet,address)?; load_styles(mut w)?
+ let xfs=child(child(1,"styleSheet",w.styles),"cellXfs",w.styles); if xfs==0 { fail Error.Unsupported }; let prior=nth(xfs,"xf",original,w.styles); if prior==0 { fail Error.Unsupported }
+ let total=nchildren(xfs,"xf",w.styles); let extra=count_subtree(prior,w.styles); if extra>1000 || total>=64000 || w.styles.nodes.len()+extra>199990 { fail Error.Limit }
+ let n=clone_element(xfs,0,prior,mut w.styles); let count=total+1; set(xfs,"count","$count",mut w.styles); set(n,"applyProtection","1",mut w.styles)
+ let prot=child(n,"protection",w.styles); if prot==0 { prot=mk_before(n,child(n,"extLst",w.styles),"protection",mut w.styles) }; set(prot,"locked",if locked { "1" } else { "0" },mut w.styles); w.style_dirty=true; w.set_style(sheet,address,total)?
+}
+fn legacy_password(s:str)->str fails { Error } {
+ // This is the weak worksheet-edit verifier Excel recognizes, NOT an encryption key.
+ if s.len()>15 { fail Error.InvalidValue }; let h:u64=0
+ for i in 0..s.len() { let b=s.byte(i); if b<32 || b>126 { fail Error.InvalidValue }; let v=b.to_u64()<<(i+1); h=h^(v&32767)^(v>>15) }; h=h^s.len()^52811
+ let out=""; for i in 0..4 { let digit=(h>>(4*(3-i)))&15; out.push_scalar((if digit<10 { 48+digit } else { 55+digit }).to_u32()) }; out
+}
+/// Enable worksheet edit protection. Password is optional legacy ASCII verifier; not file encryption.
+pub fn Workbook.protect_sheet(mut w:Workbook,sheet:u64,password:str) fails { Error } {
+ editable(w,sheet)?; let hash=if password=="" { "" } else { legacy_password(password)? }; let p=ws_block("sheetProtection",mut w.sheets[sheet]); set(p,"sheet","1",mut w.sheets[sheet].tree); set(p,"objects","1",mut w.sheets[sheet].tree); set(p,"scenarios","1",mut w.sheets[sheet].tree); if hash!="" { set(p,"password",hash,mut w.sheets[sheet].tree) }; w.sheets[sheet].protected=true; w.sheets[sheet].dirty=true
+}
+pub fn Workbook.sheet_protected(w:Workbook,sheet:u64)->bool fails { Error } { if sheet>=w.sheets.len() { fail Error.InvalidSheet }; w.sheets[sheet].protected }

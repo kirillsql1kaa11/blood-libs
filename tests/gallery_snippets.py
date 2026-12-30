@@ -31,7 +31,7 @@ def examples(base):
             url = base + ("/en" if lang == "en" else "") + "/gallery/index.html"
             assert page.goto(url).ok
             keys = page.locator("[data-select]").evaluate_all("(nodes) => nodes.map(n => n.dataset.select)")
-            assert len(keys) == len(set(keys)) == 41
+            assert len(keys) == len(set(keys)) == 54
             for key in keys:
                 page.locator(f'[data-select="{key}"]').click()
                 if key == "searchbar":
@@ -69,7 +69,8 @@ enum Msg {
     Toggle, Export, Edit { value: str }, Pick(u64), Slide(f32), ToggleDrafts, ToggleMenu,
     Close, Open, Save, Transfer, Clear, Preview, Date(bui.CalendarDate), Color(bui.RgbEdit),
     Sort(bui.TableSort), Query(str), Grid(bui.GridEdit), Tree(bui.TreeEdit),
-    Range(bui.RangeEdit), Time(bui.ClockTime), Dismiss(u64), Dock(bui.DockAction), Editor(bui.EditorAction)
+    Range(bui.RangeEdit), Time(bui.ClockTime), Dismiss(u64), Dock(bui.DockAction), Editor(bui.EditorAction),
+    Gesture(bui.ButtonGesture), Rich(bui.RichAction), ChartEdit(bui.ChartAction), Updater(bui.UpdaterAction)
 }
 
 """
@@ -81,7 +82,11 @@ enum Msg {
         sample = workspace / "sample"
         sample.mkdir()
         (sample / "package.blood").write_text(manifest + "\n", encoding="utf-8")
-        source = header + "\n\n".join(f"pub fn view_{lang}_{key}(mut v: ui.View<Msg>) {{\n{snippet}\n}}" for lang, key, snippet in views)
+        def definition(lang, key, snippet):
+            if key == "multiwindow":
+                return f"pub fn windows_{lang}() needs {{ui.WindowHost}} {{\n{snippet}\n}}"
+            return f"pub fn view_{lang}_{key}(mut v: ui.View<Msg>) {{\n{snippet}\n}}"
+        source = header + "\n\n".join(definition(lang,key,snippet) for lang,key,snippet in views)
         (sample / "gallery.blood").write_text(source + "\n", encoding="utf-8")
         subprocess.run(["blood", "pkg", "lock"], cwd=workspace, check=True)
         reviewed = locked(root / "package.lock")

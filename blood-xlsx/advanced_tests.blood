@@ -1,0 +1,40 @@
+namespace xlsx.advanced_tests
+
+test "conditional differential style, two-color scale and validation ranges serialize and append safely" {
+ let w=xlsx.Workbook.new("Data")?; w.set_number(0,"A2",10.0)?
+ w.conditional_number(0,"A2","A12",.Between,0.0,.Some(99.0),xlsx.DifferentialStyle { bold:true,font_rgb:"9D1020",fill_rgb:"FFF3CE",border_rgb:"886633" })?
+ w.conditional_scale(0,"A2","A12","FFFFFF","FF0000")?
+ w.validate_numbers(0,"A2","A12",.Between,0.0,.Some(100.0),true,false)?
+ w.validate_list(0,"B2","B12",["Open","In progress","Готово"],true)?
+ w.set_text(0,"F1","Blue")?; w.set_text(0,"F2","Red")?; w.validate_list_range(0,"C2","C12","F1","F2",false)?
+ assert !(try { w.validate_numbers(0,"B2","B3",.Equal,1.0,.None,false,false)?; true } catch { _=>false })
+ assert !(try { w.validate_list(0,"D1","D1",["comma,bad"],false)?; true } catch { _=>false })
+ assert !(try { w.conditional_number(0,"G1","G2",.Greater,5.0,.Some(6.0),xlsx.DifferentialStyle { bold:true })?; true } catch { _=>false })
+ let b=xlsx.Workbook.open(w.bytes()?)?; b.conditional_number(0,"D1","D1",.Greater,5.0,.None,xlsx.DifferentialStyle { italic:true })?
+ let z=zip.Archive.from_bytes(b.bytes()?)?; let sheet=std.text.from_utf8_slice(z.bytes("xl/worksheets/sheet1.xml",zip.Options.default())?)?; let styles=std.text.from_utf8_slice(z.bytes("xl/styles.xml",zip.Options.default())?)?
+ assert sheet.contains("priority=\"1\"") && sheet.contains("priority=\"2\"") && sheet.contains("priority=\"3\"") && sheet.contains("dxfId=\"1\"") && sheet.contains("<dataValidations count=\"3\"") && sheet.contains("<formula1>\"Open,In progress,Готово\"</formula1>") && sheet.contains(r#"$F$1:$F$2"#)
+ assert styles.contains("<dxfs count=\"2\"") && styles.contains("FF9D1020")
+}
+
+test "protect sheet locks in Excel styles and prevents Blood edits after reopening" {
+ let w=xlsx.Workbook.new("Protected")?; let style=w.add_style(xlsx.CellStyle { font_name:"Aptos",bold:true,fill_rgb:"FFFF00" })?; w.set_style(0,"B2",style)?; w.set_text(0,"B2","editable in Excel")?; w.set_locked(0,"B2",false)?; w.set_locked(0,"C2",true)?; w.protect_sheet(0,"Demo123")?
+ assert w.sheet_protected(0)?; assert !(try { w.set_text(0,"B2","unexpected bypass")?; true } catch { _=>false }); let b=xlsx.Workbook.open(w.bytes()?)?; assert b.sheet_protected(0)?; assert b.cell(0,"B2")?==xlsx.Cell.Text {value:"editable in Excel"}; assert !(try { b.set_locked(0,"B2",false)?; true } catch { _=>false }); let z=zip.Archive.from_bytes(b.bytes()?)?; let styles=std.text.from_utf8_slice(z.bytes("xl/styles.xml",zip.Options.default())?)?; let xml=std.text.from_utf8_slice(z.bytes("xl/worksheets/sheet1.xml",zip.Options.default())?)?; assert styles.contains("locked=\"0\"") && styles.contains("locked=\"1\"") && styles.contains("fontId=\"1\"") && xml.contains("password=\"D9E8\"")
+}
+
+fn number(v:xlsx.Cell)->f64 fails {xlsx.Error} { let .Number {value}=v else { fail xlsx.Error.InvalidValue }; std.num.parse_f64(value) ?? fail xlsx.Error.InvalidValue }
+
+fn sample()->xlsx.Workbook fails { xlsx.Error } {
+ let w=xlsx.Workbook.new("O'Brien")?; w.set_text(0,"A1","Group")?;w.set_text(0,"B1","Amount")?;w.set_text(0,"C1","Flag")?; w.set_text(0,"A2","North")?;w.set_number(0,"B2",3.0)?;w.set_bool(0,"C2",true)?;w.set_text(0,"A3","South")?;w.set_number(0,"B3",9.0)?;w.set_text(0,"A4","North")?;w.set_number(0,"B4",5.0)?;w
+}
+
+test "native pivots preserve source and include real cache records, field indices and aggregation" {
+ let w=sample()?; let dest=w.add_sheet("Summary")?; let avg=w.add_sheet("Average")?; let cnt=w.add_sheet("Count")?; let sum=w.add_pivot(0,"A1","C4",1,2,dest,"A3",.Sum)?; let _=w.add_pivot(0,"A1","C4",1,2,avg,"D4",.Average)?; let _=w.add_pivot(0,"A1","C4",1,2,cnt,"A1",.Count)?
+ assert sum=="BloodPivot1"; assert number(w.cell(dest,"B4")?)?==8.0; assert number(w.cell(dest,"B6")?)?==17.0; assert number(w.cell(avg,"E5")?)?==4.0; assert number(w.cell(cnt,"B2")?)?==2.0
+ let bytes=w.bytes()?; let z=zip.Archive.from_bytes(bytes)?; let cache=std.text.from_utf8_slice(z.bytes("xl/pivotCache/pivotCacheDefinition1.xml",zip.Options.default())?)?; let records=std.text.from_utf8_slice(z.bytes("xl/pivotCache/pivotCacheRecords1.xml",zip.Options.default())?)?; let pt=std.text.from_utf8_slice(z.bytes("xl/pivotTables/pivotTable1.xml",zip.Options.default())?)?
+ assert cache.contains("recordCount=\"3\"") && cache.contains("ref=\"A1:C4\"") && (cache.contains("O'Brien") || cache.contains("O&apos;Brien") || cache.contains("O&#39;Brien")) && cache.contains("North") && (records.contains("<n v=\"3\"/>") || records.contains("<n v=\"3.0\"/>")) && pt.contains("subtotal=\"sum\"") && pt.contains("cacheId=\"1\"")
+ let b=xlsx.Workbook.open(bytes)?; assert !(try { b.set_number(dest,"B4",100.0)?; true } catch { _=>false }); assert number(b.cell(0,"B4")?)?==5.0; b.set_number(0,"B4",7.0)?; let same=zip.Archive.from_bytes(b.bytes()?)?; assert std.text.from_utf8_slice(same.bytes("xl/pivotTables/pivotTable1.xml",zip.Options.default())?)?==pt
+}
+
+test "pivot creation refuses nonempty destination, duplicate names and formulas without destructive overwrites" {
+ let w=sample()?; let p=w.add_sheet("Not empty")?; w.set_text(p,"K1","keep")?; assert !(try { let _=w.add_pivot(0,"A1","C4",1,2,p,"A1",.Sum)?; true } catch { _=>false }); assert w.cell(p,"K1")?==xlsx.Cell.Text {value:"keep"}; let empty=w.add_sheet("Empty")?; w.set_formula(0,"B2","1+2")?; assert !(try { let _=w.add_pivot(0,"A1","C4",1,2,empty,"A1",.Sum)?; true } catch { _=>false }); let z=zip.Archive.from_bytes(w.bytes()?)?; assert z.find("xl/pivotTables/pivotTable1.xml") is .None
+}

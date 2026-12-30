@@ -1,0 +1,99 @@
+namespace docx.checks
+
+test "editable chart relationships, cached series and genuine embedded workbook" {
+ let d = docx.Document.new()?
+ d.chart(docx.ChartSpec { title:"Sales & units",categories:["North","=not a formula","Юг"],series:[
+  docx.ChartSeries { name:"2026",values:[12.0,5.5,9.0] },
+  docx.ChartSeries { name:"2027",values:[15.0,6.0,18.0] }
+ ] })?
+ let reopened = docx.Document.open(d.bytes()?)?
+ reopened.paragraph("edited after open")
+ let z = zip.Archive.from_bytes(reopened.bytes()?)?
+ let xml = xmlpart(z,"word/document.xml")?
+ let chart = xmlpart(z,"word/charts/chart1.xml")?
+ let refs = xmlpart(z,"word/charts/_rels/chart1.xml.rels")?
+ assert xml.contains("<c:chart r:id=") && xml.contains("edited after open")
+ assert xmlpart(z,"word/_rels/document.xml.rels")?.contains("/chart")
+ assert refs.contains("../embeddings/chart-data1.xlsx") && refs.contains("/package")
+ assert chart.contains("Sales &amp; units") && chart.contains("c:externalData r:id=\"rId1\"")
+ assert chart.contains(r#"Data!$B$2:$B$4"#) && chart.contains(r#"Data!$C$2:$C$4"#) && std.text.count(chart,"<c:numCache>") == 2
+ let wb = zip.Archive.from_bytes(z.bytes("word/embeddings/chart-data1.xlsx",zip.Options.default())?)?
+ assert xmlpart(wb,"xl/workbook.xml")?.contains("name=\"Data\"")
+ let table = xmlpart(wb,"xl/worksheets/sheet1.xml")?
+ assert table.contains("=not a formula") && table.contains("inlineStr") && table.contains("5.5") && table.contains("Юг")
+ assert !table.contains("<f>")
+}
+test "line and pie charts have disjoint drawing IDs, chart paths and workbook data" {
+ let d = docx.Document.new()?
+ d.chart(docx.ChartSpec { kind:.Line,categories:["a","b"],series:[docx.ChartSeries { name:"L",values:[-2.0,3.0] }] })?
+ d.chart(docx.ChartSpec { kind:.Pie,categories:["a","b"],series:[docx.ChartSeries { name:"P",values:[20.0,80.0] }] })?
+ let z = zip.Archive.from_bytes(d.bytes()?)?
+ let main = xmlpart(z,"word/document.xml")?
+ assert std.text.count(main,"<wp:docPr ") == 2
+ assert xmlpart(z,"word/charts/chart1.xml")?.contains("<c:lineChart>") && xmlpart(z,"word/charts/chart2.xml")?.contains("<c:pieChart>")
+ assert xmlpart(z,"word/charts/_rels/chart2.xml.rels")?.contains("chart-data2.xlsx")
+}
+test "editable preset shapes emit WPS native geometry and vector fallback, without images" {
+ let d = docx.Document.new()?
+ d.shape(docx.ShapeSpec { kind:.Rectangle,fill_rgb:"FF0000",description:"A & B" })?
+ d.shape(docx.ShapeSpec { kind:.RoundedRectangle,stroke_rgb:"",fill_rgb:"00FF00" })?
+ d.shape(docx.ShapeSpec { kind:.Ellipse,fill_rgb:"",stroke_rgb:"0000FF" })?
+ d.shape(docx.ShapeSpec { kind:.Line,width_px:180,height_px:40,stroke_rgb:"345678" })?
+ let z = zip.Archive.from_bytes(d.bytes()?)?; let s = xmlpart(z,"word/document.xml")?
+ assert std.text.count(s,"<wps:wsp>")==4 && std.text.count(s,"<mc:Fallback>")==4
+ assert s.contains("prst=\"rect\"") && s.contains("prst=\"roundRect\"") && s.contains("prst=\"ellipse\"") && s.contains("prst=\"line\"")
+ assert s.contains("<v:oval") && s.contains("<v:roundrect") && s.contains("descr=\"A &amp; B\"") && d.images()?.len()==0
+}
+test "paragraph styles, based-on checks, assignment and heading cache survive open and edit" {
+ let d = docx.Document.new()?
+ d.define_style(docx.ParagraphStyle { id:"BodyNote",name:"Body note",character:docx.RunStyle { font:"Arial",half_points:24,color:"304050" },align:.Justify,after:180 })?
+ d.define_style(docx.ParagraphStyle { id:"SectionIntro",name:"Section intro",based_on:"BodyNote",heading_level:2,align:.Center,character:docx.RunStyle { bold:true } })?
+ d.table_of_contents(2)?
+ d.styled_paragraph("SectionIntro",[docx.Run { text:"Custom heading" }])?
+ d.paragraph("Existing")
+ d.apply_paragraph_style(2,"BodyNote")?
+ let rejected = try { d.define_style(docx.ParagraphStyle { id:"BodyNote",name:"Cycle",based_on:"SectionIntro" })?; false } catch { _=>true }
+ assert rejected
+ let a = zip.Archive.from_bytes(d.bytes()?)?
+ let s = xmlpart(a,"word/styles.xml")?; let body = xmlpart(a,"word/document.xml")?
+ assert s.contains("w:styleId=\"BodyNote\"") && s.contains("w:basedOn w:val=\"BodyNote\"") && s.contains("w:outlineLvl w:val=\"1\"")
+ assert s.contains("w:sz w:val=\"24\"") && s.contains("w:jc w:val=\"both\"") && body.contains("w:pStyle w:val=\"SectionIntro\"")
+ assert std.text.count(body,">Custom heading</w:t>")==2
+ let e = docx.Document.open(d.bytes()?)?; e.styled_paragraph("BodyNote",[docx.Run { text:"Reopened style" }])?
+ assert e.text().contains("Reopened style")
+}
+test "batch records and tabular input produce deterministic independent output in record order" {
+ let d = docx.Document.new()?
+ d.rich_paragraph([docx.Run { text:"{{Na" },docx.Run { text:"me}} & {{Date}}",style:docx.RunStyle { bold:true } }])?
+ let src = d.bytes()?
+ let rows = [docx.TemplateRow { cells:["Ada","2027-01-01"] },docx.TemplateRow { cells:["Яна","{{Name}}"] }]
+ let result = docx.generate_rows(src,["Name","Date"],rows)?
+ assert result.len()==2 && d.text()=="{{Name}} & {{Date}}\n"
+ assert docx.Document.open(result[0])?.text()=="Ada & 2027-01-01\n"
+ assert docx.Document.open(result[1])?.text()=="Яна & {{Name}}\n"
+ let again = docx.generate_rows(src,["Name","Date"],rows)?
+ assert std.bytes.eq(result[0],again[0]) && std.bytes.eq(result[1],again[1])
+ let one = docx.generate_batch(src,[docx.TemplateRecord { values:[docx.TemplateValue { key:"Name",value:"C" }] }])?
+ assert docx.Document.open(one[0])?.text()=="C & {{Date}}\n"
+ assert try { let ignored = docx.generate_rows(src,["Name","Name"],rows)?; false } catch { _=>true }
+ assert try { let ignored = docx.generate_rows(src,["Name"],rows)?; false } catch { _=>true }
+}
+test "invalid advanced options do not mutate a valid document" {
+ let d = docx.Document.new()?; d.paragraph("original"); let before = d.bytes()?
+ let c = try { d.chart(docx.ChartSpec { categories:["x"],series:[docx.ChartSeries { name:"A",values:[1.0,2.0] }] })?; false } catch { _=>true }
+ let pie = try { d.chart(docx.ChartSpec { kind:.Pie,categories:["x"],series:[docx.ChartSeries { name:"A",values:[-1.0] }] })?; false } catch { _=>true }
+ let shape = try { d.shape(docx.ShapeSpec { fill_rgb:"red" })?; false } catch { _=>true }
+ let style = try { d.define_style(docx.ParagraphStyle { id:"Bad!",name:"Bad" })?; false } catch { _=>true }
+ let missing = try { d.styled_paragraph("NoSuchStyle",[docx.Run { text:"changed" }])?; false } catch { _=>true }
+ assert c && pie && shape && style && missing && std.bytes.eq(before,d.bytes()?)
+}
+test "batch accepts an empty table only with a valid template; shape merge remaps fallback IDs" {
+ let d = docx.Document.new()?; d.shape(docx.ShapeSpec {})?
+ let src = d.bytes()?
+ let empty = docx.generate_rows(src,["Name"],[])?
+ assert empty.len()==0
+ assert try { let ignored = docx.generate_batch("bad",[])?; false } catch { _=>true }
+ let same = docx.Document.open(src)?; let joined = d.merged(same)?
+ let z = zip.Archive.from_bytes(joined.bytes()?)?; let s = xmlpart(z,"word/document.xml")?
+ assert std.text.count(s,"<wps:wsp>")==2 && s.contains("BloodShapeMerge")
+}

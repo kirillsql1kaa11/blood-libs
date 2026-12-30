@@ -1,0 +1,68 @@
+namespace xlsx
+
+@derive(Copy)
+pub enum PivotOperation { Sum, Count, Average }
+struct PivotColumn { name:str, values:Vec<Cell>=[], shared:Vec<Cell>=[], indices:Vec<u64>=[], has_text:bool=false, has_number:bool=false, has_bool:bool=false, has_blank:bool=false }
+fn cache_value(p:u64,v:Cell,mut t:Tree) fails { Error } {
+ match v { .Text {value}=>{let _=sub(p,"s","v",xl_text(value,true),mut t)}, .Number {value}=>{let _=sub(p,"n","v",value,mut t)}, .Boolean {value}=>{let _=sub(p,"b","v",if value { "1" } else { "0" },mut t)}, .Empty=>{let _=element(p,"m",mut t)}, _=>fail Error.Unsupported }
+}
+fn pivot_add(mut col:PivotColumn,v:Cell,shared:bool) fails { Error } {
+ match v { .Text {value}=>{if !valid_chars(value,32767) { fail Error.InvalidValue }; col.has_text=true}, .Number {value:_}=>col.has_number=true, .Boolean {value:_}=>col.has_bool=true, .Empty=>col.has_blank=true, _=>fail Error.Unsupported }
+ if shared { let i:u64=0; while i<col.shared.len() && col.shared[i]!=v { i+=1 }; if i==col.shared.len() { if i>=2048 { fail Error.Limit }; col.shared.push(v.clone()) }; col.indices.push(i) }
+ col.values.push(v.clone())
+}
+fn pivot_cache_id(w:Workbook)->u64 fails { Error } {
+ let p=child(child(1,"workbook",w.book),"pivotCaches",w.book); let n=w.book.nodes[p].first; let id:u64=1
+ while n!=0 { if tag(n,w.book)=="pivotCache" { let v=std.num.parse_u64(attr(n,"cacheId",w.book)) ?? fail Error.Unsupported; if v>=4294967294 { fail Error.Limit }; if v>=id { id=v+1 } }; n=w.book.nodes[n].next }; id
+}
+fn pivot_name(id:u64,w:Workbook)->str fails { Error } {
+ let names:Vec<str>=[]; let p=child(1,"Types",w.types); let n=w.types.nodes[p].first
+ while n!=0 { if attr(n,"ContentType",w.types)=="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml" { if names.len()>=256 { fail Error.Limit }; let path=part_path(attr(n,"PartName",w.types))?; let t=read_xml(w.archive,path)?; let q=root(t,"pivotTableDefinition",NS)?; names.push(std.text.lower(attr(q,"name",t))) }; n=w.types.nodes[n].next }
+ let seq=id; loop { let candidate="BloodPivot$seq"; let used=false; for name in names { if name==std.text.lower(candidate) { used=true; break } }; if !used { return candidate }; seq+=1 }
+}
+fn append_pivot_cache(id:u64,rid:str,mut w:Workbook) {
+ let p=child(1,"workbook",w.book); let caches=child(p,"pivotCaches",w.book)
+ if caches==0 { let n=w.book.nodes[p].first; while n!=0 { let name=tag(n,w.book); if name=="smartTagPr" || name=="smartTagTypes" || name=="webPublishing" || name=="fileRecoveryPr" || name=="webPublishObjects" || name=="extLst" { break }; n=w.book.nodes[n].next }; caches=mk_before(p,n,"pivotCaches",mut w.book) }
+ let q=sub(caches,"pivotCache","cacheId","$id",mut w.book); set(q,"xmlns:r",REL_NS,mut w.book); set(q,"r:id",rid,mut w.book); w.book_dirty=true
+}
+fn pivot_destination(sh:Sheet) fails { Error } {
+ let p=child(1,"worksheet",sh.tree); let n=sh.tree.nodes[p].first
+ while n!=0 { let name=tag(n,sh.tree); if name!="" && name!="sheetPr" && name!="dimension" && name!="sheetViews" && name!="sheetFormatPr" && name!="cols" && name!="sheetData" && name!="printOptions" && name!="pageMargins" && name!="pageSetup" && name!="headerFooter" { fail Error.Unsupported }; n=sh.tree.nodes[n].next }
+ let row=sh.tree.nodes[sh.data].first; while row!=0 { if tag(row,sh.tree)=="row" && child(row,"c",sh.tree)!=0 { fail Error.InvalidValue }; row=sh.tree.nodes[row].next }
+}
+fn pivot_part(name:str)->Tree fails { Error } { literal("<$name xmlns=\"$NS\" xmlns:r=\"$REL_NS\"/>")? }
+fn pivot_total(op:PivotOperation,sum:f64,count:u64)->f64 { match op { .Sum=>sum, .Count=>count.to_f64(), .Average=>if count==0 { 0.0 } else { sum/count.to_f64() } } }
+/// Native refreshable PivotTable: a row-label text field and a numeric measure (Sum/Average/Count).
+/// Source includes a unique nonempty text header row. Destination must be a separate empty worksheet.
+pub fn Workbook.add_pivot(mut w:Workbook,source:u64,start:str,end:str,row_column:u64,value_column:u64,destination:u64,at:str,op:PivotOperation)->str fails { Error } {
+ if source>=w.sheets.len() { fail Error.InvalidSheet }; editable(w,destination)?; if source==destination { fail Error.InvalidValue }; pivot_destination(w.sheets[destination])?
+ let a=rect(start,end)?; let (dr,dc)=coords(at)?; let count=a.last_r-a.r; let cols=a.last_c-a.c+1
+ if count==0 || cols<2 || row_column<a.c || row_column>a.last_c || value_column<a.c || value_column>a.last_c || value_column==row_column || dc==16384 || merge_overlap(a,w.sheets[source])? { fail Error.InvalidValue }; if count>2048 || cols>32 || count*cols>25000 { fail Error.Limit }
+ let ri=row_column-a.c; let vi=value_column-a.c; let fields:Vec<PivotColumn>=[]; let text_bytes:u64=0
+ for col in a.c..a.last_c+1 { let v=w.cell(source,address(a.r,col))?; let .Text {value:name}=v else { fail Error.InvalidValue }; if name.trim()=="" || !valid_chars(name,255) { fail Error.InvalidValue }; for f in fields { if std.text.lower(f.name)==std.text.lower(name) { fail Error.InvalidValue } }; fields.push(PivotColumn { name:name.clone() }) }
+ for r in a.r+1..a.last_r+1 { for j in 0..cols { let v=w.cell(source,address(r,a.c+j))?; if v is .Text { let .Text {value:raw}=v else { fail Error.InvalidValue }; text_bytes+=raw.len(); if text_bytes>1048576 { fail Error.Limit } }; if j==ri { let .Text {value}=v else { fail Error.InvalidValue }; if value=="" { fail Error.InvalidValue }; for old in fields[j].shared { let .Text {value:existing}=old else { fail Error.Unsupported }; if existing!=value && std.text.lower(existing)==std.text.lower(value) { fail Error.InvalidValue } } }; if j==vi { if !(v is .Number) && !(op is .Count) && !(v is .Empty) { fail Error.InvalidValue } }; pivot_add(mut fields[j],v,j!=vi)? } }
+ let groups=fields[ri].shared.len(); if groups>512 || dr+groups+1>1048576 { fail Error.Limit }; let sums=Vec.filled<f64>(groups,0.0); let counts=Vec.filled<u64>(groups,0); let all:f64=0.0; let nall:u64=0
+ for i in 0..count { let group=fields[ri].indices[i]; let v=fields[vi].values[i]; if !(v is .Empty) { counts[group]+=1; nall+=1 }; if !(op is .Count) { match v { .Number {value}=>{let num=std.num.parse_f64(value) ?? fail Error.InvalidValue; sums[group]+=num; all+=num}, .Empty=>{}, _=>fail Error.InvalidValue }; if !std.f64.is_finite(sums[group]) || !std.f64.is_finite(all) { fail Error.InvalidValue } } }
+ if op is .Average { for c in counts { if c==0 { fail Error.InvalidValue } } }; let cacheid=pivot_cache_id(w)?; let name=pivot_name(cacheid,w)?
+ let cache_path=fresh_part("xl/pivotCache/pivotCacheDefinition","xml",w); let records_path=fresh_part("xl/pivotCache/pivotCacheRecords","xml",w); let table_path=fresh_part("xl/pivotTables/pivotTable","xml",w)
+ let cache_rels=literal(REL_BASE)?; let record_rid=add_rel("pivotCacheRecords","/$records_path",mut cache_rels); let table_rels=literal(REL_BASE)?; let _=add_rel("pivotCacheDefinition","/$cache_path",mut table_rels)
+ let sh_rels_path=rel_path(w.sheets[destination].path); let sh_rels=if w.archive.find(sh_rels_path) is .Some(_) { read_xml(w.archive,sh_rels_path)? } else { literal(REL_BASE)? }; let _=rel_root(sh_rels)?; let _=add_rel("pivotTable","/$table_path",mut sh_rels)
+ let cache=pivot_part("pivotCacheDefinition")?; let root=child(1,"pivotCacheDefinition",cache); set(root,"r:id",record_rid,mut cache); set(root,"saveData","1",mut cache); set(root,"refreshOnLoad","1",mut cache); set(root,"enableRefresh","1",mut cache); set(root,"recordCount","$count",mut cache); for key in ["createdVersion","refreshedVersion","minRefreshableVersion"] { set(root,key,"3",mut cache) }
+ let src=sub(root,"cacheSource","type","worksheet",mut cache); let ws=sub(src,"worksheetSource","ref",rect_ref(a),mut cache); set(ws,"sheet",xl_text(w.sheets[source].name,true),mut cache)
+ let cf=sub(root,"cacheFields","count","$cols",mut cache)
+ for j in 0..cols { let field=fields[j]; let q=sub(cf,"cacheField","name",xl_text(field.name,true),mut cache); set(q,"numFmtId","0",mut cache); let size=field.shared.len(); let shared=sub(q,"sharedItems","count","$size",mut cache); set(shared,"containsNonDate","1",mut cache); set(shared,"containsString",if field.has_text { "1" } else { "0" },mut cache); set(shared,"containsBlank",if field.has_blank { "1" } else { "0" },mut cache); set(shared,"containsNumber",if field.has_number { "1" } else { "0" },mut cache); set(shared,"containsSemiMixedTypes",if field.has_text || field.has_bool || field.has_blank { "1" } else { "0" },mut cache); let mixed=(field.has_text && (field.has_number || field.has_bool)) || (field.has_number && field.has_bool); set(shared,"containsMixedTypes",if mixed { "1" } else { "0" },mut cache); for v in field.shared { cache_value(shared,v,mut cache)? } }
+ let records=pivot_part("pivotCacheRecords")?; let rr=child(1,"pivotCacheRecords",records); set(rr,"count","$count",mut records)
+ for i in 0..count { let r=element(rr,"r",mut records); for j in 0..cols { if j==vi { cache_value(r,fields[j].values[i],mut records)? } else { let idx=fields[j].indices[i]; let _=sub(r,"x","v","$idx",mut records) } } }
+ let table=pivot_part("pivotTableDefinition")?; let tr=child(1,"pivotTableDefinition",table); set(tr,"name",name,mut table); set(tr,"cacheId","$cacheid",mut table); set(tr,"dataCaption","Values",mut table); set(tr,"createdVersion","3",mut table); set(tr,"updatedVersion","3",mut table); set(tr,"minRefreshableVersion","3",mut table); set(tr,"rowGrandTotals","1",mut table); set(tr,"colGrandTotals","1",mut table); set(tr,"compact","0",mut table); set(tr,"outline","1",mut table)
+ let output=Rect {r:dr,c:dc,last_r:dr+groups+1,last_c:dc+1}; let location=sub(tr,"location","ref",rect_ref(output),mut table); set(location,"firstHeaderRow","1",mut table); set(location,"firstDataRow","1",mut table); set(location,"firstDataCol","1",mut table)
+ let pf=sub(tr,"pivotFields","count","$cols",mut table); for j in 0..cols { let f=sub(pf,"pivotField","showAll","0",mut table); if j==ri { set(f,"axis","axisRow",mut table); set(f,"defaultSubtotal","0",mut table); let items=sub(f,"items","count","$groups",mut table); for i in 0..groups { let _=sub(items,"item","x","$i",mut table) } } else if j==vi { set(f,"dataField","1",mut table) } }
+ let row_fields=sub(tr,"rowFields","count","1",mut table); let _=sub(row_fields,"field","x","$ri",mut table); let row_count=groups+1; let rows=sub(tr,"rowItems","count","$row_count",mut table)
+ for i in 0..groups { let row=element(rows,"i",mut table); let _=sub(row,"x","v","$i",mut table) }; let grand=sub(rows,"i","t","grand",mut table); let _=element(grand,"x",mut table)
+ let columns=sub(tr,"colItems","count","1",mut table); let column=element(columns,"i",mut table); let _=element(column,"x",mut table)
+ let datafields=sub(tr,"dataFields","count","1",mut table); let label=match op { .Sum=>"Sum", .Count=>"Count", .Average=>"Average" }; let code=std.text.ascii_lower_str(label); let header="$label of ${fields[vi].name}"; let seq:u64=1; loop { let duplicate=false; for f in fields { if std.text.lower(f.name)==std.text.lower(header) { duplicate=true; break } }; if !duplicate { break }; header="$label of ${fields[vi].name} $seq"; seq+=1 }; let value=sub(datafields,"dataField","name",xl_text(header,true),mut table); set(value,"fld","$vi",mut table); set(value,"subtotal",code,mut table); set(value,"numFmtId","0",mut table); let _=sub(tr,"pivotTableStyleInfo","name","PivotStyleMedium9",mut table)
+ // Build the display cache from the same aggregation, but keep the native PivotTable and its full source records.
+ w.set_text(destination,address(dr,dc),fields[ri].name)?; w.set_text(destination,address(dr,dc+1),header)?; for i in 0..groups { let .Text {value:group}=fields[ri].shared[i] else { fail Error.InvalidValue }; w.set_text(destination,address(dr+i+1,dc),group)?; w.set_number(destination,address(dr+i+1,dc+1),pivot_total(op,sums[i],counts[i]))? }; w.set_text(destination,address(dr+groups+1,dc),"Grand Total")?; w.set_number(destination,address(dr+groups+1,dc+1),pivot_total(op,all,nall))?
+ put_part(mut w.archive,cache_path,cache)?; put_part(mut w.archive,rel_path(cache_path),cache_rels)?; put_part(mut w.archive,records_path,records)?; put_part(mut w.archive,table_path,table)?; put_part(mut w.archive,rel_path(table_path),table_rels)?; put_part(mut w.archive,sh_rels_path,sh_rels)?
+ add_type(cache_path,"application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml",mut w.types); add_type(records_path,"application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml",mut w.types); add_type(table_path,"application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml",mut w.types); let rid=add_rel("pivotCacheDefinition","/$cache_path",mut w.rels); append_pivot_cache(cacheid,rid,mut w)
+ w.sheets[destination].pivoted=true; w.metadata_dirty=true; name
+}

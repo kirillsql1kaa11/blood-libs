@@ -144,7 +144,7 @@ fn recalculate(mut w:Workbook) {
 }
 
 fn store(mut w:Workbook,sheet:u64,address:str,value:str,kind:u8) fails { Error } {
- if sheet>=w.sheets.len() { fail Error.InvalidSheet }
+ editable(w,sheet)?
  let (r,c)=coords(address)?
  if w.sheets[sheet].complex || merge_subordinate(r,c,w.sheets[sheet])? { fail Error.Unsupported }
  if w.sheets[sheet].tree.nodes.len()>199990 { fail Error.Limit }

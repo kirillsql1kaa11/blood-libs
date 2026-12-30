@@ -1,0 +1,214 @@
+namespace updater
+
+/// P-256 uncompressed public point, coordinates as lowercase 64-character hexadecimal strings.
+/// Provision this key independently, e.g. compile it into the application launcher. Never trust a key from the release being checked.
+pub struct TrustedKey {pub x:str,pub y:str}
+pub const MAX_MANIFEST:u64=65536
+
+pub extern service ManifestCrypto {
+ @target(os:"windows") fn import_key(alg:u64,parent:u64,@ptr typ:[u16],@ptr mut out:[u64],@ptr data:[u8],len:u32,flags:u32)->i32="BCryptImportKeyPair"
+ @target(os:"windows") fn verify_sig(key:u64,pad:u64,@ptr digest:[u8],digest_len:u32,@ptr sig:[u8],sig_len:u32,flags:u32)->i32="BCryptVerifySignature"
+ @target(os:"windows") fn destroy_key(key:u64)->i32="BCryptDestroyKey"
+ @target(os:"linux") fn ec_new(nid:i32)->u64="EC_KEY_new_by_curve_name"
+ @target(os:"linux") fn ec_read(key:u64,@ptr bytes:[u8],len:u64,ctx:u64)->i32="EC_KEY_oct2key"
+ @target(os:"linux") fn ec_check(key:u64)->i32="EC_KEY_check_key"
+ @target(os:"linux") fn ec_free(key:u64)="EC_KEY_free"
+ @target(os:"linux") fn bn(@ptr bytes:[u8],len:i32,out:u64)->u64="BN_bin2bn"
+ @target(os:"linux") fn bn_free(b:u64)="BN_free"
+ @target(os:"linux") fn sig_new()->u64="ECDSA_SIG_new"
+ @target(os:"linux") fn sig_set(sig:u64,r:u64,s:u64)->i32="ECDSA_SIG_set0"
+ @target(os:"linux") fn sig_free(sig:u64)="ECDSA_SIG_free"
+ @target(os:"linux") fn ec_verify(@ptr digest:[u8],len:i32,sig:u64,key:u64)->i32="ECDSA_do_verify"
+}
+
+fn sha_text(value:str)->bool {value.len()==64 && std.enc.is_lower_hex(value)}
+fn hex32(value:str)->Vec<u8> fails {Error} {
+ if !sha_text(value){fail Error.InvalidArgument}
+ std.enc.hex_decode_vec(value) ?? fail Error.InvalidArgument
+}
+
+fn win_ecdsa(point:[u8],digest:[u8],signature:[u8])->bool needs {ManifestCrypto,Digest} {
+ if std.os.target()!=.Windows {return false}
+ // BCRYPT_ECDSA_PUBLIC_P256_MAGIC (ECS1), width 32, X||Y in big-endian.
+ let blob:Vec<u8>=[69,67,83,49,32,0,0,0]
+ blob.push_bytes(point[1..65]);let alg=Vec.filled<u64>(1,0);let key=Vec.filled<u64>(1,0)
+ let alg_name:[u16;11]=[69,67,68,83,65,95,80,50,53,54,0]
+ let blob_name:[u16;14]=[69,67,67,80,85,66,76,73,67,66,76,79,66,0]
+ if Digest.open(mut alg,alg_name,0,0)!=0 {return false}
+ defer {let _=Digest.close(alg[0],0)}
+ if ManifestCrypto.import_key(alg[0],0,blob_name,mut key,blob,72,0)!=0 {return false}
+ let valid=ManifestCrypto.verify_sig(key[0],0,digest,32,signature,64,0)==0
+ let closed=ManifestCrypto.destroy_key(key[0])==0
+ valid&&closed
+}
+
+fn linux_ecdsa(point:[u8],digest:[u8],signature:[u8])->bool needs {ManifestCrypto} {
+ if std.os.target()!=.Linux {return false}
+ // OpenSSL NID_X9_62_prime256v1, the standard P-256 curve. OpenSSL validates the point and does all crypto.
+ let key=ManifestCrypto.ec_new(415);if key==0{return false}
+ defer {ManifestCrypto.ec_free(key)}
+ if ManifestCrypto.ec_read(key,point,65,0)!=1 || ManifestCrypto.ec_check(key)!=1 {return false}
+ let r=ManifestCrypto.bn(signature[0..32],32,0);if r==0{return false}
+ let s=ManifestCrypto.bn(signature[32..64],32,0);if s==0{ManifestCrypto.bn_free(r);return false}
+ let sig=ManifestCrypto.sig_new();if sig==0{ManifestCrypto.bn_free(r);ManifestCrypto.bn_free(s);return false}
+ defer {ManifestCrypto.sig_free(sig)}
+ // set0 transfers BIGNUM ownership only on success.
+ if ManifestCrypto.sig_set(sig,r,s)!=1 {ManifestCrypto.bn_free(r);ManifestCrypto.bn_free(s);return false}
+ ManifestCrypto.ec_verify(digest,32,sig,key)==1
+}
+
+/// Verify exact bytes using ECDSA P-256 / SHA-256. Signature is raw fixed-width R||S (64 bytes, big-endian), not DER.
+/// This is only crypto verification, not manifest policy. Unsupported OS and invalid public points fail closed.
+pub fn verify_signature(bytes:[u8],signature:[u8],pin:TrustedKey) needs {ManifestCrypto,Digest} fails {Error} {
+ if bytes.len()==0||bytes.len()>MAX_MANIFEST||signature.len()!=64 {fail Error.InvalidArgument}
+ let point:Vec<u8>=[4];point.push_bytes(hex32(pin.x)?);point.push_bytes(hex32(pin.y)?)
+ let hash=hex32(checksum(bytes)?)?
+ let valid=if std.os.target()==.Windows {win_ecdsa(point,hash,signature)} else if std.os.target()==.Linux {linux_ecdsa(point,hash,signature)} else {fail Error.Platform}
+ if !valid {fail Error.Integrity}
+}
+
+struct SignedAsset {name:str,size:u64,sha256:str}
+pub struct SignedDelta {
+ pub candidate:Candidate,pub pin:Pin,pub base_tag:str,pub base_sha256:str,pub target_sha256:str,pub target_size:u64
+}
+/// Constructed only after key validation and channel/version/sequence policy checks.
+pub struct VerifiedManifest {
+ priv owner:str,priv repo:str,priv asset:str,priv verified_tag:str,priv verified_channel:Channel,priv serial:u64,
+ priv full_asset:SignedAsset,priv patches:Vec<SignedDelta>
+}
+pub fn VerifiedManifest.tag(m:VerifiedManifest)->str {m.verified_tag.clone()}
+pub fn VerifiedManifest.channel(m:VerifiedManifest)->Channel {m.verified_channel}
+pub fn VerifiedManifest.sequence(m:VerifiedManifest)->u64 {m.serial}
+fn signed_candidate(owner:str,repo:str,tag:str,a:SignedAsset)->Candidate {
+ Candidate{tag:tag.clone(),name:a.name.clone(),size:a.size,download:"https://github.com/${owner}/${repo}/releases/download/${tag}/${a.name}"}
+}
+fn signed_pin(tag:str,a:SignedAsset)->Pin {Pin{tag:tag.clone(),name:a.name.clone(),sha256:a.sha256.clone()}}
+pub fn VerifiedManifest.full(m:VerifiedManifest)->(Candidate,Pin) {
+ (signed_candidate(m.owner,m.repo,m.verified_tag,m.full_asset),signed_pin(m.verified_tag,m.full_asset))
+}
+pub fn VerifiedManifest.delta(m:VerifiedManifest,base_tag:str,base_sha256:str)->Option<SignedDelta> {
+ for d in m.patches {if d.base_tag==base_tag && d.base_sha256==base_sha256{return .Some(d.clone())}}
+ .None
+}
+
+fn manifest_num(s:str)->u64 fails {Error} {
+ if s.len()==0 || s.len()>20 || (s.len()>1 && s.byte(0)==48){fail Error.InvalidMetadata}
+ for i in 0..s.len(){if s.byte(i)<48||s.byte(i)>57{fail Error.InvalidMetadata}}
+ s.parse_u64() ?? fail Error.InvalidMetadata
+}
+fn manifest_asset(name:str,size:str,hash:str)->SignedAsset fails {Error} {
+ let n=manifest_num(size)?;if n==0||n>MAX_ASSET||!safe_name(name)||!sha_text(hash){fail Error.InvalidMetadata}
+ SignedAsset{name:name.clone(),size:n,sha256:hash.clone()}
+}
+
+// Format: strict ASCII printable bytes and LF; exact header, metadata line, F records, then D records. No URL/path fields.
+fn parse_authenticated_manifest(bytes:[u8],s:Source,current:str,channel:Channel,high_water:u64)->VerifiedManifest fails {Error} {
+ if bytes.len()<4||bytes.len()>MAX_MANIFEST||bytes[bytes.len()-1]!=10||!safe_source(s){fail Error.InvalidMetadata}
+ for c in bytes {if c!=10&&(c<32||c>126){fail Error.InvalidMetadata}}
+ let txt=std.text.from_utf8_slice(bytes[0..bytes.len()-1]) ?? fail Error.InvalidMetadata
+ let rows=txt.split("\n")
+ if rows.len()<3||rows.len()>66||rows[0]!="BLOOD-UPDATER/1"{fail Error.InvalidMetadata}
+ let meta=rows[1].split("|");if meta.len()!=5||meta[0]!=s.owner||meta[1]!=s.repo{fail Error.Rejected}
+ let tag=meta[2];let ch=parse_channel(meta[3])?;let serial=manifest_num(meta[4])?
+ if ch!=channel||!channel_accepts(ch,tag)||serial==0||serial<=high_water||!(version(tag)?.cmp_precedence(version(current)?) is .Greater){fail Error.Rejected}
+ let full:Vec<SignedAsset>=[];let names:Vec<str>=[];let seen:Vec<str>=[];let patches:Vec<SignedDelta>=[];let delta_section=false
+ for i in 2u64..rows.len(){
+  let fields=rows[i].split("|")
+  if fields.len()==4&&fields[0]=="F"&&!delta_section {
+   let a=manifest_asset(fields[1],fields[2],fields[3])?
+   for name in names {if name==a.name{fail Error.InvalidMetadata}}
+   names.push(a.name.clone());full.push(move a)
+  } else if fields.len()==9&&fields[0]=="D" {
+   delta_section=true
+   let a=manifest_asset(fields[2],fields[3],fields[4])?;let base=fields[5];let base_hash=fields[6];let target_hash=fields[7];let target_size=manifest_num(fields[8])?
+   if !sha_text(base_hash)||!sha_text(target_hash)||!(version(tag)?.cmp_precedence(version(base)?) is .Greater){fail Error.InvalidMetadata}
+   let target_asset:Option<SignedAsset>=.None
+   for f in full {if f.name==fields[1]{target_asset=.Some(f.clone())}}
+   let .Some(t)=target_asset else {fail Error.InvalidMetadata}
+   if target_hash!=t.sha256||target_size!=t.size||a.size>=target_size||base_hash==target_hash{fail Error.InvalidMetadata}
+   let identity="${fields[1]}|${base}|${base_hash}";for entry in seen {if entry==identity{fail Error.InvalidMetadata}}
+   seen.push(move identity)
+   for name in names {if name==a.name{fail Error.InvalidMetadata}}
+   names.push(a.name.clone())
+   if t.name==s.asset {patches.push(SignedDelta{candidate:signed_candidate(s.owner,s.repo,tag,a),pin:signed_pin(tag,a),base_tag:base.clone(),base_sha256:base_hash.clone(),target_sha256:target_hash.clone(),target_size})}
+  } else {fail Error.InvalidMetadata}
+ }
+ for a in full {if a.name==s.asset {return VerifiedManifest{owner:s.owner.clone(),repo:s.repo.clone(),asset:s.asset.clone(),verified_tag:tag.clone(),verified_channel:channel,serial,full_asset:a.clone(),patches:move patches}}}
+ fail Error.NoAsset
+}
+
+/// high_water = highest accepted sequence for this repository and channel, from trusted private persistent application state.
+/// Authenticate exact bytes BEFORE parsing. The signed channel must match the selected channel and SemVer must be newer.
+pub fn verify_signed_manifest(bytes:[u8],signature:[u8],key:TrustedKey,source:Source,current:str,channel:Channel,high_water:u64)->VerifiedManifest needs {ManifestCrypto,Digest} fails {Error} {
+ verify_signature(bytes,signature,key)?
+ parse_authenticated_manifest(bytes,source,current,channel,high_water)?
+}
+
+/// These records are intended for caller-private durable storage. They are intentionally inspectable.
+/// The application must protect the high-water mark from edits and rollback, and persist the catalog before/after replacement.
+@derive(std.Json)
+pub struct VersionRecord {pub tag:str,pub size:u64,pub sha256:str,pub sequence:u64}
+@derive(std.Json)
+pub struct VersionCatalog {pub owner:str,pub repo:str,pub asset:str,pub channel:Channel,pub high_water:u64,pub current:VersionRecord,pub previous:Option<VersionRecord>=.None}
+fn record_ok(r:VersionRecord)->bool {r.size>0&&r.size<=MAX_ASSET&&sha_text(r.sha256)&&(try version(r.tag)).is_ok()}
+fn catalog_ok(c:VersionCatalog)->bool {
+ safe_source(Source{owner:c.owner.clone(),repo:c.repo.clone(),asset:c.asset.clone()}) && record_ok(c.current) && c.current.sequence<=c.high_water && (if c.previous is .Some(p){record_ok(p)&&p.sequence<=c.high_water&&p.sha256!=c.current.sha256}else{true})
+}
+
+/// Start from an independently trusted installed version/pin, not from an unverified file's own hash.
+pub fn initial_catalog(source:Source,channel:Channel,pin:Pin,installed_size:u64,high_water:u64)->VersionCatalog fails {Error} {
+ let c=VersionCatalog{owner:source.owner.clone(),repo:source.repo.clone(),asset:source.asset.clone(),channel,high_water,current:VersionRecord{tag:pin.tag.clone(),size:installed_size,sha256:pin.sha256.clone(),sequence:0}}
+ if pin.name!=source.asset||!valid_pin(pin)||!catalog_ok(c){fail Error.InvalidArgument}
+ c
+}
+fn catalog_matches(bytes:[u8],r:VersionRecord)->bool needs {Digest} fails {Error} {
+ bytes.len()==r.size&&checksum(bytes)?==r.sha256
+}
+
+/// Check current file AND any recorded backup using no-follow bounded reads. Never modifies either.
+pub fn validate_catalog(target:str,catalog:VersionCatalog) needs {std.sys.Fs,Digest} fails {Error} {
+ if !checked_target(target)||!catalog_ok(catalog){fail Error.InvalidArgument}
+ if !catalog_matches(file(target)?,catalog.current)? {fail Error.Integrity}
+ if catalog.previous is .Some(prior){if !catalog_matches(file("${target}.blood-prev")?,prior)?{fail Error.Integrity}}
+}
+fn validate_update(catalog:VersionCatalog,m:VerifiedManifest) fails {Error} {
+ if !catalog_ok(catalog)||m.owner!=catalog.owner||m.repo!=catalog.repo||m.asset!=catalog.asset||m.verified_channel!=catalog.channel||m.serial<=catalog.high_water||!channel_accepts(catalog.channel,m.verified_tag)||!(version(m.verified_tag)?.cmp_precedence(version(catalog.current.tag)?) is .Greater)||m.full_asset.sha256==catalog.current.sha256{fail Error.Rejected}
+}
+
+/// Compute the post-install journal record before replacement. Persist it alongside the old catalog
+/// if you need recovery after interrupted writes; do not make it the current catalog until file verification passes.
+pub fn catalog_after(catalog:VersionCatalog,m:VerifiedManifest)->VersionCatalog fails {Error} {
+ validate_update(catalog,m)?
+ VersionCatalog{owner:catalog.owner.clone(),repo:catalog.repo.clone(),asset:catalog.asset.clone(),channel:catalog.channel,high_water:m.serial,current:VersionRecord{tag:m.verified_tag.clone(),size:m.full_asset.size,sha256:m.full_asset.sha256.clone(),sequence:m.serial},previous:.Some(catalog.current.clone())}
+}
+
+/// Stage only into the explicit sidecar, with exact manifest pin and checked installed catalog.
+pub fn stage_signed(target:str,catalog:VersionCatalog,m:VerifiedManifest,move bytes:Vec<u8>) needs {std.sys.Fs,Digest} fails {Error} {
+ validate_update(catalog,m)?;validate_catalog(target,catalog)?
+ let (c,p)=m.full();stage(target,c,p,move bytes)?
+}
+
+/// Explicit invocation by an opted-in, separate trusted launcher after the application has exited.
+/// No automatic execution or updates. Retains the old verified binary in the existing .blood-prev journal.
+pub fn apply_signed(target:str,catalog:VersionCatalog,m:VerifiedManifest)->VersionCatalog needs {std.sys.Fs,Digest} fails {Error} {
+ let expected=catalog_after(catalog,m)?;validate_catalog(target,catalog)?
+ let (c,p)=m.full();verify(c,p,file("${target}.blood-next")?)?
+ let prior=apply_exact(target,p)?;if prior!=catalog.current.sha256{fail Error.Integrity}
+ validate_catalog(target,expected)?
+ expected
+}
+
+/// Roll back to the catalog's previously verified version; preserve the high-water protection.
+/// Journal cleanup is separate and explicit (clear_backup / clear_staged).
+pub fn rollback_catalog(target:str,catalog:VersionCatalog)->VersionCatalog needs {std.sys.Fs,Digest} fails {Error} {
+ validate_catalog(target,catalog)?;let .Some(p)=catalog.previous else {fail Error.Conflict}
+ rollback(target,catalog.current.sha256,p.sha256)?
+ let restored=VersionCatalog{owner:catalog.owner.clone(),repo:catalog.repo.clone(),asset:catalog.asset.clone(),channel:catalog.channel,high_water:catalog.high_water,current:p.clone(),previous:.None}
+ validate_catalog(target,restored)?;restored
+}
+
+/// After manually removing a verified obsolete backup using clear_backup, retain the installed record and anti-replay mark.
+pub fn forget_cleared_backup(target:str,catalog:VersionCatalog)->VersionCatalog needs {std.sys.Fs,Digest} fails {Error} {
+ if !checked_target(target)||!catalog_ok(catalog)||exists("${target}.blood-prev")?||!catalog_matches(file(target)?,catalog.current)?{fail Error.Conflict}
+ VersionCatalog{owner:catalog.owner.clone(),repo:catalog.repo.clone(),asset:catalog.asset.clone(),channel:catalog.channel,high_water:catalog.high_water,current:catalog.current.clone(),previous:.None}
+}

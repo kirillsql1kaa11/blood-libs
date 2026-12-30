@@ -4,10 +4,10 @@
   <p>Create Word and Excel documents, build desktop interfaces, integrate with Windows and update applications in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
   <p><a href="https://kirillsql1kaa11.github.io/blood-libs/">Documentation (RU)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/en/">Documentation (EN)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/gallery/">UI gallery</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/benchmarks/">Benchmarks</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/changelog/">Changelog</a> · <a href="CONTRIBUTING.md">Contributing · Участие</a> · <a href="CHANGELOG.md">Change log source</a></p>
   <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/v0.2.0/Demo.exe"><img src="https://img.shields.io/badge/Workbench_0.2.0-Windows_x64-e32948?style=for-the-badge" alt="Download Blood Workbench 0.2.0 for Windows x64"></a>
-  <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.4.0/Demo.exe"><img src="https://img.shields.io/badge/UI_showcase-0.4.0-e32948?style=for-the-badge" alt="Download UI showcase 0.4.0 for Windows x64"></a>
+  <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.5.0/Demo.exe"><img src="https://img.shields.io/badge/UI_showcase-0.5.0-e32948?style=for-the-badge" alt="Download UI showcase 0.5.0 for Windows x64"></a>
   <p>
     <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/demo-v0.2.0-24242e" alt="Demo release v0.2.0"></a>
-    <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.4.0"><img src="https://img.shields.io/badge/blood--ui-v0.4.0-e32948" alt="Blood UI v0.4.0"></a>
+    <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.5.0"><img src="https://img.shields.io/badge/blood--ui-v0.5.0-e32948" alt="Blood UI v0.5.0"></a>
     <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="https://img.shields.io/badge/Blood-0.0.25-e32948" alt="Tested with Blood 0.0.25"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-18745b" alt="MIT license"></a>
     <a href="https://github.com/kirillsql1kaa11/blood-libs/actions/workflows/ci.yml"><img src="https://github.com/kirillsql1kaa11/blood-libs/actions/workflows/ci.yml/badge.svg?branch=main" alt="Automated checks"></a>
@@ -16,14 +16,14 @@
 
 | Package | Namespace | Version | What it does |
 | --- | --- | --- | --- |
-| <img src="docs/assets/packages/docx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-docx](blood-docx) | `docx` | 0.3.0 | Rich DOCX documents, tables, media, formatting, templates and Markdown |
+| <img src="docs/assets/packages/docx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-docx](blood-docx) | `docx` | 0.4.0 | Rich DOCX documents, editable charts and shapes, styles and batch templates |
 | <img src="docs/assets/packages/notify.svg" alt="" width="24" height="24" align="absmiddle"> [blood-notify](blood-notify) | `notify` | 0.2.0 | Desktop notification delivery; Windows Toasts, Linux notifications and macOS basics |
-| <img src="docs/assets/packages/ui.svg" alt="" width="24" height="24" align="absmiddle"> [blood-ui](blood-ui) | `bui` | 0.4.0 | Native data grids, editor, docking, forms, variants and motion |
-| <img src="docs/assets/packages/xlsx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-xlsx](blood-xlsx) | `xlsx` | 0.2.0 | Styled Excel workbooks, ranges, charts, PNG and CSV |
+| <img src="docs/assets/packages/ui.svg" alt="" width="24" height="24" align="absmiddle"> [blood-ui](blood-ui) | `bui` | 0.5.0 | Native rich text, charts, multiple windows, forms, variants and motion |
+| <img src="docs/assets/packages/xlsx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-xlsx](blood-xlsx) | `xlsx` | 0.3.0 | Styled Excel workbooks, conditional formats, pivots, validation and protection |
 | <img src="docs/assets/packages/tray.svg" alt="" width="24" height="24" align="absmiddle"> [blood-tray](blood-tray) | `tray` | 0.1.0 | Native Windows notification-area icons and popup menus |
 | <img src="docs/assets/packages/clipboard.svg" alt="" width="24" height="24" align="absmiddle"> [blood-clipboard](blood-clipboard) | `clipboard` | 0.1.0 | Windows clipboard text, image and file-list formats |
 | <img src="docs/assets/packages/gamepad.svg" alt="" width="24" height="24" align="absmiddle"> [blood-gamepad](blood-gamepad) | `gamepad` | 0.1.0 | Xbox controller input and vibration via XInput |
-| <img src="docs/assets/packages/updater.svg" alt="" width="24" height="24" align="absmiddle"> [blood-updater](blood-updater) | `updater` | 0.1.0 | GitHub Releases update checking, verification, staging and recovery |
+| <img src="docs/assets/packages/updater.svg" alt="" width="24" height="24" align="absmiddle"> [blood-updater](blood-updater) | `updater` | 0.2.0 | Signed release manifests, channels, resumable downloads, deltas and recovery |
 | <img src="docs/assets/packages/sysinfo.svg" alt="" width="24" height="24" align="absmiddle"> [blood-sysinfo](blood-sysinfo) | `sysinfo` | 0.1.0 | CPU utilization, memory, filesystem capacity and power |
 | <img src="docs/assets/packages/shortcut.svg" alt="" width="24" height="24" align="absmiddle"> [blood-shortcut](blood-shortcut) | `shortcut` | 0.1.0 | Create and read .lnk shortcuts without running the target. |
 | <img src="docs/assets/packages/capture.svg" alt="" width="24" height="24" align="absmiddle"> [blood-capture](blood-capture) | `capture` | 0.1.0 | One user-confirmed shot of the caller’s own visible Windows window, with a portable PNG encoder. |
@@ -31,6 +31,15 @@
 | <img src="docs/assets/packages/display.svg" alt="" width="24" height="24" align="absmiddle"> [blood-display](blood-display) | `display` | 0.1.0 | Read Windows monitor resolution, work areas, orientation and UI scale. |
 | <img src="docs/assets/packages/gdi.svg" alt="" width="24" height="24" align="absmiddle"> [blood-gdi](blood-gdi) | `gdi` | 0.1.0 | Render lines, shapes and text to an owned offscreen RGBA bitmap using Windows GDI. |
 | <img src="docs/assets/packages/geoip.svg" alt="" width="24" height="24" align="absmiddle"> [blood-geoip](blood-geoip) | `geoip` | 0.1.0 | Look up a provided public IP in caller-supplied MMDB data, offline. |
+
+## Latest package updates
+
+- **Blood UI 0.5.0:** native rich text editing, charts, multi-window support, distinct visual variants and an updater panel. See the [interactive gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/).
+- **Blood DOCX 0.4.0:** editable Word charts and drawing shapes, paragraph styles, and batch template generation.
+- **Blood XLSX 0.3.0:** conditional formatting, native PivotTables, cell validation and editing protection (not encryption).
+- **Blood Updater 0.2.0:** signed release manifests and trusted caller-provisioned keys, release channels, paused/resumed range downloads, verified differential updates and version recovery.
+
+Each package retains its own version and release tag. The original Workbench 0.2.0 demo remains available below.
 
 ## Blood Workbench · Demo 0.2.0
 
@@ -44,15 +53,15 @@ The new native demo brings all fifteen libraries together: create actual Word an
 
 Run from a writable folder on Windows x64 with Direct3D 12; no Blood installation is required. The original [v0.1.0 sample](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.1.0) and its [screenshots](assets/dark.jpg) remain available for comparison. The previous UI showcase is still distributed under the UI package release.
 
-## Native UI showcase
+## Native UI showcase 0.5.0
 
-[Download the prebuilt UI 0.4.0 Demo.exe](https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.4.0/Demo.exe) for Windows x64. Open PowerShell in its folder and run:
+[Download the prebuilt UI 0.5.0 Demo.exe](https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.5.0/Demo.exe) for Windows x64. Open PowerShell in its folder and run:
 
 ```powershell
 .\Demo.exe --showcase
 ```
 
-Try the native form, navigation, drag-and-drop, loaders and material effects. The 0.4.0 showcase also includes an Advanced catalog, Ctrl/Cmd+K palette and the Workbench with editable records and native code editing. Without `--showcase`, this executable opens the classic sample. [Release notes](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.4.0) · [Interactive web gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/)
+Try the native rich text editor, editable charts, four visual looks and the independent inspector window. The standard Workbench opens without arguments. The earlier [UI 0.4.0 showcase](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.4.0) remains available, including advanced tables, forms and docking. [Release notes](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.5.0) · [Interactive web gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/)
 
 ## Mini-apps / Мини-приложения
 
@@ -142,13 +151,13 @@ Dep {
     name: "docx"
     source: .Git {
         url: "https://github.com/kirillsql1kaa11/blood-libs.git"
-        tag: "blood-docx-v0.3.0"
+        tag: "blood-docx-v0.4.0"
         path: "blood-docx"
     }
 }
 ```
 
-For Windows integration packages use the namespace and path in the table, with `allow_ffi: true`. For Notify 0.2.0, grant `caps: [.Process]`. For Shortcut, grant `caps: [.Fs]` and `allow_ffi: true`. For Updater, grant `caps: [.Fs,.Process]` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.4.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). Application APIs are written in Blood. Native platform integrations and the official UI backend require FFI; system appearance detection uses small host-native sources.
+For Windows integration packages use the namespace and path in the table, with `allow_ffi: true`. For Notify 0.2.0, grant `caps: [.Process]`. For Shortcut, grant `caps: [.Fs]` and `allow_ffi: true`. For Updater, grant `caps: [.Fs,.Process]` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.5.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). Application APIs are written in Blood. Native platform integrations and the official UI backend require FFI; system appearance detection uses small host-native sources.
 
 ## Build and test
 

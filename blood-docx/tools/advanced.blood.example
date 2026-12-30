@@ -1,0 +1,35 @@
+namespace docxprobe
+fn advanced_template()->Vec<u8> fails { docx.Error } {
+ let d = docx.Document.new()?
+ d.define_style(docx.ParagraphStyle { id:"ReportTitle",name:"Report title",heading_level:1,after:180,align:.Center,character:docx.RunStyle { bold:true,font:"Arial",half_points:42,color:"B32240" } })?
+ d.define_style(docx.ParagraphStyle { id:"ReportBody",name:"Report body",before:80,after:120,line:280,character:docx.RunStyle { font:"Arial",half_points:24,color:"304050" } })?
+ d.styled_paragraph("ReportTitle",[docx.Run { text:"Quarterly review - {{Name}}" }])?
+ d.styled_paragraph("ReportBody",[docx.Run { text:"Reporting date: {{Date}}" }])?
+ d.chart(docx.ChartSpec { title:"Sales overview",categories:["North","South","East"],series:[
+  docx.ChartSeries { name:"2026",values:[11.0,12.0,13.0] },
+  docx.ChartSeries { name:"2027",values:[14.0,15.0,16.0] }
+ ] })?
+ d.shape(docx.ShapeSpec { kind:.RoundedRectangle,width_px:160,height_px:50,fill_rgb:"B32240",stroke_rgb:"304050",description:"Editable red rectangle" })?
+ d.page_break()
+ d.styled_paragraph("ReportTitle",[docx.Run { text:"Charts and shapes" }])?
+ d.chart(docx.ChartSpec { kind:.Line,title:"Trend",width_px:360,height_px:180,categories:["Jan","Feb","Mar"],series:[docx.ChartSeries { name:"Change",values:[-2.0,5.0,7.0] }] })?
+ d.chart(docx.ChartSpec { kind:.Pie,title:"Allocation",width_px:360,height_px:180,categories:["A","B","C"],series:[docx.ChartSeries { name:"Share",values:[20.0,30.0,50.0] }] })?
+ d.shape(docx.ShapeSpec { kind:.Ellipse,width_px:80,height_px:45,fill_rgb:"279C6A",description:"Editable green ellipse" })?
+ d.bytes()?
+}
+fn save(path:str,data:[u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+ let fd = std.sys.Fs.open(path,.CreateNew)?
+ let result = try std.sys.Fs.write_all(fd,data)
+ std.sys.Fs.close(move fd)?
+ match move result { .Ok(_) => (), .Err(e) => fail move e }
+}
+pub fn main()->u8 {
+ provide { std.sys.SystemFs } {
+  let src = advanced_template() ?? return 1
+  let files = docx.generate_rows(src,["Name","Date"],[docx.TemplateRow { cells:["Ada","2027-01-03"] },docx.TemplateRow { cells:["Юлия","2027-02-01"] }]) ?? return 2
+  if files.len()!=2 { return 3 }
+  save("advanced.docx",files[0]) ?? return 4
+  save("second.docx",files[1]) ?? return 5
+  return 0
+ }
+}

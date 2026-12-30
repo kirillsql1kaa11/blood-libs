@@ -1,0 +1,175 @@
+namespace updater
+
+pub const MAX_CHUNK:u64 = 1048576
+priv const RANGE_OVERHEAD:u64 = 65536
+priv const EMPTY_SHA:str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+@derive(Copy,Eq,Show)
+pub enum DownloadState {Downloading,Paused,Ready}
+@derive(Copy,Eq,Show)
+pub struct DownloadProgress {pub received:u64,pub total:u64,pub state:DownloadState}
+pub struct ResumeDownload {
+    priv candidate:Candidate, priv pin:Pin, priv bytes:Vec<u8>=[],
+    priv paused:bool=false, priv verified:bool=false
+}
+pub struct ResumeCheckpoint {
+    pub tag:str,pub name:str,pub total:u64,pub target_sha256:str,
+    pub prefix_sha256:str,pub bytes:Vec<u8>
+}
+
+priv fn bound_candidate(c:Candidate,p:Pin)->bool {
+    valid_pin(p) && c.tag==p.tag && c.name==p.name && c.size>0 && c.size<=MAX_ASSET
+}
+pub fn begin_resume(c:Candidate,p:Pin)->ResumeDownload fails {Error} {
+    if !bound_candidate(c,p) {fail Error.Integrity}
+    ResumeDownload{candidate:c.clone(),pin:p.clone()}
+}
+pub fn resume_progress(s:ResumeDownload)->DownloadProgress {
+    DownloadProgress{received:s.bytes.len(),total:s.candidate.size,
+        state:if s.verified {.Ready} else if s.paused {.Paused} else {.Downloading}}
+}
+pub fn resume_pause(mut s:ResumeDownload) {s.paused=true}
+pub fn resume_continue(mut s:ResumeDownload) {s.paused=false}
+priv fn prefix_sha(bytes:[u8])->str needs {Digest} fails {Error} {
+    if bytes.len()==0 {EMPTY_SHA} else {checksum(bytes)?}
+}
+/// Checkpoints are opaque partial data, never an installable asset. Persist only
+/// in an application-controlled directory; the trusted pin is supplied again independently.
+pub fn resume_checkpoint(s:ResumeDownload)->ResumeCheckpoint needs {Digest} fails {Error} {
+    ResumeCheckpoint{tag:s.candidate.tag.clone(),name:s.candidate.name.clone(),
+        total:s.candidate.size,target_sha256:s.pin.sha256.clone(),
+        prefix_sha256:prefix_sha(s.bytes)?,bytes:s.bytes.clone()}
+}
+pub fn resume_restore(c:Candidate,p:Pin,move cp:ResumeCheckpoint)->ResumeDownload needs {Digest} fails {Error} {
+    if !bound_candidate(c,p) || cp.tag!=p.tag || cp.name!=p.name ||
+       cp.total!=c.size || cp.target_sha256!=p.sha256 || cp.bytes.len()>c.size ||
+       prefix_sha(cp.bytes)? != cp.prefix_sha256 {fail Error.Integrity}
+    let done=cp.bytes.len()==c.size
+    if done {verify(c,p,cp.bytes)?}
+    ResumeDownload{candidate:c.clone(),pin:p.clone(),bytes:move cp.bytes,paused:true,verified:done}
+}
+
+/// The sole place that can append a chunk. A bad final digest never leaves a Ready
+/// state and clears the corrupt partial payload, so retry must start at byte zero.
+priv fn append_range(mut s:ResumeDownload,move data:Vec<u8>,start:u64,want:u64) needs {Digest} fails {Error} {
+    if s.paused || s.verified || want==0 || want>MAX_CHUNK || start!=s.bytes.len() ||
+       want>s.candidate.size-start || data.len()!=want {fail Error.Transport}
+    s.bytes.push_bytes(data.view_of())
+    if s.bytes.len()==s.candidate.size {
+        if (try verify(s.candidate,s.pin,s.bytes)).is_err() {
+            s.bytes=[];s.verified=false;s.paused=true
+            fail Error.Integrity
+        }
+        s.verified=true
+    }
+}
+pub fn resume_finish(move s:ResumeDownload)->Vec<u8> needs {Digest} fails {Error} {
+    if !s.verified {fail Error.Conflict}
+    verify(s.candidate,s.pin,s.bytes)?
+    move s.bytes
+}
+
+/// curl is fixed by platform exactly as the original transport; no shell, user
+/// config, inherited proxy environment, credentials, or automatic redirects.
+priv fn range_command(url:str,start:u64,amount:u64)->std.sys.Command fails {Error} {
+    if amount==0 || amount>MAX_CHUNK || start>=MAX_ASSET || amount>MAX_ASSET-start {fail Error.InvalidArgument}
+    let win=std.os.target() is .Windows
+    if std.os.target() is .Wasm {fail Error.Platform}
+    let exe=if win {"C:\\Windows\\System32\\curl.exe"} else {"/usr/bin/curl"}
+    let cmd=std.sys.command(exe)
+    cmd.args=["--disable","--globoff","--proto","=https","--proto-redir","=https","--tlsv1.2",
+        "--silent","--show-error","--connect-timeout","10","--max-time","60",
+        "--max-filesize","$amount","--include","--header","Accept-Encoding: identity",
+        "--range","$start-${start+amount-1}","--user-agent","Blood-Updater/0.2.0",
+        "--write-out","\n%{http_code}\n%{redirect_url}","--url",url.clone()]
+    cmd.cwd=if win {"C:\\Windows\\System32"} else {"/"}
+    cmd.env=if win {.Some(["SystemRoot=C:\\Windows","WINDIR=C:\\Windows"])} else {.Some(Vec.new())}
+    cmd.timeout_ns=65000000000
+    cmd
+}
+priv fn range_run(cmd:std.sys.Command,amount:u64)->Reply needs {std.sys.Process} fails {Error} {
+    let out=std.sys.run_bytes(cmd,amount+RANGE_OVERHEAD+8200) ?? fail Error.Transport
+    if out.truncated || out.timed_out || out.spawn is .Some || !(out.status==std.sys.Exit.Code{code:0}) {fail Error.Transport}
+    reply(move out.stdout,amount+RANGE_OVERHEAD)?
+}
+priv fn request_range(url:str,start:u64,amount:u64)->Reply needs {std.sys.Process} fails {Error} {
+    range_run(range_command(url,start,amount)?,amount)?
+}
+/// Accept a single 206 (HTTP/1.1, HTTP/2 or HTTP/3), identity coding, and
+/// exactly the requested Content-Range with no duplicates, folding or trailing data.
+/// The body can contain arbitrary byte values, including CRLF and status-like text.
+priv fn validated_range(move r:Reply,start:u64,amount:u64,total:u64)->Vec<u8> fails {Error} {
+    if r.status!="206" || r.location!="" || total==0 || total>MAX_ASSET || amount==0 ||
+       amount>MAX_CHUNK || start>=total || amount>total-start {fail Error.Transport}
+    let b=r.body.view_of()
+    let max=std.num.min<u64>(b.len(),RANGE_OVERHEAD)
+    let split=0u64
+    for i in 0..max.saturating_sub(3) {
+        if b[i]==13 && b[i+1]==10 && b[i+2]==13 && b[i+3]==10 {split=i+4;break}
+    }
+    if split==0 || b.len()-split!=amount {fail Error.Transport}
+    let header=std.text.from_utf8_slice(b[0..split-2]) ?? fail Error.Transport
+    let range_seen=false
+    let encoding_seen=false
+    let length_seen=false
+    let first=true
+    let expected="bytes $start-${start+amount-1}/$total"
+    for line in header.split("\r\n") {
+        if first {
+            first=false
+            if !(line.starts_with("HTTP/1.1 206 ") || line=="HTTP/1.1 206" || line=="HTTP/2 206" || line=="HTTP/3 206" ||
+                 line.starts_with("HTTP/2 206 ") || line.starts_with("HTTP/3 206 ")) {fail Error.Transport}
+            continue
+        }
+        if line=="" {continue}
+        if line.starts_with(" ") || line.starts_with("\t") {fail Error.Transport}
+        let colon=0u64
+        while colon<line.len() && line.byte(colon)!=58 {colon+=1}
+        if colon==0 || colon>=line.len() {fail Error.Transport}
+        // A space or control in a field-name is invalid, not a way to hide
+        // a second Content-Range from the duplicate-header check.
+        for i in 0..colon {
+            let code=line.byte(i)
+            if !alnum(code) && code!=45 && code!=95 && code!=46 && code!=33 &&
+               code!=35 && code!=36 && code!=37 && code!=38 && code!=39 &&
+               code!=42 && code!=43 && code!=94 && code!=96 && code!=124 && code!=126 {fail Error.Transport}
+        }
+        let name=std.text.lower(std.text.from_utf8_slice(std.bytes.of_str(line)[0..colon]) ?? fail Error.Transport)
+        let value=(std.text.from_utf8_slice(std.bytes.of_str(line)[colon+1..line.len()]) ?? fail Error.Transport).trim()
+        if name=="content-range" {
+            if range_seen || value!=expected {fail Error.Transport}
+            range_seen=true
+        } else if name=="content-length" {
+            if length_seen || value!="$amount" {fail Error.Transport}
+            length_seen=true
+        } else if name=="content-encoding" {
+            if encoding_seen || std.text.lower(value)!="identity" {fail Error.Transport}
+            encoding_seen=true
+        }
+    }
+    if !range_seen {fail Error.Transport}
+    let data=Vec.with_capacity_u8(amount)
+    data.push_bytes(b[split..b.len()])
+    move data
+}
+priv fn remote_range(c:Candidate,start:u64,amount:u64)->Vec<u8> needs {std.sys.Process} fails {Error} {
+    // Candidate construction is restricted to this namespace; do not expose an arbitrary URL.
+    let first=request_range(c.download,start,amount)?
+    if first.status=="206" {return validated_range(move first,start,amount,c.size)?}
+    if !(first.status=="301" || first.status=="302" || first.status=="303" || first.status=="307" || first.status=="308") ||
+       !allowed_cdn(first.location) {fail Error.Transport}
+    let last=request_range(first.location,start,amount)?
+    validated_range(move last,start,amount,c.size)?
+}
+/// One synchronous bounded request at a time; call again only when the app
+/// wants another chunk. Pause/cancel does not start a request or read a file.
+/// A current in-flight request ends before the caller can pause (max 65 s).
+pub fn resume_step(mut s:ResumeDownload,chunk_size:u64)->DownloadProgress needs {std.sys.Process,Digest} fails {Error} {
+    if chunk_size==0 || chunk_size>MAX_CHUNK {fail Error.InvalidArgument}
+    if s.paused || s.verified {return resume_progress(s)}
+    let start=s.bytes.len()
+    let amount=std.num.min(chunk_size,s.candidate.size-start)
+    let data=remote_range(s.candidate,start,amount)?
+    append_range(mut s,move data,start,amount)?
+    resume_progress(s)
+}

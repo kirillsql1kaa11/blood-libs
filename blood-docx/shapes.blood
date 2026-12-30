@@ -1,0 +1,45 @@
+namespace docx
+
+pub enum ShapeKind { Rectangle, RoundedRectangle, Ellipse, Line }
+pub struct ShapeSpec {
+ pub kind:ShapeKind = .Rectangle,
+ pub width_px:u64 = 120, pub height_px:u64 = 80,
+ pub fill_rgb:str = "DCE6EE", pub stroke_rgb:str = "B32240",
+ pub stroke_eighth_pt:u64 = 8, pub description:str = ""
+}
+const WPS_NS:str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+const SHAPE_BASE:str = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml"><mc:Choice Requires="wps"><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="@X@" cy="@Y@"/><wp:docPr id="@N@" name="Shape @N@"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="@X@" cy="@Y@"/></a:xfrm><a:prstGeom prst="@K@"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:pict/></mc:Fallback></mc:AlternateContent>"#
+fn points(px:u64)->str { "${finite_decimal(px.to_f64()*0.75)}pt" }
+/// Modern Word native editable vector shape, with an editable VML vector
+/// compatibility representation. Neither path uses a bitmap.
+pub fn Document.shape(mut d:Document,spec:ShapeSpec) fails { Error } {
+ if spec.width_px < 1 || spec.height_px < 1 || spec.width_px > 4096 || spec.height_px > 4096 ||
+   (spec.fill_rgb != "" && !six_hex(spec.fill_rgb)) || (spec.stroke_rgb != "" && !six_hex(spec.stroke_rgb)) ||
+   spec.stroke_eighth_pt < 1 || spec.stroke_eighth_pt > 96 || !xml_chars(spec.description,512) { fail Error.InvalidArgument }
+ if spec.kind is .Line && spec.stroke_rgb == "" { fail Error.InvalidArgument }
+ if spec.fill_rgb == "" && spec.stroke_rgb == "" { fail Error.InvalidArgument }
+ let fill = if spec.kind is .Line { "" } else { spec.fill_rgb.clone() }
+ let kind = match spec.kind { .Rectangle => "rect", .RoundedRectangle => "roundRect", .Ellipse => "ellipse", .Line => "line" }
+ let id = next_drawing(d.tree)
+ let raw = SHAPE_BASE.replace("@X@","${spec.width_px*9525}").replace("@Y@","${spec.height_px*9525}").replace("@N@","$id").replace("@K@",kind)
+ let t = Tree {}; if !parse(raw,mut t) { fail Error.InvalidXml }
+ let ac = child(1,"mc:AlternateContent",t); let drawing = child(child(ac,"mc:Choice",t),"w:drawing",t)
+ let inline = child(drawing,"wp:inline",t); attribute(child(inline,"wp:docPr",t),"descr",spec.description,mut t)
+ let graphic = child(child(inline,"a:graphic",t),"a:graphicData",t)
+ let sp = child(child(graphic,"wps:wsp",t),"wps:spPr",t)
+ if fill == "" { let no = element(sp,"a:noFill",mut t) } else { fill_color(sp,fill,mut t) }
+ let line = element(sp,"a:ln",mut t); attribute(line,"w","${spec.stroke_eighth_pt*12700/8}",mut t)
+ if spec.stroke_rgb == "" { let no = element(line,"a:noFill",mut t) } else { fill_color(line,spec.stroke_rgb,mut t) }
+ let v = element(child(child(ac,"mc:Fallback",t),"w:pict",t),match spec.kind {
+  .Rectangle => "v:rect", .RoundedRectangle => "v:roundrect", .Ellipse => "v:oval", .Line => "v:line"
+ },mut t)
+ attribute(v,"id","BloodShape$id",mut t)
+ attribute(v,"style","width:${points(spec.width_px)};height:${points(spec.height_px)}",mut t)
+ if spec.kind is .Line { attribute(v,"from","0pt,0pt",mut t); attribute(v,"to","${points(spec.width_px)},${points(spec.height_px)}",mut t) }
+ if fill == "" { attribute(v,"filled","f",mut t) } else { attribute(v,"filled","t",mut t); attribute(v,"fillcolor","#$fill",mut t) }
+ if spec.stroke_rgb == "" { attribute(v,"stroked","f",mut t) } else {
+  attribute(v,"stroked","t",mut t); attribute(v,"strokecolor","#${spec.stroke_rgb}",mut t)
+  attribute(v,"strokeweight","${finite_decimal(spec.stroke_eighth_pt.to_f64()/8.0)}pt",mut t)
+ }
+ let p = block(mut d,"w:p"); let r = element(p,"w:r",mut d.tree); let n = clone_tree(ac,t,r,mut d.tree)
+}

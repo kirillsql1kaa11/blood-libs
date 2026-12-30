@@ -1,0 +1,131 @@
+namespace bui
+
+@derive(Copy,Eq,Show)
+pub enum UpdaterChannel {Stable,Beta,Nightly}
+@derive(Copy,Eq,Show)
+pub enum UpdaterStatus {Idle,Checking,Available,Downloading,Paused,Ready,Applying,Current,Failed}
+@derive(Copy,Eq,Show)
+pub enum UpdaterAction {Check,SelectChannel(UpdaterChannel),Download,Pause,Resume,ConfirmApply,ApplyNow,Cancel}
+pub struct UpdaterPanelState {
+    pub title:str="Application updates",pub current:str="",pub available:str="",pub detail:str="",
+    pub channel:UpdaterChannel=.Stable,pub status:UpdaterStatus=.Idle,
+    pub received:u64=0,pub total:u64=0,pub verified:bool=false,pub confirm_apply:bool=false
+}
+
+priv fn updater_busy(status:UpdaterStatus)->bool {
+    status is .Checking || status is .Downloading || status is .Paused ||
+    status is .Ready || status is .Applying
+}
+pub fn updater_ready(s:UpdaterPanelState)->bool {
+    s.status is .Ready && s.verified && s.total>0 && s.received==s.total && s.available!=""
+}
+pub fn updater_fraction(s:UpdaterPanelState)->f32 {
+    if s.total==0 {0.0} else {std.num.min(s.received,s.total).to_f32()/s.total.to_f32()}
+}
+/// Confirmation is distinct from the first Apply request. Report Ready only after
+/// the actual Updater has validated the full signed target and staged its bytes.
+pub fn updater_action_allowed(s:UpdaterPanelState,a:UpdaterAction)->bool {
+    match a {
+        .Check=>s.status is .Idle || s.status is .Current || s.status is .Failed
+        .SelectChannel(c)=>!updater_busy(s.status) && c!=s.channel
+        .Download=>s.status is .Available && s.available!=""
+        .Pause=>s.status is .Downloading
+        .Resume=>s.status is .Paused
+        .ConfirmApply=>updater_ready(s) && !s.confirm_apply
+        .ApplyNow=>updater_ready(s) && s.confirm_apply
+        .Cancel=>s.status is .Checking || s.status is .Available || s.status is .Downloading ||
+             s.status is .Paused || s.status is .Ready
+    }
+}
+/// Optional local transition helper. Call only when your owning application
+/// accepts the event; network, persistence, signature verification, process exit
+/// and installation remain external effects. Never marks unverified data Ready.
+pub fn updater_transition(mut s:UpdaterPanelState,a:UpdaterAction)->bool {
+    if !updater_action_allowed(s,a) {return false}
+    match a {
+        .Check=>{s.status=.Checking;s.detail="";s.available="";s.verified=false;s.received=0;s.total=0;s.confirm_apply=false}
+        .SelectChannel(c)=>{
+            s.channel=c;s.status=.Idle;s.available="";s.detail="";s.received=0;s.total=0;s.verified=false;s.confirm_apply=false
+        }
+        .Download=>{s.status=.Downloading;s.received=0;s.verified=false;s.confirm_apply=false}
+        .Pause=>s.status=.Paused
+        .Resume=>s.status=.Downloading
+        .ConfirmApply=>s.confirm_apply=true
+        .ApplyNow=>{s.confirm_apply=false;s.status=.Applying}
+        .Cancel=>{
+            if s.confirm_apply {s.confirm_apply=false}
+            else {s.status=.Idle;s.received=0;s.total=0;s.available="";s.detail="";s.verified=false;s.confirm_apply=false}
+        }
+    }
+    true
+}
+priv fn updater_status_label(s:UpdaterPanelState)->str {
+    match s.status {
+        .Idle=>"Check for an update when you are ready."
+        .Checking=>"Checking signed release metadata…"
+        .Available=>"An update is available."
+        .Downloading=>"Downloading and verifying…"
+        .Paused=>"Download paused."
+        .Ready=>if updater_ready(s) {"Verified update ready."} else {"Waiting for complete verification."}
+        .Applying=>"Waiting for the application's update procedure…"
+        .Current=>"Already up to date."
+        .Failed=>"Update failed. Review the details or try checking again."
+    }
+}
+priv fn updater_button<Msg>(mut v:ui.View<Msg>,key:str,label:str,s:UpdaterPanelState,a:UpdaterAction,primary:bool,theme:ui.tokens.Theme,send:|UpdaterAction|->Msg) {
+    ui.kit.button(mut v,key,label,ui.kit.ButtonStyle{kind:if primary {.Primary} else {.Secondary},size:.Sm,disabled:!updater_action_allowed(s,a)},theme,send(a))
+}
+/// Native updater status/controls. Draw never checks the network, downloads a
+/// byte, reads the filesystem or applies an update. Every command is a UI event.
+pub fn updater_panel<Msg>(mut v:ui.View<Msg>,key:str,s:UpdaterPanelState,dark:bool,send:|UpdaterAction|->Msg) {
+    let theme:ui.tokens.Theme=if dark {.Dark} else {.Light}
+    let t=if dark {ui.Theme.dark()} else {ui.Theme.light()}
+    let surface=v.style(ui.Style{bg:.Some(t.surface),border:.Some(t.border),border_w:1.0,
+        radius:10.0,pad:ui.Insets.all(12.0)})
+    let ink=v.style(ui.Style{color:.Some(t.text)})
+    let quiet=v.style(ui.Style{color:.Some(t.muted)})
+    let host=v.open_col(key,ui.Box{w:.Fill,h:.Hug,gap:8.0,style:surface})
+    v.text("title",s.title,v.style(ui.Style{color:.Some(t.text),font:ui.Font.sized(18.0,ui.FACE_SEMIBOLD)}))
+    v.describe_heading()
+    v.text("version","Installed: ${if s.current=="" {"unknown"} else {s.current}}   Available: ${if s.available=="" {"—"} else {s.available}}",quiet)
+    let choices=v.open_row("channels",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    let kinds=[UpdaterChannel.Stable,.Beta,.Nightly]
+    let labels=["Stable","Beta","Nightly"]
+    for i in 0u64..3u64 {
+        let c=kinds[i]
+        let ch=v.open_col_ix(i,ui.Box{w:.Hug,h:.Hug})
+        let enabled=!updater_busy(s.status) && c!=s.channel
+        ui.kit.button(mut v,"channel",labels[i],ui.kit.ButtonStyle{kind:if c==s.channel {.Primary} else {.Ghost},size:.Sm,disabled:!enabled},theme,send(.SelectChannel(c)))
+        v.describe(if c==s.channel {ui.SELECTABLE|ui.SELECTED} else {ui.SELECTABLE},labels[i])
+        v.end(move ch)
+    }
+    v.end(move choices)
+    v.text_box("status",updater_status_label(s),.Fill,.Hug,ink)
+    if s.status is .Downloading || s.status is .Paused || s.status is .Ready || s.status is .Applying {
+        if s.total>0 {
+            let frac=updater_fraction(s)
+            let width=std.num.clamp<f32>(v.width()-30.0,32.0,480.0)
+            progress(mut v,"progress",frac,width,dark)
+            v.text("bytes","${std.num.min(s.received,s.total)} / ${s.total} bytes · ${(frac*100.0).to_u32()}%",quiet)
+        } else {v.text("bytes","Size not yet known.",quiet)}
+    }
+    if s.detail!="" {v.text_box("detail",s.detail,.Fill,.Hug,quiet)}
+    if updater_ready(s) && s.confirm_apply {
+        v.text_box("confirm","Apply this verified update after closing the application? The launcher must check the trusted metadata again.",.Fill,.Hug,ink)
+    }
+    let buttons=v.open_row("actions",ui.Box{w:.Fill,h:.Hug,gap:5.0})
+    match s.status {
+        .Idle | .Current | .Failed => updater_button(mut v,"check","Check",s,.Check,true,theme,send)
+        .Available => updater_button(mut v,"download","Download",s,.Download,true,theme,send)
+        .Downloading => updater_button(mut v,"pause","Pause",s,.Pause,true,theme,send)
+        .Paused => updater_button(mut v,"resume","Resume",s,.Resume,true,theme,send)
+        .Ready => {
+            if s.confirm_apply {updater_button(mut v,"apply-now","Confirm apply",s,.ApplyNow,true,theme,send)}
+            else {updater_button(mut v,"apply","Review and apply",s,.ConfirmApply,true,theme,send)}
+        }
+        _=>()
+    }
+    if updater_action_allowed(s,.Cancel) {updater_button(mut v,"cancel","Cancel",s,.Cancel,false,theme,send)}
+    v.end(move buttons)
+    v.end(move host)
+}

@@ -1,0 +1,131 @@
+namespace bui.next_components_tests
+
+test "bui next rich formatting uses UTF8 boundaries and text + format undo/redo" {
+    let r=bui.RichText.new("Aé🧪\nB")
+    r.apply(.Edit(.Select(ui.doc.Selection {anchor:1,caret:4})))
+    r.apply(.Toggle(.Bold));r.apply(.Toggle(.Italic))
+    let runs=r.spans()
+    assert runs.len()==3 && runs[1]==bui.RichSpan {start:1,end:4,style:bui.RichStyle {bold:true,italic:true}}
+    r.apply(.Edit(.Insert("Ω")))
+    assert r.text()=="AΩ🧪\nB"
+    let runs2=r.spans()
+    assert runs2[1]==bui.RichSpan {start:1,end:3,style:bui.RichStyle {bold:true,italic:true}}
+    r.apply(.Edit(.Undo));assert r.text()=="Aé🧪\nB" && r.spans()[1].style.italic
+    r.apply(.Edit(.Undo));assert r.spans()[1].style.bold && !r.spans()[1].style.italic
+    r.apply(.Edit(.Redo));assert r.spans()[1].style.italic
+    r.apply(.Edit(.Redo));assert r.text()=="AΩ🧪\nB"
+    r.apply(.Edit(.All));r.apply(.Toggle(.Underline))
+    assert r.active(.Underline) && !r.active(.Bold)
+    r.apply(.Edit(.Delete {unit:.Grapheme,right:false}));assert r.text()==""
+    r.apply(.Edit(.Undo));assert r.text()=="AΩ🧪\nB" && r.active(.Underline)
+    r.apply(.Edit(.Select(ui.doc.Selection {anchor:0,caret:0})));r.apply(.Toggle(.Bold))
+    r.apply(.Edit(.Insert("X")));assert r.spans()[0].style.bold && r.spans()[0].end==1
+}
+priv enum Msg {Rich(bui.RichAction),Chart(bui.ChartAction),Inc,Quit}
+priv struct App {rich:bui.RichText,chart:bui.ChartState}
+priv fn init() -> App {
+    App {rich:bui.RichText.new("Native text"),chart:bui.ChartState.new(.Line,["A","B","C"],[3.0f32,-2.0,5.0])}
+}
+priv fn rich_draw(s:App,mut v:ui.View<Msg>) {
+    let g=v.open_col("root",ui.Box.fill())
+    bui.rich_text_editor(mut v,"rich",s.rich,true,|move a|Msg.Rich(move a))
+    v.end(move g)
+}
+priv fn chart_draw(s:App,mut v:ui.View<Msg>) {
+    let g=v.open_col("root",ui.Box.fill())
+    bui.editable_chart(mut v,"chart",s.chart,true,|move a|Msg.Chart(move a))
+    v.end(move g)
+}
+priv fn on(mut s:App,move m:Msg,move cmd:ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move m {
+        .Rich(a)=> {
+            if a is .Toggle(_) {cmd.focus(bui.rich_input_id(ui.key("root"),"rich"))}
+            s.rich.apply(move a)
+        }
+        .Chart(a)=>s.chart.apply(move a)
+        _=>()
+    }
+    move cmd
+}
+test "bui next rich native scene selection toolbar and Unicode input render underline spans" {
+    let s=init();let w=ui.Scene.open<Msg>(731,500.0,740.0);w.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    let root=ui.key("root").child("rich");let box=root.child("editor")
+    let _=w.step_with(s,mut sh,ui.OutlineText {},rich_draw)
+    let .Some(r)=w.rect_of(box) else {assert false;return}
+    w.input_with(mut s,.Down {x:r.x+1.0,y:r.y+2.0},rich_draw,on)
+    w.input_with(mut s,.Up {x:r.x+1.0,y:r.y+2.0},rich_draw,on)
+    w.input_with(mut s,.Key {key:.Right,mods:ui.Mods {shift:true}},rich_draw,on)
+    assert s.rich.selection()==ui.doc.Selection {anchor:0,caret:1}
+    w.input_with(mut s,.Activate {id:root.child("format").index(2).child("toggle")},rich_draw,on)
+    assert s.rich.active(.Underline)
+    let _=w.step_with(s,mut sh,ui.OutlineText {},rich_draw)
+    assert w.rect_of(box.index(0).child("span0").child("underline")) is .Some(_)
+    w.input_with(mut s,.Key {key:.Right},rich_draw,on)
+    w.input_with(mut s,.Key {key:.Char {ch:'b'},mods:ui.Mods {cmd:true}},rich_draw,on)
+    w.input_with(mut s,.Commit {text:"Ж"},rich_draw,on)
+    assert s.rich.text()=="NЖative text"
+    assert s.rich.spans()[1].style.bold
+    w.input_with(mut s,.Key {key:.Char {ch:'z'},mods:ui.Mods {cmd:true}},rich_draw,on)
+    assert s.rich.text()=="Native text"
+}
+test "bui next chart edits only selected finite values and preserves negative observations" {
+    let s=bui.ChartState.new(.Bar,["a","b","c"],[-2.0f32,4.0,5.0])
+    assert s.value(0)==.Some(-2.0) && s.value(3)==.None
+    s.apply(.Select(1));s.apply(.Value("nan"));s.apply(.Commit)
+    assert s.invalid && s.value(1)==.Some(4.0)
+    s.apply(.Value("12.5"));s.apply(.Commit)
+    assert !s.invalid && s.value(1)==.Some(12.5) && s.value(0)==.Some(-2.0)
+    s.apply(.Kind(.Pie));assert s.kind is .Pie
+}
+test "bui next chart pointer selection hover and native editor route changes" {
+    let s=init();let w=ui.Scene.open<Msg>(732,500.0,740.0);w.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark);let root=ui.key("root").child("chart")
+    let _=w.step_with(s,mut sh,ui.OutlineText {},chart_draw)
+    let .Some(p)=w.rect_of(root.child("plot")) else {assert false;return}
+    let x=p.x+p.w/2.0;let y=p.y+p.h/2.0
+    w.input_with(mut s,.Move {x,y},chart_draw,on)
+    w.input_with(mut s,.Down {x,y},chart_draw,on)
+    w.input_with(mut s,.Up {x,y},chart_draw,on)
+    assert s.chart.selected==.Some(1u64)
+    let _=w.step_with(s,mut sh,ui.OutlineText {},chart_draw)
+    let field=root.child("edit").child("value").child("control")
+    w.input_with(mut s,.Focus {id:field},chart_draw,on)
+    w.input_with(mut s,.Key {key:.Char {ch:'a'},mods:ui.Mods {cmd:true}},chart_draw,on)
+    w.input_with(mut s,.Commit {text:"18.5"},chart_draw,on)
+    w.input_with(mut s,.Activate {id:root.child("edit").child("apply")},chart_draw,on)
+    assert s.chart.value(1)==.Some(18.5)
+    w.input_with(mut s,.Activate {id:root.child("types").index(2).child("choose")},chart_draw,on)
+    assert s.chart.kind is .Pie
+    let _=w.step_with(s,mut sh,ui.OutlineText {},chart_draw)
+    let .Some(pie)=w.rect_of(root.child("plot")) else {assert false;return}
+    w.input_with(mut s,.Down {x:pie.x+pie.w/2.0+20.0,y:pie.y+pie.h/2.0-55.0},chart_draw,on)
+    w.input_with(mut s,.Up {x:pie.x+pie.w/2.0+20.0,y:pie.y+pie.h/2.0-55.0},chart_draw,on)
+    assert s.chart.selected==.Some(0u64)
+}
+priv struct Counter {value:u64=0}
+priv fn count_draw(s:Counter,mut v:ui.View<Msg>) {
+    let _=s;let root=v.open_col("root",ui.Box.fill());v.button("inc","Count",.Inc);v.button("quit","Close",.Quit);v.end(move root)
+}
+priv fn count_on(mut s:Counter,move m:Msg,move cmd:ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match m {.Inc=>s.value+=1,.Quit=>cmd.quit(),_=>()}
+    move cmd
+}
+test "bui next separate window deck scenes keep state and close independently" {
+    provide {ui.WindowHost} {
+        let a=bui.WindowDeck.headless<Counter,Msg>(801,220.0,120.0,Counter {},true)
+        let b=bui.WindowDeck.headless<Counter,Msg>(802,220.0,120.0,Counter {},false)
+        a.step(count_draw);b.step(count_draw)
+        a.input(.Activate {id:ui.key("root").child("inc")},count_draw,count_on)
+        assert a.state.value==1 && b.state.value==0
+        b.input(.Activate {id:ui.key("root").child("inc")},count_draw,count_on)
+        b.input(.Activate {id:ui.key("root").child("inc")},count_draw,count_on)
+        assert a.state.value==1 && b.state.value==2
+        a.step(count_draw);a.input(.Activate {id:ui.key("root").child("quit")},count_draw,count_on)
+        assert !a.is_open() && b.is_open()
+        a.close();b.step(count_draw)
+        b.input(.Activate {id:ui.key("root").child("inc")},count_draw,count_on)
+        assert b.state.value==3
+        b.close();assert !b.is_open()
+    }
+}

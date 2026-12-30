@@ -1,0 +1,223 @@
+/// Controlled native chart surfaces; all data, selection and editing remain in the app.
+namespace bui
+
+@derive(Copy,Eq,Show)
+pub enum ChartKind { Line, Bar, Pie }
+pub enum ChartAction { Kind(ChartKind), Hover(Option<u64>), Select(u64), Value(str), Commit }
+pub struct ChartState {
+    pub kind:ChartKind
+    priv labels:Vec<str>
+    priv values:Vec<f32>
+    pub selected:Option<u64> = .None
+    priv hover:Option<u64> = .None
+    priv draft:str=""
+    pub invalid:bool=false
+}
+priv const CHART_POINTS:u64=24
+priv const CHART_H:f32=184.0
+priv const TAU:f32=6.28318530718
+priv fn chart_count(labels:[str],values:[f32]) -> u64 {
+    let n=if labels.len()<values.len() {labels.len()} else {values.len()}
+    if n>CHART_POINTS {CHART_POINTS} else {n}
+}
+priv fn chart_valid(x:f32) -> bool {std.f32.is_finite(x) && x>=-1000000000.0 && x<=1000000000.0}
+priv fn chart_value(x:f32) -> f32 {if chart_valid(x) {x} else {0.0}}
+pub fn ChartState.new(kind:ChartKind,labels:[str],values:[f32]) -> ChartState {
+    let count=chart_count(labels,values);let labs:Vec<str> = [];let vals:Vec<f32> = []
+    for i in 0..count {labs.push(labels[i].clone());vals.push(chart_value(values[i]))}
+    ChartState {kind,labels:move labs,values:move vals}
+}
+pub fn ChartState.value(s:ChartState,index:u64) -> Option<f32> {
+    if index<s.values.len() {.Some(s.values[index])} else {.None}
+}
+pub fn ChartState.apply(mut s:ChartState,move a:ChartAction) {
+    match move a {
+        .Kind(k) => {s.kind=k;s.hover=.None}
+        .Hover(i) => {
+            s.hover=if i is .Some(n) && n<s.values.len() {.Some(n)} else {.None}
+        }
+        .Select(i) => {
+            if i>=s.values.len() {return}
+            s.selected=.Some(i);s.draft="${s.values[i]}";s.invalid=false
+        }
+        .Value(value) => {s.draft=move value;s.invalid=false}
+        .Commit => {
+            if s.selected is .Some(i) && i<s.values.len() {
+                let v=try std.num.parse_f32(s.draft)
+                if v is .Ok(x) && chart_valid(x) {s.values[i]=x;s.invalid=false;s.draft="$x"}
+                else {s.invalid=true}
+            }
+        }
+    }
+}
+
+priv fn chart_color(i:u64) -> ui.Color {
+    let colors=[0xf05e7bu32,0x71a4f6u32,0x68c5b0u32,0xe5b565u32,0x9f87efu32,0x58c9efu32,0xec9469u32,0x8bc97bu32]
+    ui.Color.from_rgb(colors[i%colors.len()],1.0)
+}
+@derive(Copy)
+priv struct Plot {left:f32=18.0,top:f32=12.0,w:f32,h:f32=160.0,lo:f32,hi:f32}
+priv fn chart_plot(width:f32,values:[f32],n:u64) -> Plot {
+    let lo=0.0;let hi=0.0
+    for i in 0..n {let x=chart_value(values[i]);if x<lo {lo=x};if x>hi {hi=x}}
+    if hi==lo {hi=1.0}
+    Plot {w:width-36.0,lo,hi}
+}
+priv fn plot_x(p:Plot,i:u64,n:u64) -> f32 {p.left+p.w*(i.to_f32()+0.5)/n.to_f32()}
+priv fn plot_y(p:Plot,value:f32) -> f32 {p.top+p.h*(1.0-(chart_value(value)-p.lo)/(p.hi-p.lo))}
+priv fn sum_pie(values:[f32],n:u64) -> f32 {
+    let sum=0.0
+    for i in 0..n {let x=chart_value(values[i]);if x>0.0 {sum+=x}}
+    sum
+}
+priv fn pie_part(values:[f32],i:u64,total:f32) -> f32 {
+    let x=chart_value(values[i]);if total>0.0 && x>0.0 {x/total*TAU} else {0.0}
+}
+priv fn chart_radius(width:f32) -> f32 {if width<CHART_H {width*0.42} else {CHART_H*0.43}}
+priv fn chart_hit(kind:ChartKind,values:[f32],n:u64,width:f32,x:f32,y:f32) -> Option<u64> {
+    if n==0 || !std.f32.is_finite(x) || !std.f32.is_finite(y) || x<0.0 || x>width || y<0.0 || y>CHART_H {return .None}
+    if kind is .Pie {
+        let dx=x-width/2.0;let dy=y-CHART_H/2.0;let radius=chart_radius(width)
+        if dx*dx+dy*dy>radius*radius || dx*dx+dy*dy<1.0 {return .None}
+        let total=sum_pie(values,n)
+        let angle=std.f32.atan2(dy,dx)+TAU/4.0
+        if angle<0.0 {angle+=TAU};if angle>=TAU {angle-=TAU}
+        let from=0.0
+        for i in 0..n {
+            let next=from+pie_part(values,i,total)
+            if angle>=from && angle<next {return .Some(i)}
+            from=next
+        }
+        return .None
+    }
+    let p=chart_plot(width,values,n)
+    if x<p.left || x>p.left+p.w || y<p.top || y>p.top+p.h {return .None}
+    let i=((x-p.left)/p.w*n.to_f32()).to_u64()
+    .Some(if i<n {i} else {n-1})
+}
+
+priv fn chart_stroke(mut c:ui.canvas.Ctx,ax:f32,ay:f32,bx:f32,by:f32,color:ui.Color,w:f32) {
+    c.line(ui.canvas.Pt.new(ax,ay),ui.canvas.Pt.new(bx,by),ui.canvas.StrokeStyle {width:w,ink:color,caps:ui.CAP_ROUND})
+}
+priv fn pie_point(w:f32,radius:f32,angle:f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(w*0.5+radius*std.f32.cos(angle),CHART_H*0.5+radius*std.f32.sin(angle))
+}
+priv fn paint_chart(mut c:ui.canvas.Ctx,kind:ChartKind,values:[f32],n:u64,width:f32,
+    selected:Option<u64>,hover:Option<u64>,dark:bool) {
+    let t=if dark {ui.Theme.dark()} else {ui.Theme.light()}
+    let active:Option<u64> = if hover is .Some(i) {.Some(i)} else {selected}
+    if kind is .Pie {
+        let radius=chart_radius(width)
+        let center=ui.canvas.Pt.new(width*0.5,CHART_H*0.5)
+        let total=sum_pie(values,n)
+        if total<=0.0 {
+            c.arc(center,radius,0.0,TAU,ui.canvas.StrokeStyle {ink:t.border,width:1.0});return
+        }
+        let start=-TAU/4.0
+        for i in 0..n {
+            let span=pie_part(values,i,total)
+            if span<=0.0 {continue}
+            // Sum of triangle counts is <= 96+n <= 120, within native Ctx bound.
+            let steps=std.f32.ceil(span/TAU*96.0).to_u64()
+            let ink=if active is .Some(a) && a!=i {chart_color(i).with_alpha(0.55)} else {chart_color(i)}
+            for j in 0..steps {
+                let a=start+span*j.to_f32()/steps.to_f32()
+                let b=start+span*(j+1).to_f32()/steps.to_f32()
+                c.tri_solid(center,pie_point(width,radius,a),pie_point(width,radius,b),ink,0u32)
+            }
+            if active==.Some(i) {
+                c.arc(center,radius,start,start+span,ui.canvas.StrokeStyle {ink:t.text,width:2.0})
+            }
+            start+=span
+        }
+        return
+    }
+    let plot=chart_plot(width,values,n)
+    for j in 0..5 {
+        let y=plot.top+plot.h*j.to_f32()/4.0
+        chart_stroke(mut c,plot.left,y,plot.left+plot.w,y,t.border.with_alpha(0.65),1.0)
+    }
+    let zero=plot_y(plot,0.0)
+    chart_stroke(mut c,plot.left,zero,plot.left+plot.w,zero,t.muted,1.1)
+    if n==0 {return}
+    let part=plot.w/n.to_f32()
+    for i in 0..n {
+        let x=plot_x(plot,i,n);let y=plot_y(plot,values[i]);let ink=chart_color(i)
+        if active==.Some(i) {chart_stroke(mut c,x,plot.top,x,plot.top+plot.h,t.accent.with_alpha(0.65),1.0)}
+        if kind is .Bar {
+            let bw=if part>28.0 {24.0} else {part*0.65}
+            if y!=zero {chart_stroke(mut c,x,zero,x,y,ink,bw)}
+            else {chart_stroke(mut c,x-bw/2.0,zero,x+bw/2.0,zero,ink,2.0)}
+        } else {
+            if i>0 {
+                chart_stroke(mut c,plot_x(plot,i-1,n),plot_y(plot,values[i-1]),x,y,t.accent,2.2)
+            }
+            let r:f32=if active==.Some(i){5.0}else{3.0}
+            c.arc(ui.canvas.Pt.new(x,y),r,0.0,TAU,ui.canvas.StrokeStyle {ink,width:2.0})
+        }
+    }
+}
+priv enum ChartSignal { Click(u64), Hover(Option<u64>) }
+priv fn chart_canvas<Msg>(mut v:ui.View<Msg>,kind:ChartKind,labels:[str],values:[f32],selected:Option<u64>,
+    hover:Option<u64>,dark:bool,send:|ChartSignal| -> Option<Msg> from {}) {
+    let n=chart_count(labels,values);let available=v.width()
+    let width=if available<104.0 {104.0} else if available>460.0 {460.0} else {available}
+    v.canvas("plot",ui.Size {w:width,h:CHART_H},|mut c,_| {
+        paint_chart(mut c,kind,values,n,width,selected,hover,dark)
+    })
+    v.on_input(|move ev| -> ui.Reply<Msg> {
+        let hit=chart_hit(kind,values,n,width,ev.x,ev.y)
+        match ev.kind {
+            .Down {button,..} => if button is .Left && hit is .Some(i) {match send(.Click(i)) {.Some(m)=>.Send(move m),.None=>.Pass}} else {.Pass}
+            .Move => if hit==hover {.Pass} else {match send(.Hover(hit)) {.Some(m)=>.Send(move m),.None=>.Pass}}
+            .Leave => if hover is .Some(_) {match send(.Hover(.None)) {.Some(m)=>.Send(move m),.None=>.Pass}} else {.Pass}
+            _ => .Pass
+        }
+    })
+    let t=if dark {ui.Theme.dark()} else {ui.Theme.light()}
+    let current:Option<u64> = if hover is .Some(i) {.Some(i)} else {selected}
+    let status=if current is .Some(i) && i<n {"${labels[i]}  ·  ${chart_value(values[i])}"} else if kind is .Pie && sum_pie(values,n)<=0.0 {"No positive values to display"} else {"Select or hover a value"}
+    v.text("detail",status,v.style(ui.Style {color:.Some(t.text),font:ui.Font.sized(13.0,ui.FACE_MEDIUM)}))
+    v.describe_live_polite()
+    // All values can also be selected by keyboard and assistive activation.
+    for i in 0..n {
+        let item=v.open_row_ix(i,ui.Box.row(6.0))
+        v.rect("swatch",ui.Box {w:.Fixed(9.0),h:.Fixed(9.0),style:v.style(ui.Style {bg:.Some(chart_color(i)),radius:2.0})})
+        if send(.Click(i)) is .Some(m) {
+            ui.kit.button(mut v,"pick","${labels[i]}  ·  ${chart_value(values[i])}",ui.kit.ButtonStyle {
+                kind:if selected==.Some(i){.Primary}else{.Ghost},size:.Sm},if dark {.Dark}else{.Light},move m)
+        }
+        v.end(move item)
+    }
+}
+pub fn chart<Msg>(mut v:ui.View<Msg>,key:str,kind:ChartKind,labels:[str],values:[f32],selected:Option<u64>,
+    dark:bool,send:|u64| -> Msg from {}) {
+    let root=v.open_col(key,ui.Box {w:.Fill,h:.Hug,gap:3.0})
+    chart_canvas(mut v,kind,labels,values,selected,.None,dark,|signal|match signal {.Click(i)=>.Some(send(i)),.Hover(_)=>.None})
+    v.end(move root)
+}
+pub fn editable_chart<Msg>(mut v:ui.View<Msg>,key:str,s:ChartState,dark:bool,send:|move ChartAction| -> Msg from {}) {
+    let root=v.open_col(key,ui.Box {w:.Fill,h:.Hug,gap:5.0})
+    let tools=v.open_row("types",ui.Box {w:.Fill,h:.Hug,gap:4.0})
+    let kinds=[ChartKind.Line,.Bar,.Pie];let names=["Line","Bar","Pie"]
+    let theme:ui.tokens.Theme=if dark {.Dark}else{.Light}
+    for i in 0..3 {
+        let item=v.open_col_ix(i,ui.Box.hug())
+        ui.kit.button(mut v,"choose",names[i],ui.kit.ButtonStyle {size:.Sm,kind:if s.kind==kinds[i]{.Primary}else{.Ghost}},
+            theme,send(.Kind(kinds[i])))
+        v.end(move item)
+    }
+    v.end(move tools)
+    chart_canvas(mut v,s.kind,s.labels.view_of(),s.values.view_of(),s.selected,s.hover,dark,|signal|.Some(send(match signal {.Click(i)=>ChartAction.Select(i),.Hover(i)=>.Hover(i)})))
+    if s.selected is .Some(i) && i<s.labels.len() {
+        let edit=v.open_row("edit",ui.Box {w:.Fill,h:.Hug,gap:6.0,align:.Center})
+        bui.text_input(mut v,"value","Value",s.draft,FormStyle {dark},|move x|send(.Value(move x)))
+        ui.kit.button(mut v,"apply","Apply",ui.kit.ButtonStyle {kind:.Primary,size:.Sm},theme,send(.Commit))
+        v.end(move edit)
+        if s.invalid {
+            let red=ui.Color.from_rgb(0xf05e7bu32,1.0)
+            v.text("error","Enter a finite number between -1e9 and 1e9.",v.style(ui.Style {color:.Some(red)}))
+        }
+    }
+    v.end(move root)
+}

@@ -1,55 +1,118 @@
-# Blood Updater 0.1.0
+# blood-updater 0.2.0
 
-<img src="../docs/assets/packages/updater.svg" width="48" height="48" alt="">
+Локальное поэтапное обновление одного файла приложения через публичные GitHub Releases. Проверка подписанного манифеста, каналы, докачка, дельта-обновления и откат — отдельные, явно вызываемые операции. Обновление не запускается и не устанавливается само. Поддержка Blood 0.0.25.
 
-**RU** · [English](#english)
+[English ↓](#english) · [Resuming & delta format / Докачка и дельты](resumable.md)
 
-Обновление одного файла приложения через публичные GitHub Releases. `check` читает релиз, `prepare` скачивает и проверяет его, но не меняет программу. Уже закрытую программу заменяет отдельный вызов `apply` из вашего лаунчера. Библиотека **не запускает скачанный файл**, не повышает привилегии, не регистрирует службы и ничего не делает при импорте.
+## Русский
 
-## Подключение
+### Подпись и каналы
 
-В потребителе укажите `caps: [.Fs,.Process]` и зависимость `Dep { name:"updater", caps:[.Fs,.Process], allow_ffi:true }` (путь/источник задаёт установщик или workspace). Нужен **Blood 0.0.25**. На Linux нужны системный curl и OpenSSL libcrypto (для линковки на Ubuntu: `libssl-dev`); на Windows x64 используются системные curl и BCrypt, на macOS предусмотрены curl и CommonCrypto. Пути к исполняемому curl фиксированы: `/usr/bin/curl` или `C:\Windows\System32\curl.exe`. Системы с другим расположением Windows пока не поддерживаются. Оболочка, поиск по PATH, пользовательский curlrc, прокси и переменные окружения приложения не используются.
+- Выберите `updater.Channel.Stable` (только финальные SemVer-релизы), `.Beta` (`-beta`, `-rc`, включая последующие `.N`) или `.Nightly` (`-nightly`). `check_channel(source,current,channel)` читает публичное API GitHub: stable использует latest, остальные выбирают наибольший подходящий SemVer среди последних 30 публикаций. Draft, старые версии, неоднозначные asset и неканонические URL не принимаются. **Метаданные GitHub не являются доказательством подлинности.**
+- Закрепите публичный ключ разработчика заранее в своём лаунчере: `TrustedKey { x: ..., y: ... }`, две 64-символьные строки нижнего hex (координаты P-256). Получать ключ вместе с непроверенным релизом запрещено собственной моделью доверия приложения. `verify_signed_manifest(bytes,signature,key,source,current,channel,high_water)` проверяет **настоящую ECDSA P-256 / SHA-256** (BCrypt на Windows, OpenSSL libcrypto на Linux). Подписаны точные байты, подпись — 64 байта `r || s` в big-endian, не DER. Ни Ed25519, ни проверку подписи на macOS эта версия не заявляет: там `Error.Platform`. Старый SHA-256 pin-only API по-прежнему поддерживает macOS.
+- В подписанных данных зафиксированы owner/repo, точный тег и канал, порядковый номер, имена/размеры/SHA-256 полных файлов, а у дельт — дополнительно базовый тег и SHA-256, имя, размер и SHA-256 целевого файла. Конструируются только канонические URL GitHub, сетевые пути из манифеста не принимаются. Манифест не может выбрать локальный путь назначения.
+- Приложение хранит `high_water` (наибольший ранее принятый порядковый номер **для репозитория и выбранного канала**) в доверенном приватном постоянном состоянии. Принимаются только более высокий номер и более новый SemVer. После отката номер не уменьшается. Удаление/подмена этого локального состояния ломает защиту от повторов: библиотека не является аппаратным защищённым хранилищем. Ротация ключей — отдельное доверенное действие разработчика, не команда из манифеста.
 
-~~~blood
-pub fn stage_update(app_path:str,trusted_sha256:str)->bool fails { updater.Error } {
- provide { std.sys.SystemProcess, std.sys.SystemFs, updater.Digest } {
-  let src = updater.Source { owner:"acme",repo:"editor",asset:"Editor-x64.exe" }
-  let pin = updater.Pin { tag:"v1.4.0",name:"Editor-x64.exe",sha256:trusted_sha256.clone() }
-  updater.prepare(src,"1.3.2",pin,app_path)?
- }
-}
-~~~
+Пример вызовов для уже проверенного установленного `catalog: updater.VersionCatalog` и полученных извне байтов `manifest`, `signature`:
 
-`trusted_sha256` должен прийти **из доверенного независимого источника**: например, встроенного в лаунчер списка или проверенного вашей программой подписанного манифеста. Не используйте хеш, рассчитанный по только что скачанному файлу, или непроверенный текст релиза. Сам Updater не проверяет подписи манифестов. При включённых пользователем автообновлениях приложение может проверять релиз при старте; встроенного фонового таймера нет.
+```blood
+// В main/test: provide { std.sys.SystemProcess, std.sys.SystemFs,
+//                        updater.Digest, updater.ManifestCrypto }.
+let release = updater.verify_signed_manifest(manifest, signature, trusted_key,
+    source, catalog.current.tag, catalog.channel, catalog.high_water)?
+let (candidate, pin) = release.full()
+// Сначала разрешение пользователя на загрузку:
+let bytes = updater.download(candidate, pin)?
+updater.stage_signed(absolute_target, catalog, release, move bytes)?
+// Текущий файл НЕ изменён. Сохраните старый каталог и ожидаемый каталог:
+let expected = updater.catalog_after(catalog, release)?
+// Только отдельный доверенный лаунчер, когда приложение завершилось:
+let installed = updater.apply_signed(absolute_target, catalog, release)?
+updater.validate_catalog(absolute_target, installed)?
+```
 
-1. `check(source,current)` возвращает `.None`, если обновления нет. Для публичного `/releases/latest` проверяются стабильный SemVer (с необязательным `v`), отсутствие draft/prerelease, точное имя единственного загруженного asset и его канонический URL. Неверный ответ, отсутствующий файл и сетевая ошибка не выдаются за отсутствие обновления. Имена asset ограничены безопасным ASCII без пробелов. Нет private repos, prerelease-каналов или тегов с префиксом имени пакета.
-2. `prepare` возвращает `true`, только когда проверенные байты лежат по адресу `<target>.blood-next`. Размер проверяется по GitHub, SHA-256 по pin; максимум 64 MiB для asset и 1 MiB для метаданных. TLS проверяет системный curl; разрешён один HTTPS-редирект на конкретные хосты GitHub CDN. Старый файл приложения в этом шаге не меняется.
-3. Для восстановления после обрыва питания сохраните результат `installed_checksum(target)` до замены. После выхода основной программы лаунчер вызывает `apply(target,current,pin)` с **тем же доверенным pin**. Хеш проверяется повторно. Рядом сохраняется побайтовая резервная копия `.blood-prev`, затем выполняется атомарная замена. Результат — SHA-256 сохранённой копии. Если Windows держит файл открытым и блокирует замену, получаете ошибку, а не принудительное завершение приложения.
-4. `rollback(target,installed_sha,backup_sha)` восстановит копию только при совпадении обоих хешей. Очистка отдельная: `clear_staged(target,pin.sha256)`, `clear_backup(target,backup_sha)`. До очистки старой копии новые данные поверх неё не пишутся; оставшиеся после сбоя файлы можно проверить и использовать повторно.
+### Каталог, журнал и откат
 
-Целевой файл должен уже существовать; передавайте **абсолютный путь** в приватном каталоге приложения. Приложение само сериализует обновления; совместно доступные для записи и недоверенные каталоги не поддерживаются. Обновляется один обычный файл, не ZIP, каталог, MSI, драйвер или комплект приложения. Максимальный размер предыдущей версии тоже 64 MiB. GitHub-имя asset может отличаться от имени локального файла. Путь не извлекается из ответа сети.
+`initial_catalog(source,channel,installed_pin,installed_size,high_water)` создаёт начальный `VersionCatalog` из **независимо доверенного** pin уже установленного файла. `validate_catalog(target,catalog)` сверяет размер и хеш установленного файла, а если записана предыдущая версия — ещё и `.blood-prev`. `VersionCatalog`/`VersionRecord` доступны для JSON-сохранения приложением. Каталог хранит текущую и **одну** предыдущую версию, не архив всех релизов. Сервиса, который автоматически сохраняет или запускает каталог, нет.
+
+После `stage_signed` проверенные байты лежат в `<target>.blood-next`, создание нового sidecar эксклюзивно, не затирает посторонний файл. Перед `apply_signed` сохраните прежний каталог и `catalog_after` как ожидаемое состояние. Применение повторно проверяет pin и размер staged-файла, сохраняет старый бинарник в `.blood-prev` и атомарно заменяет выбранный существующий файл. При сбое до записи нового каталога проверяйте диск с помощью `validate_catalog` против обоих записанных состояний. Состояние, для которого хеши совпадают, можно использовать для восстановления; не угадывайте, какой файл правильный. Стейджинг и применение сами не запускают бинарник.
+
+`rollback_catalog(target,catalog)` после явного решения пользователя повторно проверяет оба хеша, восстанавливает одну предыдущую версию и сохраняет high-water. Очистка оставшихся файлов — это явные `clear_staged(target,expected_sha)`, `clear_backup(target,expected_sha)`. Перед следующим обновлением удалите устаревшую проверенную резервную копию и вызовите `forget_cleared_backup`; несовпадающие или неизвестные sidecar автоматически не перезаписываются. Частичный sidecar после ошибки записи требует проверки и ручного решения, а не угадывания хеша.
+
+### Загрузка, прогресс и дельты
+
+`begin_resume(candidate,pin)` создаёт контролируемую пользователем загрузку; `resume_step(mut state,chunk_size)` (1…1 MiB) выполняет один ограниченный HTTPS Range-запрос и выдаёт `DownloadProgress {received,total,state}`. `resume_pause`/`resume_continue` управляют переходами; `resume_progress` не обращается к сети. `resume_checkpoint` сохраняет идентичность и SHA-256 префикса; `resume_restore` принимает состояние только при совпадении ожидаемого pin/идентичности и префикса, начинает на паузе. Приложение само сохраняет checkpoint у себя. `resume_finish` повторно проверяет полный файл. Сервер, не поддерживающий точный Range, не принимается за успешную докачку.
+
+`release.delta(base_tag,base_sha256)` возвращает подходящий `SignedDelta` только для точного тега/хеша базы. Загрузите его `candidate` с его `pin`, затем `apply_delta(base,patch,base_sha,patch_sha,full_candidate,full_pin)` проверит входы и соберёт **проверяемый** полный файл. Для него по-прежнему нужен `stage_signed`. `delta_or_full` возвращает `None`, если патч непригоден: только вызывающее приложение решает, разрешать ли полную загрузку. `build_delta` пригоден для подготовки патчей разработчиком, возвращает `None` при отсутствии выигрыша по размеру. Формат и полноценный пример — [resumable.md](resumable.md). Сетевая активность и проверка целостности различаются: промежуточный префикс не считается подлинным релизом.
+
+### Старый API (совместимость)
+
+`check(source,current)` и `select_release` по-прежнему проверяют только стабильные релизы. `Pin {tag,name,sha256}` должен быть получен из независимого доверенного источника; `download`, `verify`, `stage`, `prepare`, `apply`, `rollback`, `clear_staged`, `clear_backup` не превращают SHA-256 в подпись. `prepare` только подготавливает `<target>.blood-next`; `apply` прежнего API сохраняет `.blood-prev` и отклоняет prerelease. Для аутентифицированных beta/nightly и анти-повторов используйте подписанный каталоговый путь выше. `installed_checksum(target)` позволяет локально сверить существующий файл, но самостоятельно вычисленный хеш не доказывает его происхождения.
 
 ## English
 
-The library checks a public repository's latest stable GitHub Release, selects an exact asset, and can prepare an update during application startup. `prepare` does **not** replace the installed program or launch the asset. A separate trusted launcher calls `apply` after the application has exited. No services, scheduler, elevation, or code execution are installed by this library.
+A caller-driven update pipeline for one existing application file. Public GitHub Releases, channel selection, authenticated release manifests, explicit resume/delta operations, a version catalog, and opt-in replacement or rollback. The library never runs an asset, installs a service or schedules an update.
 
-- **Dependencies:** Blood 0.0.25; capability grants `.Fs` and `.Process`, plus `allow_ffi:true` for platform SHA-256 (Windows BCrypt; OpenSSL libcrypto on Linux; CommonCrypto on macOS). The HTTPS transport invokes only system curl, without a shell or inherited environment, at `/usr/bin/curl` or `C:\Windows\System32\curl.exe`. Linux consumers must link libcrypto. Explicit application proxies, non-default Windows locations, private repositories and WASM are not supported.
-- **Trust:** provision an independent lower-case SHA-256 pin bound to the exact tag and asset name. For unattended upgrades, your application can validate an authenticated/signed update manifest, then pass the trusted pin; the library itself does not verify manifest signatures. A hash copied from the downloaded binary or untrusted release metadata is not authenticity verification.
-- **Selection:** `check(source,current)` compares SemVer precedence, not strings, rejects drafts and prereleases, and returns `.None` if current. Missing/ambiguous assets fail closed. Only bare stable SemVer or `v`-prefixed tags and conservative ASCII asset names are accepted. Size bounds are 1 MiB metadata and 64 MiB for each file.
-- **Transport:** system certificate verification, HTTPS/TLS 1.2+, explicitly bounded capture/download, no automatic redirects or credentials. Only one redirect is accepted, to `release-assets.githubusercontent.com` or `objects.githubusercontent.com`.
-- **Application lifecycle:** after an explicit opt-in, call `prepare(src,current,pin,absolute_target)`. It returns true when `.blood-next` is ready. Before applying, persist `installed_checksum(target)` alongside the new pin. If power or the launcher fails after the atomic swap, this old digest makes the backup independently verifiable even if `apply` did not return. From a separate launcher call `apply(target,current,pin)` after the original process exits. It rechecks the digest, backs up the old contents into `.blood-prev`, atomically replaces the installed file, and returns the backup SHA-256. To restore, call `rollback(target,installed_sha,backup_sha)`. Retain the trusted pins between launches. After confirming the result call the explicit `clear_staged` and `clear_backup` functions with the expected digests. A differing existing side file is never silently overwritten.
-- **Scope:** a single existing file in a private application directory controlled by the caller. Serialize update operations in your application, and do not accept target paths from untrusted input. No support for archives, installers, bundles, writable-by-others directories, running-process termination, or OS package managers.
+### Trust, channel policy and manifest format
 
-Public functions also support separate phases: `metadata_url`, `select_release`, `check`, `download`, `verify`, `checksum`, `installed_checksum`, `stage`, `prepare`, `apply`, `rollback`, `clear_staged`, `clear_backup`. All networking and file writes are explicit effects. The native fixture tests use no network and install no applications:
+- `Channel.Stable` accepts final SemVer tags only; `.Beta` accepts first prerelease identifier `beta` or `rc`; `.Nightly` accepts `nightly`. Stable uses the GitHub latest-release endpoint; `check_channel` selects the greatest eligible SemVer among the newest 30 releases for beta/nightly. Release metadata selection is **not** release authentication.
+- `verify_signed_manifest` takes a caller-provisioned `TrustedKey {x,y}` with two 32-byte P-256 coordinates represented by 64 lower-case hexadecimal characters each. **Pin this public key independently**; do not obtain trust from the manifest, a GitHub description, or a downloaded program. ECDSA P-256/SHA-256 uses Windows CNG BCrypt or Linux OpenSSL libcrypto, not a bespoke crypto implementation. Sign exact manifest bytes. Supply a 64-byte raw big-endian `r || s` signature (not ASN.1 DER). Only P-256 is advertised; Ed25519 is not implemented. macOS signed verification returns `Error.Platform`; the existing SHA-256 pin-only workflow remains available there.
+- The verifier authenticates bytes before parsing, then matches the configured repository/source and channel, rejects malformed fields, duplicate names, ambiguous deltas, old/equal versions, and non-increasing sequence numbers. All file sizes must be between 1 byte and 64 MiB. The caller must durably persist the highest accepted sequence separately per repository/channel in a trusted, private configuration. Rollback never lowers that sequence. It is not a hardware-protected counter: loss/tampering of local trusted state undermines replay protection.
 
-~~~sh
+**Manifest v1** is exact printable ASCII with LF, one required final LF, <=65,536 bytes, <=64 asset/delta records. No spaces around the `|` delimiter, no CR or BOM, no URL or local target paths. The first line is literal `BLOOD-UPDATER/1`. Header fields and record order are strict:
+
+```text
+BLOOD-UPDATER/1
+OWNER|REPOSITORY|TAG|CHANNEL|SEQUENCE
+F|FULL_NAME|FULL_SIZE|FULL_SHA256
+D|FULL_NAME|PATCH_NAME|PATCH_SIZE|PATCH_SHA256|BASE_TAG|BASE_SHA256|FULL_SHA256|FULL_SIZE
+```
+
+There may be several `F` and `D` records; all full records must precede all delta records. Use conservative ASCII asset names, bare/v-prefixed SemVer tags, unsigned decimal sizes/sequences without leading zeroes, and lowercase 64-character SHA-256 hashes. `D` is optional, identifies a previously listed full asset, matches its signed size/hash and an older base version/hash, and must be smaller than the full asset. Actual `F` and `D` example values must be generated from the exact published bytes. Sign the file itself, not a re-serialized representation. `VerifiedManifest.full()` returns a checked `Candidate` and `Pin` with canonical GitHub URL; `delta(base_tag,base_sha)` matches the exact base and returns a `SignedDelta` (candidate, pin, base tag, base SHA, target SHA and target size). Existing download verification checks bytes against the signed pin. Signed data never supplies the destination path.
+
+**Publisher:** generate the P-256 key in trusted offline/CI signing infrastructure, keep its private half out of the repository, and configure each consumer with the public coordinates. For example, with Python `cryptography` in your own trusted build process, using an already provisioned `key` object:
+
+```python
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, utils
+payload = open("release.manifest", "rb").read()
+# key is an independently provisioned ECDSA SECP256R1 private key, NOT from the repo.
+r, s = utils.decode_dss_signature(key.sign(payload, ec.ECDSA(hashes.SHA256())))
+with open("release.manifest.sig", "xb") as out:
+    out.write(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+public = key.public_key().public_numbers()
+print(f"x={public.x:064x}\ny={public.y:064x}")  # public pin only
+```
+
+The library verifies signatures, not signing-key distribution. Its fixtures contain only public test points and test signatures, never a private release key. Key rotation and initial trusted sequence provisioning are application concerns, not instructions accepted from a remote release.
+
+### Authenticated update workflow
+
+1. In a consumer declare `caps:[.Fs,.Process]` and `Dep{name:"updater",caps:[.Fs,.Process],allow_ffi:true}`. In `main`/a test, provide `std.sys.SystemProcess`, `std.sys.SystemFs`, `updater.Digest`, `updater.ManifestCrypto`. `initial_catalog(source, channel, installed_pin, installed_size, high_water)` starts from independently verified installed bytes. `VersionCatalog` has public fields and JSON support; persist it in trusted local configuration, never overwrite it using an unverified network response.
+2. Call `verify_signed_manifest(bytes, raw_signature, trusted_key, source, catalog.current.tag, catalog.channel, catalog.high_water)`. Only after the user opts in, download via `release.full()`'s candidate/pin and `download` or the explicit resume API. `stage_signed(target,catalog,release,move bytes)` validates the old file, policy, new file and exact expected SHA, and creates/checks `.blood-next` without replacing the installed binary.
+3. Persist both the old catalog and `catalog_after(catalog, release)` as your recovery journal before replacement. An explicit trusted launcher calls `apply_signed(target,catalog,release)` only after the application has closed. It verifies staging, atomically replaces the explicit target, retains one verified `.blood-prev`, and returns the new catalog after validating both files. After interruption, `validate_catalog` against the old and expected records determines which state matches the actual files; do not infer success from the presence of a sidecar. Retain the verified manifest/signature and pinned key for recovery.
+4. `rollback_catalog(target,catalog)` checks both exact file digests/sizes before restoring the previous version, never lowering the high-water sequence. This catalog is **one previous version, not multi-version archival storage**. Remove known old sidecars deliberately via `clear_staged` and `clear_backup` with expected digests. Use `forget_cleared_backup` after removing the old verified backup before the next update. An unexpected, partial, missing, or conflicting journal file is not silently replaced or deleted.
+
+### Resume and delta updates
+
+`begin_resume`, `resume_progress`, `resume_pause`, `resume_continue`, `resume_step`, `resume_checkpoint`, `resume_restore` and `resume_finish` provide a caller-driven bounded range transfer. Progress is typed; paused state sends nothing. Restored checkpoint prefixes must match expected identity and digest. A successfully finished transfer verifies the complete signed asset SHA and size. Checkpoint persistence is an application decision, not a background download manager.
+
+`build_delta(base,target)` constructs a patch only if smaller; `apply_delta(base,patch,base_sha,patch_sha,candidate,pin)` verifies all inputs and the reconstructed full output; use the signed `SignedDelta.pin` to authenticate patches and base/target digest bindings, then call `stage_signed` with the full verified bytes. `delta_or_full` may return `None`; it does not fetch another file automatically. Full [range, checkpoint and delta reference](resumable.md).
+
+### Legacy independently pinned update API
+
+`check(source,current)` and `select_release` still select stable only. `metadata_url`, `download`, `verify`, `checksum`, `installed_checksum`, `stage`, `prepare`, `apply`, `rollback`, `clear_staged`, `clear_backup` remain available. A `Pin {tag,name,sha256}` from an independently trusted source is mandatory. A hash copied from downloaded bytes or untrusted release metadata is not authenticity verification. Legacy `prepare` only stages, and legacy `apply` still rejects prereleases; use signed manifests and catalog for authenticated channel changes and replay policy.
+
+### Platform, bounds and tests / Платформы и проверка
+
+For native Blood 0.0.25. Windows uses system curl and BCrypt; Linux system curl and OpenSSL libcrypto (`libssl-dev` for linking); macOS system curl and CommonCrypto for legacy checksums, signed P-256 verification is unsupported there. Transport uses only `/usr/bin/curl` or `C:\Windows\System32\curl.exe`, fixed arguments, no shell, inherited environment or user curlrc. HTTPS with certificate validation, explicit 1 MiB metadata/64 MiB asset bounds, and a single redirect to an allowed GitHub asset CDN host. Private repos, arbitrary domains, explicit proxies, unusual Windows locations, and WASM are not supported.
+
+Only update a single existing ordinary file in an **application-controlled, private directory**, through an absolute caller-selected path. POSIX replacement preserves existing ordinary rwx mode (subject to process umask); special privilege bits are refused. Serialize update operations; writable-by-others directories/TOCTOU races with a malicious same-user process are outside the contract. Do not pass target paths from metadata, use the library for bundles/installers/drivers, or terminate running processes to apply an update. No auto-start, installation or download at import.
+
+```sh
 blood test --frozen -k 'updater.' --engine native
-~~~
+```
 
-[GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) · [curl options](https://curl.se/docs/manpage.html)
+Tests exercise RFC 6979 A.2.5 ECDSA-P256 positive and negative vectors, independently signed manifest fixtures, malformed records/signed duplicate asset names, channel selection, anti-replay, signed staged update and rollback, existing pin workflow and bounded range/delta behavior. The optional GitHub metadata smoke test (`python blood-updater/smoke/github_release.py`) performs only one unauthenticated public latest-release metadata query; it does not download or launch an executable. See [`smoke/range_local.py`](smoke/range_local.py) for the deterministic local TLS transport fixture; it is not a production certificate setup.
 
-**Opt-in live metadata smoke / необязательная сетевая проверка.** From the repository root, run the command below after the normal dependency fetch, with Blood 0.0.25, Git, Python and direct HTTPS access. It builds a temporary consumer with an offline lock. It makes a single unauthenticated GET to the public `kirillsql1kaa11/blood-libs` latest release and verifies the returned `Demo.exe` asset metadata. It neither downloads nor starts the executable, and does not touch the installed application or clipboard. A nonzero exit can also mean GitHub is unreachable or rate limited. This command is separate from the deterministic tests.
-
-~~~sh
-python blood-updater/smoke/github_release.py
-~~~
+[GitHub Releases API](https://docs.github.com/en/rest/releases/releases) · [ECDSA RFC 6979 test vector](https://www.rfc-editor.org/rfc/rfc6979#appendix-A.2.5) · [BCryptVerifySignature](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptverifysignature) · [OpenSSL ECDSA verification](https://docs.openssl.org/3.5/man3/ECDSA_sign/)

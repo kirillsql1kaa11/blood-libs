@@ -1,0 +1,88 @@
+namespace bui.updater_panel_tests
+
+enum Msg {Action(bui.UpdaterAction)}
+struct State {panel:bui.UpdaterPanelState=bui.UpdaterPanelState{current:"1.2.0"},sent:u64=0,last:Option<bui.UpdaterAction> = .None}
+priv fn draw(s:State,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    bui.updater_panel(mut v,"updater",s.panel,true,|a| Msg.Action(a))
+    v.end(move root)
+}
+priv fn update(mut s:State,move msg:Msg,move cmd:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match msg {
+        .Action(a)=>{
+            if bui.updater_transition(mut s.panel,a) {s.sent+=1;s.last=.Some(a)}
+        }
+    }
+    move cmd
+}
+test "bui updater panel sends real keyboard check, channel, pause and resume actions" {
+    let s=State{}
+    let w=ui.Scene.open<Msg>(220,640.0,720.0)
+    w.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    let root=ui.key("root").child("updater")
+    let actions=root.child("actions")
+    let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    assert s.sent==0
+    w.input_with(mut s,.Activate{id:root.child("channels").index(1).child("channel")},draw,update)
+    assert s.panel.channel is .Beta && s.last==.Some(.SelectChannel(.Beta))
+    w.input_with(mut s,.Focus{id:actions.child("check")},draw,update)
+    w.input_with(mut s,.Key{key:.Enter},draw,update)
+    assert s.panel.status is .Checking && s.last==.Some(.Check)
+    let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut s,.Activate{id:root.child("channels").index(2).child("channel")},draw,update)
+    assert s.panel.channel is .Beta
+    // A real application supplies this status only after verifying signed metadata.
+    s.panel.available="1.3.0-beta.1";s.panel.status=.Available;s.panel.total=100
+    w.invalidate();let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut s,.Activate{id:actions.child("download")},draw,update)
+    assert s.panel.status is .Downloading
+    s.panel.received=45;w.invalidate();let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    assert w.rect_of(root.child("progress")) is .Some
+    assert bui.updater_fraction(s.panel)==0.45
+    w.input_with(mut s,.Activate{id:actions.child("pause")},draw,update)
+    assert s.panel.status is .Paused && s.panel.received==45
+    let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut s,.Activate{id:actions.child("resume")},draw,update)
+    assert s.panel.status is .Downloading && s.panel.received==45
+    assert s.sent==5
+}
+test "bui updater panel rejects incomplete targets and requires two affirmative actions before apply" {
+    let s=State{}
+    s.panel.available="1.3.0";s.panel.total=100;s.panel.received=100;s.panel.status=.Ready
+    let w=ui.Scene.open<Msg>(220,640.0,720.0)
+    let sh=ui.Window.headless(.Light)
+    let root=ui.key("root").child("updater")
+    let actions=root.child("actions")
+    let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut s,.Activate{id:actions.child("apply")},draw,update)
+    assert s.sent==0 && !s.panel.confirm_apply
+    s.panel.verified=true;s.panel.received=99
+    w.invalidate();let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut s,.Activate{id:actions.child("apply")},draw,update)
+    assert s.sent==0
+    s.panel.received=100
+    w.invalidate();let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut s,.Activate{id:actions.child("apply")},draw,update)
+    assert s.sent==1 && s.panel.confirm_apply && s.panel.status==.Ready
+    let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    assert w.rect_of(root.child("confirm")) is .Some
+    w.input_with(mut s,.Activate{id:actions.child("cancel")},draw,update)
+    assert !s.panel.confirm_apply && s.panel.status==.Ready
+    let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut s,.Activate{id:actions.child("apply")},draw,update)
+    assert s.panel.confirm_apply
+    let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut s,.Focus{id:actions.child("apply-now")},draw,update)
+    w.input_with(mut s,.Key{key:.Enter},draw,update)
+    assert s.panel.status==.Applying && s.last==.Some(.ApplyNow) && s.sent==4
+    assert !bui.updater_action_allowed(s.panel,.Cancel)
+}
+test "bui updater state does not infer verification from progress, channel reset clears prior pin status" {
+    let s=bui.UpdaterPanelState{status:.Available,available:"2.0.0",received:100,total:1,verified:true}
+    assert bui.updater_fraction(s)==1.0 && !bui.updater_ready(s)
+    assert !bui.updater_transition(mut s,.ApplyNow)
+    assert bui.updater_transition(mut s,.SelectChannel(.Nightly))
+    assert s.status==.Idle && !s.verified && s.available=="" && s.received==0 && s.total==0
+    assert !bui.updater_transition(mut s,.Download)
+}

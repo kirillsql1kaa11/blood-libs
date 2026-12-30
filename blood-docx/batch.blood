@@ -1,0 +1,56 @@
+namespace docx
+
+pub struct TemplateRecord { pub values:Vec<TemplateValue> }
+pub struct TemplateRow { pub cells:Vec<str> }
+const BATCH_MAX:u64 = 256
+const BATCH_BYTES:u64 = 134217728
+const BATCH_INPUT:u64 = 16777216
+fn valid_batch_key(s:str)->bool { s != "" && !s.contains("{") && !s.contains("}") && xml_chars(s,256) }
+fn valid_record(record:TemplateRecord)->bool {
+ if record.values.len() > 256 { return false }
+ for i in 0..record.values.len() {
+  let v = record.values[i]
+  if !valid_batch_key(v.key) || !xml_chars(v.value,65536) { return false }
+  for j in 0..i { if record.values[j].key == v.key { return false } }
+ }; true
+}
+/// Generates one independent DOCX package per record, in supplied order. All
+/// validation occurs before generation and no files/paths are opened.
+pub fn generate_batch(template:[u8],records:[TemplateRecord])->Vec<Vec<u8>> fails { Error } {
+ if template.len == 0 || template.len > 16777216 || records.len > BATCH_MAX { fail Error.InvalidArgument }
+ let input:u64 = 0
+ for record in records {
+  if !valid_record(record) { fail Error.InvalidArgument }
+  for v in record.values { let size = v.key.len()+v.value.len(); if size > BATCH_INPUT-input { fail Error.InvalidArgument }; input += size }
+ }
+ if records.len == 0 { let checked = Document.open(template)?; return [] }
+ let out:Vec<Vec<u8>> = []; let total:u64 = 0
+ for record in records {
+  let d = Document.open(template)?
+  let found = d.fill_template(record.values.view_of())?
+  let b = d.bytes()?
+  if b.len() > BATCH_BYTES-total { fail Error.InvalidArgument }; total += b.len()
+  out.push(move b)
+ }; out
+}
+/// Table input, one output per row. Header names are placeholder keys;
+/// whitespace is significant. Row widths and duplicate headers are checked.
+pub fn generate_rows(template:[u8],headers:[str],rows:[TemplateRow])->Vec<Vec<u8>> fails { Error } {
+ if headers.len == 0 || headers.len > 256 || rows.len > BATCH_MAX { fail Error.InvalidArgument }
+ for i in 0..headers.len {
+  if !valid_batch_key(headers[i]) { fail Error.InvalidArgument }
+  for j in 0..i { if headers[j] == headers[i] { fail Error.InvalidArgument } }
+ }
+ let records:Vec<TemplateRecord> = []; let input:u64 = 0
+ for row in rows {
+  if row.cells.len() != headers.len { fail Error.InvalidArgument }
+  let values:Vec<TemplateValue> = []
+  for i in 0..headers.len {
+   if !xml_chars(row.cells[i],65536) { fail Error.InvalidArgument }
+   let size = headers[i].len()+row.cells[i].len(); if size > BATCH_INPUT-input { fail Error.InvalidArgument }; input += size
+   values.push(TemplateValue { key:headers[i].clone(),value:row.cells[i].clone() })
+  }
+  records.push(TemplateRecord { values:move values })
+ }
+ generate_batch(template,records.view_of())?
+}

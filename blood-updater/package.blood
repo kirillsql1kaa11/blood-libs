@@ -1,8 +1,8 @@
 Package {
- name:"updater", version:"0.1.0", caps:[.Fs,.Process],
+ name:"updater", version:"0.2.0", caps:[.Fs,.Process],
  deps:[Dep { name:"semver", source:.Blood, caps:[] }],
  ffi:Ffi {
-  symbols:["BCryptOpenAlgorithmProvider","BCryptHash","BCryptCloseAlgorithmProvider","SHA256","CC_SHA256"],
+  symbols:["BCryptOpenAlgorithmProvider","BCryptHash","BCryptCloseAlgorithmProvider","SHA256","CC_SHA256","BCryptImportKeyPair","BCryptVerifySignature","BCryptDestroyKey","EC_KEY_new_by_curve_name","EC_KEY_oct2key","EC_KEY_check_key","EC_KEY_free","BN_bin2bn","BN_free","ECDSA_SIG_new","ECDSA_SIG_set0","ECDSA_SIG_free","ECDSA_do_verify"],
   windows:Link { libs:["bcrypt"] }, linux:Link { libs:["crypto"] }
  }
 }

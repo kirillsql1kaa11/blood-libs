@@ -1,0 +1,102 @@
+namespace updater
+
+priv const DELTA_MAGIC:[u8;8]=[66,76,68,69,76,84,65,49] // BLDELTA1
+priv const DELTA_HEAD:u64=24
+priv const DELTA_OPS:u64=65536
+priv const BLOCK_BYTES:u64=4096
+
+priv fn put_u64(mut out:Vec<u8>,n:u64) {
+    for shift in 0u64..8u64 {out.push(((n>>(8*shift))&255).to_u8())}
+}
+priv fn copy_delta(mut out:Vec<u8>,at:u64,n:u64) {
+    if n==0 {return}
+    out.push(1u8);put_u64(mut out,at);put_u64(mut out,n)
+}
+priv fn insert_delta(mut out:Vec<u8>,bytes:[u8]) {
+    if bytes.len()==0 {return}
+    out.push(2u8);put_u64(mut out,bytes.len());out.push_bytes(bytes)
+}
+/// Produces a bounded COPY/INSERT binary patch for common prefix/suffix and
+/// unchanged aligned 4 KiB blocks. If a patch is not smaller, use the full asset.
+pub fn build_delta(base:[u8],target:[u8])->Option<Vec<u8>> {
+    if base.len()==0 || base.len()>MAX_ASSET || target.len()==0 || target.len()>MAX_ASSET {return .None}
+    let common=std.num.min(base.len(),target.len())
+    let prefix=0u64
+    while prefix<common && base[prefix]==target[prefix] {prefix+=1}
+    let suffix=0u64
+    while suffix<common-prefix && base[base.len()-suffix-1]==target[target.len()-suffix-1] {suffix+=1}
+    let out:Vec<u8>=[]
+    out.push_bytes(DELTA_MAGIC)
+    put_u64(mut out,base.len());put_u64(mut out,target.len())
+    copy_delta(mut out,0,prefix)
+    let stop=target.len()-suffix
+    let bstop=base.len()-suffix
+    let at=prefix
+    let ops=if prefix>0 {1u64} else {0u64}
+    while at<stop {
+        let start=at
+        let n=std.num.min(BLOCK_BYTES,stop-at)
+        let same=at<=bstop && n<=bstop-at && base[at..at+n].eq(target[at..at+n])
+        at+=n
+        // Coalesce consecutive unchanged or changed aligned blocks.
+        while at<stop {
+            let next=std.num.min(BLOCK_BYTES,stop-at)
+            let equal=at<=bstop && next<=bstop-at && base[at..at+next].eq(target[at..at+next])
+            if equal!=same {break}
+            at+=next
+            if !same && at-start>=MAX_CHUNK {break}
+        }
+        if same {copy_delta(mut out,start,at-start)}
+        else {
+            if out.len()>=target.len() || at-start>=target.len()-out.len() {return .None}
+            insert_delta(mut out,target[start..at])
+        }
+        ops+=1
+        if ops>=DELTA_OPS || out.len()>=target.len() {return .None}
+    }
+    copy_delta(mut out,base.len()-suffix,suffix)
+    if out.len()>=target.len() || out.len()>MAX_ASSET {.None} else {.Some(move out)}
+}
+priv fn take_u64(patch:[u8],mut at:u64)->u64 fails {Error} {
+    if at>patch.len() || patch.len()-at<8 {fail Error.InvalidMetadata}
+    let n=std.bytes.load_u64_le(patch,at)
+    at+=8
+    n
+}
+/// Only operates on caller-provided bytes. No file names, URLs, paths,
+/// decompression bombs, execution, or writes are interpreted from a patch.
+pub fn apply_delta(base:[u8],patch:[u8],base_sha:str,patch_sha:str,c:Candidate,p:Pin)->Vec<u8> needs {Digest} fails {Error} {
+    if !bound_candidate(c,p) || base.len()==0 || base.len()>MAX_ASSET ||
+       patch.len()<DELTA_HEAD || patch.len()>MAX_ASSET ||
+       base_sha.len()!=64 || patch_sha.len()!=64 || !std.enc.is_lower_hex(base_sha) ||
+       !std.enc.is_lower_hex(patch_sha) || checksum(base)?!=base_sha || checksum(patch)?!=patch_sha {fail Error.Integrity}
+    if !patch[0..8].eq(DELTA_MAGIC) {fail Error.InvalidMetadata}
+    let at=8u64
+    let bsize=take_u64(patch,mut at)?
+    let tsize=take_u64(patch,mut at)?
+    if bsize!=base.len() || tsize!=c.size {fail Error.Integrity}
+    let out=Vec.with_capacity_u8(tsize)
+    let ops=0u64
+    while at<patch.len() {
+        ops+=1
+        if ops>DELTA_OPS {fail Error.InvalidMetadata}
+        let op=patch[at];at+=1
+        if op==1u8 {
+            let from=take_u64(patch,mut at)?
+            let n=take_u64(patch,mut at)?
+            if n==0 || from>base.len() || n>base.len()-from || n>tsize-out.len() {fail Error.InvalidMetadata}
+            out.push_bytes(base[from..from+n])
+        } else if op==2u8 {
+            let n=take_u64(patch,mut at)?
+            if n==0 || n>patch.len()-at || n>tsize-out.len() {fail Error.InvalidMetadata}
+            out.push_bytes(patch[at..at+n]);at+=n
+        } else {fail Error.InvalidMetadata}
+    }
+    verify(c,p,out)?
+    move out
+}
+/// Explicit fallback signal: None means the caller may start a regular full
+/// download using the SAME independently verified candidate/pin. No network here.
+pub fn delta_or_full(base:[u8],patch:[u8],base_sha:str,patch_sha:str,c:Candidate,p:Pin)->Option<Vec<u8>> needs {Digest} {
+    (try apply_delta(base,patch,base_sha,patch_sha,c,p)).ok()
+}

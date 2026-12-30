@@ -1,0 +1,11 @@
+namespace advancedprobe
+fn process(bytes:[u8])->Vec<u8> fails { xlsx.Error } {
+ let w=xlsx.Workbook.open(bytes)?; let p=w.add_sheet("Pivot Sum")?; let avg=w.add_sheet("Pivot Average")?; let cnt=w.add_sheet("Pivot Count")?; let protected=w.add_sheet("Protected")?
+ let _=w.add_pivot(0,"A1","C4",1,2,p,"B3",.Sum)?; let _=w.add_pivot(0,"A1","C4",1,2,avg,"D4",.Average)?; let _=w.add_pivot(0,"A1","C4",1,2,cnt,"A1",.Count)?
+ w.conditional_number(0,"B2","B4",.Greater,4.0,.None,xlsx.DifferentialStyle{font_rgb:"991111",fill_rgb:"FFF4DC",border_rgb:"AABBCC",bold:true})?
+ w.conditional_scale(0,"B2","B4","FFFFFF","DD0000")?
+ w.validate_numbers(0,"B2","B4",.Between,0.0,.Some(100.0),true,false)?; w.validate_list(0,"D2","D4",["Open","In progress","Готово"],true)?; w.set_text(0,"F1","Blue")?; w.set_text(0,"F2","Red")?; w.validate_list_range(0,"E2","E4","F1","F2",false)?
+ let style=w.add_style(xlsx.CellStyle { font_name:"Aptos",bold:true,fill_rgb:"FFF4DC" })?; w.set_style(protected,"B2",style)?; w.set_text(protected,"B2","Unlocked input")?; w.set_locked(protected,"B2",false)?; w.set_text(protected,"C2","Locked cell")?; w.set_locked(protected,"C2",true)?; w.protect_sheet(protected,"Demo123")?
+ let out=w.bytes()?; let reopen=xlsx.Workbook.open(out)?; if !reopen.sheet_protected(protected)? { fail xlsx.Error.InvalidWorkbook }; reopen.bytes()?
+}
+pub fn main()->u8 { provide {std.sys.SystemFs} { let a=std.sys.Fs.read("input.xlsx") ?? return 1; let b=process(a) ?? return 2; let ok=try { std.sys.Fs.write("output.xlsx",b)?;true } catch {_=>false}; if ok {0} else {3} } }

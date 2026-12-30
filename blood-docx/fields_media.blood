@@ -17,6 +17,7 @@ fn update_fields(mut d:Document) fails { Error } {
 struct TocTrack { levels:u64, result:u64 }
 fn render_toc_cache(mut d:Document) {
  let titles:Vec<str> = []; let levels:Vec<u64> = []
+ let styles = try load_styles(d)
  let c = d.tree.nodes[d.body].first
  while c != 0 {
   if tag(c,d.tree) == "w:p" {
@@ -25,7 +26,14 @@ fn render_toc_cache(mut d:Document) {
    let sty = attr(child(pp,"w:pStyle",d.tree),"w:val",d.tree)
    let level:u64 = 10
    if outline != "" { let n = outline.parse_u64() ?? 9; if n < 9 { level = n+1 } }
-   else if sty.starts_with("Heading") && sty.len() == 8 { level = subtext(sty,7,8).parse_u64() ?? 10 }
+   else if sty != "" {
+    let resolved = false
+    match styles {
+     .Ok(t) => { if outline_from_style(t,sty) is .Some(k) { level = k; resolved = true } },
+     .Err(_) => {}
+    }
+    if !resolved && sty.starts_with("Heading") && sty.len() == 8 { level = subtext(sty,7,8).parse_u64() ?? 10 }
+   }
    if level > 0 && level <= 9 { let title = ""; readText(c,d.tree,mut title); titles.push(title.trim()); levels.push(level) }
   }; c = d.tree.nodes[c].next
  }

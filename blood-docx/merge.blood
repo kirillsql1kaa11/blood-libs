@@ -194,6 +194,11 @@ pub fn Document.merged(mut d:Document,other:Document)->Document fails { Error } 
     if !exists { break }; seq += 1
    }; attribute(n,"id","$seq",mut dst.tree); seq += 1
   }
+  // Our shape fallbacks are editable VML vectors. Their legacy IDs must
+  // be distinct even when two identical documents are structurally merged.
+  if key == "v:rect" || key == "v:roundrect" || key == "v:oval" || key == "v:line" {
+   if attr(n,"id",dst.tree).starts_with("BloodShape") { attribute(n,"id","BloodShapeMerge$n",mut dst.tree) }
+  }
   for i in 0..dst.tree.nodes[n].attrs.len() {
    let a = dst.tree.nodes[n].attrs[i]
    if a.key == "r:id" || a.key == "r:embed" || a.key == "r:link" {

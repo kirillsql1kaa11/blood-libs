@@ -1,0 +1,107 @@
+namespace updater
+
+// Independent fixture, generated with Python cryptography (P-256/OpenSSL). No private key retained.
+const SIGNED_FIXTURE:str="BLOOD-UPDATER/1\nacme|app|v1.4.0-beta.2|beta|42\nF|App.exe|35|6aec23c3f48f90a54854fa83f64087f5e5ff6b52b65f662cd5ea9b706fa8542c\nF|Arm.exe|3|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\nD|App.exe|App.delta|13|5851101e96e8b370bee357089237c91a7d19850b299f14836090c7afb72df990|v1.3.0|e16c47d1b5ac3fa04692682c1dc00e933ee270a4ed4a2cb07732ed32fa932377|6aec23c3f48f90a54854fa83f64087f5e5ff6b52b65f662cd5ea9b706fa8542c|35\n"
+const SIGNED_MALFORMED:str="BLOOD-UPDATER/1\nacme|app|v1.4.0-beta.2|beta|42\nF|App.exe|35|6aec23c3f48f90a54854fa83f64087f5e5ff6b52b65f662cd5ea9b706fa8542c\nF|App.exe|3|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\nD|App.exe|App.delta|13|5851101e96e8b370bee357089237c91a7d19850b299f14836090c7afb72df990|v1.3.0|e16c47d1b5ac3fa04692682c1dc00e933ee270a4ed4a2cb07732ed32fa932377|6aec23c3f48f90a54854fa83f64087f5e5ff6b52b65f662cd5ea9b706fa8542c|35\n"
+const KEY_X:str="4061ae7b6110199a292684079273acd86cd39cf26d8a45ee3fd7ede8874bbcbb"
+const KEY_Y:str="5d3750021c7fdf63cbf6f735b4d65bb45668dcde953eca02a6daed1660364f39"
+const SIG_FIXTURE:str="65a3c4197fcc0c136bed91cf2e3e69b2c7e4c837dc68e0e1a725e7431418ce57a20801481a6083e708a074e0ddd1ab39b970dcee7d6317f70c24fb99df6f3103"
+const SIG_MALFORMED:str="be6a1b098aad88efc1e616eead69f105a88e24926ddc629de5f8d9ff0458797b30d4dc56a4c2d8577f07dbfd1f96d3d9ac689e52202041e1d1b9e17deadabec8"
+const FIXTURE_BASE:str="old app"
+const FIXTURE_TARGET:str="verified replacement binary fixture"
+const FIXTURE_PATCH:str="delta fixture"
+const FIXTURE_OLD_SHA:str="e16c47d1b5ac3fa04692682c1dc00e933ee270a4ed4a2cb07732ed32fa932377"
+const FIXTURE_TARGET_SHA:str="6aec23c3f48f90a54854fa83f64087f5e5ff6b52b65f662cd5ea9b706fa8542c"
+const FIXTURE_PATCH_SHA:str="5851101e96e8b370bee357089237c91a7d19850b299f14836090c7afb72df990"
+
+fn fixture_key()->TrustedKey {TrustedKey{x:KEY_X.clone(),y:KEY_Y.clone()}}
+fn fixture_source()->Source {Source{owner:"acme",repo:"app",asset:"App.exe"}}
+fn fixture_signed()->VerifiedManifest needs {ManifestCrypto,Digest} fails {Error} {
+ verify_signed_manifest(SIGNED_FIXTURE,std.enc.hex_decode_vec(SIG_FIXTURE) ?? fail Error.Integrity,fixture_key(),fixture_source(),"1.3.0",.Beta,41)?
+}
+
+// RFC 6979 A.2.5 SHA-256, ECDSA P-256 public test vector. Only the public key/signature are stored.
+test "ECDSA RFC6979 public positive vector and altered message signature and key fail closed" {
+ provide {ManifestCrypto,Digest} {
+  let key=TrustedKey{x:"60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",y:"7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"}
+  let sig=std.enc.hex_decode_vec("efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8")?
+  if std.os.target()==.Windows||std.os.target()==.Linux {
+   verify_signature("sample",sig,key)?
+   assert (try verify_signature("Sample",sig,key)).is_err()
+   assert (try verify_signature("sample",sig,fixture_key())).is_err()
+   sig[0]^=1;assert (try verify_signature("sample",sig,key)).is_err()
+   let invalid=TrustedKey{x:"0000000000000000000000000000000000000000000000000000000000000000",y:"0000000000000000000000000000000000000000000000000000000000000000"}
+   assert (try verify_signature("sample",sig,invalid)).is_err()
+   assert (try verify_signature("sample",sig.view_range(0,63),key)).is_err()
+  } else {assert (try verify_signature("sample",sig,key)) is .Err(.Platform)}
+ }
+}
+
+test "signed manifest binds repository exact channel tag full asset and delta identities" {
+ provide {ManifestCrypto,Digest} {
+  if std.os.target()!=.Windows&&std.os.target()!=.Linux{return}
+  let m=fixture_signed()?;assert m.channel()==.Beta&&m.tag()=="v1.4.0-beta.2"&&m.sequence()==42
+  let (c,p)=m.full();assert c.tag==p.tag&&c.name==p.name&&p.sha256==FIXTURE_TARGET_SHA
+  verify(c,p,FIXTURE_TARGET)?
+  let .Some(d)=m.delta("v1.3.0",FIXTURE_OLD_SHA) else {assert false;return}
+  assert d.pin.sha256==FIXTURE_PATCH_SHA&&d.target_sha256==p.sha256&&d.target_size==c.size
+  verify(d.candidate,d.pin,FIXTURE_PATCH)?
+  assert m.delta("1.3.0",FIXTURE_OLD_SHA).is_none()&&m.delta("v1.3.0",FIXTURE_TARGET_SHA).is_none()
+  let sig=std.enc.hex_decode_vec(SIG_FIXTURE)?
+  assert (try verify_signed_manifest(SIGNED_FIXTURE,sig,fixture_key(),fixture_source(),"1.3.0",.Beta,42)) is .Err(.Rejected)
+  assert (try verify_signed_manifest(SIGNED_FIXTURE,sig,fixture_key(),fixture_source(),"1.4.0-beta.3",.Beta,0)) is .Err(.Rejected)
+  assert (try verify_signed_manifest(SIGNED_FIXTURE,sig,fixture_key(),fixture_source(),"1.3.0",.Stable,0)) is .Err(.Rejected)
+  assert (try verify_signed_manifest(SIGNED_FIXTURE,sig,fixture_key(),Source{owner:"other",repo:"app",asset:"App.exe"},"1.3.0",.Beta,0)) is .Err(.Rejected)
+  assert (try verify_signed_manifest(SIGNED_FIXTURE.replace("|42","|43"),sig,fixture_key(),fixture_source(),"1.3.0",.Beta,0)) is .Err(.Integrity)
+  assert (try verify_signed_manifest(SIGNED_MALFORMED,std.enc.hex_decode_vec(SIG_MALFORMED)?,fixture_key(),fixture_source(),"1.3.0",.Beta,0)) is .Err(.InvalidMetadata)
+ }
+}
+
+test "authenticated parser rejects malformed formats unknown paths and ambiguous or mismatched deltas" {
+ let s=fixture_source()
+ assert (try parse_authenticated_manifest(SIGNED_FIXTURE.replace("App.delta","../bad"),s,"1.3.0",.Beta,0)).is_err()
+ assert (try parse_authenticated_manifest(SIGNED_FIXTURE.replace("|42","|042"),s,"1.3.0",.Beta,0)).is_err()
+ assert (try parse_authenticated_manifest(SIGNED_FIXTURE.replace("\n","\r\n"),s,"1.3.0",.Beta,0)).is_err()
+ assert (try parse_authenticated_manifest(SIGNED_FIXTURE.replace("|42","|18446744073709551616"),s,"1.3.0",.Beta,0)).is_err()
+ assert (try parse_authenticated_manifest(SIGNED_FIXTURE.replace("|beta|42","|nightly|42"),s,"1.3.0",.Nightly,0)).is_err()
+ assert (try parse_authenticated_manifest(SIGNED_FIXTURE.replace("App.delta|","Arm.exe|"),s,"1.3.0",.Beta,0)).is_err()
+ assert (try parse_authenticated_manifest(SIGNED_FIXTURE.replace("D|App.exe|","D|Other.exe|"),s,"1.3.0",.Beta,0)).is_err()
+ assert (try parse_authenticated_manifest(SIGNED_FIXTURE.replace("|v1.3.0|","|v2.0.0|"),s,"1.3.0",.Beta,0)).is_err()
+ assert (try parse_authenticated_manifest(SIGNED_FIXTURE.replace(FIXTURE_OLD_SHA,FIXTURE_TARGET_SHA),s,"1.3.0",.Beta,0)).is_err()
+}
+
+test "beta nightly metadata selection picks newest SemVer and does not issue authenticity pins" {
+ assert channel_accepts(.Stable,"v1.4.0")&&!channel_accepts(.Stable,"v1.4.0-beta.1")
+ assert channel_accepts(.Beta,"v1.4.0-rc.2")&&channel_accepts(.Beta,"v1.4.0-beta.1+build")&&!channel_accepts(.Beta,"v1.4.0-nightly.2")
+ assert channel_accepts(.Nightly,"v1.4.0-nightly.4")&&!channel_accepts(.Nightly,"v1.4.0")
+ let meta=r#"[{"tag_name":"v1.4.0-beta.2","draft":false,"prerelease":true,"assets":[{"name":"App.exe","size":3,"state":"uploaded","browser_download_url":"https://github.com/acme/app/releases/download/v1.4.0-beta.2/App.exe"}]},{"tag_name":"v1.4.0-beta.15","draft":false,"prerelease":true,"assets":[{"name":"App.exe","size":5,"state":"uploaded","browser_download_url":"https://github.com/acme/app/releases/download/v1.4.0-beta.15/App.exe"}]},{"tag_name":"v8.4.0-nightly.1","draft":false,"prerelease":true,"assets":[{"name":"App.exe","size":6,"state":"uploaded","browser_download_url":"https://github.com/acme/app/releases/download/v8.4.0-nightly.1/App.exe"}]}]"#
+ let src=fixture_source();let .Some(b)=select_channel_release(src,"1.3.0",.Beta,meta)? else {assert false;return}
+ assert b.tag=="v1.4.0-beta.15"&&b.size==5
+ let .Some(n)=select_channel_release(src,"1.3.0",.Nightly,meta)? else {assert false;return};assert n.size==6
+ assert select_channel_release(src,"1.4.0",.Beta,meta)?.is_none()
+ assert (try select_channel_release(src,"1.3.0",.Beta,meta.replace("github.com/acme","bad.invalid/acme"))).is_err()
+}
+
+test "signed beta apply explicit rollback catalog journal and anti-replay high-water" {
+ provide {std.sys.SystemFs,std.os.Libc,ManifestCrypto,Digest} {
+  if std.os.target()!=.Windows&&std.os.target()!=.Linux{return}
+  let m=fixture_signed()?;let src=fixture_source()
+  let dir=std.os.temp_dir("/tmp","blood_signed_fixture")?;defer {let _=(try std.os.remove_all(dir)).ok()}
+  let target=std.path.join_in(std.path.host_flavor(),dir,"App.exe")
+  std.sys.Fs.write(target,std.bytes.of_str(FIXTURE_BASE))?
+  let catalog=initial_catalog(src,.Beta,Pin{tag:"v1.3.0",name:"App.exe",sha256:FIXTURE_OLD_SHA.clone()},FIXTURE_BASE.len(),41)?
+  validate_catalog(target,catalog)?
+  let expected=catalog_after(catalog,m)?;assert expected.current.tag==m.tag()&&expected.high_water==42
+  assert (try validate_catalog(target,expected)).is_err()
+  assert (try stage_signed(target,catalog,m,std.bytes.of_str("bad"))).is_err()
+  stage_signed(target,catalog,m,std.bytes.of_str(FIXTURE_TARGET))?
+  assert std.sys.Fs.read_text(target)?==FIXTURE_BASE
+  let applied=apply_signed(target,catalog,m)?;validate_catalog(target,applied)?;validate_catalog(target,expected)?
+  assert std.sys.Fs.read_text(target)?==FIXTURE_TARGET
+  let restored=rollback_catalog(target,applied)?;assert restored.high_water==42&&restored.current.tag=="v1.3.0"
+  assert std.sys.Fs.read_text(target)?==FIXTURE_BASE
+  assert (try catalog_after(restored,m)).is_err() // Replay refused even after explicit rollback.
+  clear_staged(target,FIXTURE_TARGET_SHA)?;clear_backup(target,FIXTURE_OLD_SHA)?
+  validate_catalog(target,forget_cleared_backup(target,restored)?)?
+ }
+}

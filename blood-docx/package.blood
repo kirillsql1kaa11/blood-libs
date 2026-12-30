@@ -1,1 +1,1 @@
-Package { name:"docx", version:"0.3.0", deps:[Dep { name:"zip", source:.Blood }, Dep { name:"xml", source:.Blood }, Dep { name:"md", source:.Blood }] }
+Package { name:"docx", version:"0.4.0", deps:[Dep { name:"zip", source:.Blood }, Dep { name:"xml", source:.Blood }, Dep { name:"md", source:.Blood }] }
