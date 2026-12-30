@@ -1,8 +1,10 @@
 import contextlib
+import html
 import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -72,7 +74,7 @@ class InstallTests(unittest.TestCase):
             "notify": (CLI.COMMON_RELEASE,),
             "bui": (CLI.COMMON_RELEASE, new),
         }
-        with mock.patch.object(CLI, "RELEASES", releases):
+        with mock.patch.object(CLI, "RELEASES", releases), mock.patch.object(CLI, "PACKAGES", {k: CLI.PACKAGES[k] for k in releases}):
             self.assertEqual(
                 {t.key: t.release for t in CLI.plan(["all"]) if t.release},
                 {"docx": CLI.COMMON_RELEASE, "notify": CLI.COMMON_RELEASE, "bui": new},
@@ -95,6 +97,20 @@ class InstallTests(unittest.TestCase):
                 self.assertNotEqual(status, 0)
                 self.assertIn("Available:", error)
             self.assertEqual(snapshot(self.project), old)
+
+    def test_expanded_catalog_capabilities(self):
+        expected = {"docx", "notify", "bui", "xlsx", "tray", "clipboard", "gamepad", "updater"}
+        self.assertEqual(set(CLI.PACKAGES), expected)
+        plan = {t.key: t for t in CLI.plan(["all"])}
+        self.assertEqual(set(plan), expected | {"ui"})
+        for key in expected:
+            self.assertEqual("--allow-ffi" in plan[key].args, key in CLI.FFI_PACKAGES)
+            if key == "updater":
+                self.assertIn("--caps=Fs,Process", plan[key].args)
+            else:
+                self.assertFalse(any(arg.startswith("--caps=") for arg in plan[key].args))
+        historical = {t.key for t in CLI.plan(["all"], "v0.1.0")}
+        self.assertEqual(historical, {"docx", "notify", "bui", "ui"})
 
     def test_verifier_uses_selected_release_metadata(self):
         new = CLI.Release("0.2.0", "blood-ui-v0.2.0", "a" * 40)
@@ -197,9 +213,10 @@ class RealBloodTests(unittest.TestCase):
         self.assertIn('version: "0.2.0"', manifest)
         self.assertIn('name: "zip"', manifest)
         self.assertEqual(prior_zip, json.loads(self.native("pkg", "info", "zip", "--json"))["source"])
-        for key in ("docx", "notify", "bui", "ui"):
+        for key in (*CLI.PACKAGES, "ui"):
             info = json.loads(self.native("pkg", "info", key, "--json"))
-            self.assertEqual(info["allow_ffi"], key != "docx")
+            self.assertEqual(info["allow_ffi"], key in CLI.FFI_PACKAGES or key == "ui")
+            self.assertEqual(sorted(info.get("caps", [])), sorted(CLI.PACKAGE_CAPS.get(key, ())))
             if key == "ui":
                 self.assertEqual(info["allow_callbacks"], [CLI.CALLBACK])
             else:
@@ -209,7 +226,7 @@ class RealBloodTests(unittest.TestCase):
                 self.assertEqual(info["version"], release.version)
         self.native("pkg", "fetch", "--frozen", *self.offline)
         old = snapshot(self.project)
-        self.assertIn("Already installed", self.install("blood-docx", "blood-notify", "blood-ui", *self.offline))
+        self.assertIn("Already installed", self.install("all", *self.offline))
         self.assertEqual(snapshot(self.project), old)
 
     def test_explicit_common_release_is_still_available(self):
@@ -250,6 +267,20 @@ class RealBloodTests(unittest.TestCase):
             ' let d = docx.Document.new()?\n d.paragraph("Hello")\n d.text()\n}\n'
             'test "external docx" { assert (sample() ?? "") == "Hello\\n" }\n', encoding="utf-8")
         self.native("test", "--frozen")
+
+    def test_expanded_documentation_examples_compile(self):
+        keys = ("docx", "xlsx", "tray", "clipboard", "gamepad", "updater")
+        self.install(*keys, *self.offline)
+        docs = SCRIPT.parents[1] / "docs" / "en" / "index.html"
+        source = docs.read_text(encoding="utf-8")
+        functions = []
+        for key in keys:
+            section = source.split(f'<section id="{key}">', 1)[1].split('</section>', 1)[0]
+            blocks = re.findall(r'<pre tabindex="0"><code>(.*?)</code></pre>', section, re.S)
+            code = blocks[1] if key == "docx" else blocks[0]
+            functions.append(html.unescape(code))
+        (self.project / "main.blood").write_text("namespace consumer\n" + "\n\n".join(functions), encoding="utf-8")
+        self.native("check", "--frozen")
 
     def test_batch_conflict_rolls_back(self):
         self.native("pkg", "add", CLI.URL, "--rev=" + CLI.COMMON_RELEASE.commit, "--name=notify",

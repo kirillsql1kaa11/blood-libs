@@ -6,6 +6,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "https://github.com/kirillsql1kaa11/blood-libs"
 RU = {
+    'Native rich text, merged table cells, embedded PNG/JPEG images and image extraction, bullets and numbered lists.': 'Форматированный текст, объединение ячеек таблиц, вставка и извлечение PNG/JPEG, маркированные и нумерованные списки.',
+    'Page margins and orientation, headers and footers, PAGE and TOC fields, hyperlinks and watermarks.': 'Поля и ориентация страниц, колонтитулы, поля PAGE и TOC, гиперссылки и водяные знаки.',
+    'Cross-run text replacement, template values, supported document merging and Markdown conversion; legacy API preserved.': 'Замена текста между фрагментами, шаблоны, объединение поддерживаемых документов и преобразование Markdown; старый API сохранён.',
+    'Create, open, edit and serialize real XLSX workbooks with multiple worksheets, typed cells and stored formulas.': 'Создание, открытие, редактирование и сохранение настоящих XLSX с несколькими листами, типизированными ячейками и формулами.',
+    'Preserve untouched workbook parts and cell styles; formula recalculation belongs to Excel or another spreadsheet application.': 'Сохранение нетронутых частей книги и стилей ячеек; пересчёт формул выполняет Excel или другое табличное приложение.',
+    'Native Win32 tray icon lifecycle, Unicode tooltip, activation events, Explorer restart handling and context menu commands.': 'Нативный жизненный цикл значка Win32, Unicode-подсказка, активация, перезапуск Explorer и команды контекстного меню.',
+    'Native Windows clipboard text, Unicode file paths and bitmap image formats with validated codecs and memory ownership.': 'Текст, Unicode-пути к файлам и растровые изображения в буфере Windows с проверкой форматов и владением памятью.',
+    'Native XInput for four controller slots with button edges, stick dead zones, triggers, connection state and explicit vibration.': 'Нативный XInput для четырёх контроллеров: нажатия кнопок, мёртвые зоны стиков, курки, подключение и явное управление вибрацией.',
+    'Public GitHub Release checks, stable version comparison, HTTPS transport and asset verification using a trusted SHA-256 pin.': 'Проверка публичных GitHub Releases, сравнение стабильных версий, HTTPS и проверка файла по доверенному SHA-256.',
+    'Explicit staging, atomic replacement of a stopped application file, verified backup and rollback.': 'Явная подготовка, атомарная замена файла остановленного приложения, проверяемая резервная копия и откат.',
+
     "Native text inputs, dropdowns, checkboxes, radio groups and sliders with plain, outlined and filled variants.": "Нативные поля ввода, выпадающие списки, чекбоксы, радиогруппы и слайдеры в трёх вариантах оформления.",
     "Native modal dialogs, bottom sheets, tabs, left/right navigation drawers and in-app drag-and-drop with keyboard activation.": "Нативные модальные окна, нижние панели, вкладки, боковая навигация слева и справа, перетаскивание внутри приложения с управлением клавиатурой.",
     "Six animated loading indicators, configurable gradients, shadows, rounded surfaces and glass-style materials; reduced-motion support and keyed page transitions.": "Шесть анимированных индикаторов, настраиваемые градиенты, тени, скругления и стеклянные материалы; уменьшенная анимация и плавные переходы страниц.",
@@ -73,7 +84,15 @@ def render(sections, links, ru):
         version = section["version"]
         unreleased = version == "Unreleased"
         identifier = "unreleased" if unreleased else version if version.startswith("blood-") else "v" + version
-        label = t("В разработке", "Unreleased") if unreleased else ("Blood UI " + version.removeprefix("blood-ui-") if version.startswith("blood-ui-") else "v" + version)
+        package_tag = re.fullmatch(r"blood-([a-z]+)-(v[\d.]+)", version)
+        if unreleased:
+            label = t("В разработке", "Unreleased")
+        elif package_tag:
+            key, number = package_tag.groups()
+            names = {"ui": "UI", "docx": "DOCX", "xlsx": "XLSX"}
+            label = f"Blood {names.get(key, key.capitalize())} {number}"
+        else:
+            label = "v" + version
         date = t("Ещё не выпущено отдельным релизом", "Not released separately yet") if unreleased else section["date"]
         groups = []
         for group in section["groups"]:

@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/logo.svg" width="104" height="104" alt="Blood Libs logo">
   <h1>Blood Libs</h1>
-  <p>Create Word documents, send Windows notifications and build desktop interfaces in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
+  <p>Create Word and Excel documents, build desktop interfaces, integrate with Windows and update applications in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
   <p><a href="https://kirillsql1kaa11.github.io/blood-libs/">Documentation (RU)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/en/">Documentation (EN)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/gallery/">UI gallery</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/benchmarks/">Benchmarks</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/changelog/">Changelog</a> · <a href="CHANGELOG.md">Change log source</a></p>
   <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/latest/download/Demo.exe"><img src="https://img.shields.io/badge/Download_demo-Windows_x64-e32948?style=for-the-badge" alt="Download the Windows x64 demo"></a>
   <p>
@@ -15,11 +15,16 @@
 
 | Package | Namespace | Version | What it does |
 | --- | --- | --- | --- |
-| [blood-docx](blood-docx) | `docx` | 0.1.0 | Create DOCX documents, extract text and edit text runs in memory |
+| [blood-docx](blood-docx) | `docx` | 0.2.0 | Rich DOCX documents, tables, media, formatting, templates and Markdown |
 | [blood-notify](blood-notify) | `notify` | 0.1.0 | Show and remove Windows x64 notification area icons with balloon messages |
 | [blood-ui](blood-ui) | `bui` | 0.2.0 | Native form controls, navigation, loaders, motion, and configurable surfaces |
+| [blood-xlsx](blood-xlsx) | `xlsx` | 0.1.0 | Create and edit Excel workbooks and typed cells |
+| [blood-tray](blood-tray) | `tray` | 0.1.0 | Native Windows notification-area icons and popup menus |
+| [blood-clipboard](blood-clipboard) | `clipboard` | 0.1.0 | Windows clipboard text, image and file-list formats |
+| [blood-gamepad](blood-gamepad) | `gamepad` | 0.1.0 | Xbox controller input and vibration via XInput |
+| [blood-updater](blood-updater) | `updater` | 0.1.0 | GitHub Releases update checking, verification, staging and recovery |
 
-## Try all three in one app
+## Try the original desktop demo
 
 <p align="center">
   <img src="assets/themes.gif" width="442" alt="The Blood Libs demo switching between dark and light themes">
@@ -50,7 +55,7 @@ fn report() -> Vec<u8> fails { docx.Error } {
 }
 ```
 
-[Document API and limits](blood-docx) · Text replacement operates inside individual Word text elements.
+[Document API and limits](blood-docx) · `replace()` retains its original single-text-element behavior; `replace_text()` searches across formatted text runs.
 
 ### Notify a Windows user
 
@@ -75,6 +80,14 @@ fn panel(mut v: ui.View<Msg>, dark: bool) {
 
 [Component reference](blood-ui) · Progress uses a spring transition when the value changes.
 
+## Explore the new libraries
+
+- **[Blood XLSX](blood-xlsx)**: worksheet and cell editing, file round trips with Excel-compatible OOXML, formula storage (not a calculation engine).
+- **[Blood Tray](blood-tray)**: use an existing native window to show a tray icon, with popup commands and Explorer-restart handling.
+- **[Blood Clipboard](blood-clipboard)**: read/write Unicode text, file paths and bitmap data only when the application requests it.
+- **[Blood Gamepad](blood-gamepad)**: four XInput slots, button edges, sticks, triggers, dead zones, and explicit vibration.
+- **[Blood Updater](blood-updater)**: check GitHub Releases and stage a verified asset using an independently trusted SHA-256 pin; apply only when the target is no longer running, with recovery support.
+
 ## Using a package
 
 ### Unified installer (CLI)
@@ -89,7 +102,7 @@ python installer/blood_libs.py install blood-docx blood-notify --project ../my-a
 python installer/blood_libs.py install all --project ../my-app --dry-run
 ```
 
-Use `docx`, `notify`, `bui` or their full package names. The installer uses Blood's package manager and the latest reviewed tag for each package (`v0.1.0` for docx/notify, `blood-ui-v0.2.0` for UI); UI also installs the official `ui` dependency with the necessary capabilities. `--dry-run` previews an installation without applying it. The installer keeps existing dependency pins, refuses conflicting versions and only writes the manifest and lockfile after successful resolution. Workspace-root installation is not supported. Use `--version v0.1.0` for the original packages, or `--version 0.2.0` when installing only blood-ui. Use `--blood PATH` to select the compiler and `--offline` to use an already populated cache.
+Use any namespace in the package table or its full package name. The installer uses Blood's package manager and the latest reviewed tag for each package; UI also installs the official `ui` dependency. Windows integration packages use FFI, and Updater requests FFI plus explicit `Fs` and `Process` access. Use only the libraries your application needs. `--dry-run` previews an installation without applying it. The installer keeps existing dependency pins, refuses conflicting versions and only writes the manifest and lockfile after successful resolution. Workspace-root installation is not supported. Use `all --version v0.1.0` to reproduce the original three-package shared release, or choose an individual package and version (for example `blood-docx --version 0.2.0`). Use `--blood PATH` to select the compiler and `--offline` to use an already populated cache.
 
 ### Manual installation
 
@@ -100,13 +113,13 @@ Dep {
     name: "docx"
     source: .Git {
         url: "https://github.com/kirillsql1kaa11/blood-libs.git"
-        tag: "v0.1.0"
+        tag: "blood-docx-v0.2.0"
         path: "blood-docx"
     }
 }
 ```
 
-For the Windows package use `name: "notify"`, `path: "blood-notify"` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.2.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). All application and library source is Blood. Native Windows calls and the official UI backend require FFI.
+For Windows integration packages use the namespace and path in the table, with `allow_ffi: true`. For Updater, grant `caps: [.Fs,.Process]` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.2.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). All application and library source is Blood. Native Windows calls and the official UI backend require FFI.
 
 ## Build and test
 
@@ -124,7 +137,7 @@ Use `pwsh -File test.ps1 -Notify` in an interactive Windows session to also chec
 
 ## Automated checks and benchmarks
 
-[GitHub Actions](https://github.com/kirillsql1kaa11/blood-libs/actions/workflows/ci.yml) builds the native demo on Windows x64 with Blood 0.0.25 and LLVM-MinGW, including a non-interactive native UI showcase test. Linux runs the full native component unit suite and studio interaction test, and Chromium checks both web galleries. Direct notification delivery remains an optional interactive test (`-Notify`).
+[GitHub Actions](https://github.com/kirillsql1kaa11/blood-libs/actions/workflows/ci.yml) builds the native demo on Windows x64 with Blood 0.0.25 and LLVM-MinGW, including a non-interactive native UI showcase test. Linux runs the full native component unit suite and studio interaction test; Windows and Linux test the six independent packages in clean standalone checkouts. Chromium checks both web galleries and documentation. Direct notification delivery remains an optional interactive test (`-Notify`).
 
 Run the native DOCX performance suite with PowerShell 7 from the repository root:
 
@@ -138,7 +151,8 @@ The report at `out/benchmark-results.json` contains raw samples, medians, units,
 
 Planned work, open to feedback:
 
-- **DOCX** — tables, images and replacement across adjacent text runs.
+- **DOCX and XLSX** — increase format compatibility and add more edit operations.
+- **Windows integration** — test interactive shell, clipboard and controller behavior on real hardware.
 - **Notify** — a reusable notification owner for command-line programs.
 - **UI** — further native controls and refinements to the 0.2 component set.
 - **Tooling** — compatibility checks for newer Blood releases.

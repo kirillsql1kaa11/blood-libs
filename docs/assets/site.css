@@ -43,7 +43,8 @@ mark { background:var(--signal); color:#050505; padding:0 .2ch; box-decoration-b
 .plate figcaption { display:flex; justify-content:space-between; color:var(--soft); padding:9px 8px; border-top:1px dashed #353031; font:10px var(--mono); text-transform:uppercase; letter-spacing:.12em; }
 .registry { display:grid; grid-template-columns:repeat(3,1fr); margin:0 0 48px; border-block:1px solid var(--rule); }
 .pkg { position:relative; display:grid; gap:6px; padding:19px 16px; text-decoration:none; }
-.pkg+.pkg { border-left:1px solid var(--rule); }
+.pkg:not(:nth-child(3n+1)) { border-left:1px solid var(--rule); }
+.pkg:nth-child(n+4) { border-top:1px solid var(--rule); }
 .pkg .name { color:var(--ink); font-size:clamp(19px,2vw,25px); letter-spacing:-.065em; }
 .pkg small { color:var(--lead); font-size:12px; }
 .pkg .arr { position:absolute; top:15px; right:17px; color:var(--soft); }
@@ -103,7 +104,7 @@ footer { border-top:1px solid var(--rule); }
   .plate { max-width:440px; } .plate img { max-height:185px; }
   .registry { grid-template-columns:1fr; margin-bottom:28px; }
   .pkg { grid-template-columns:1fr; gap:2px; padding:12px 8px; }
-  .pkg+.pkg { border-left:0; border-top:1px solid var(--rule); }
+  .pkg:not(:first-child) { border-left:0; border-top:1px solid var(--rule); }
   .index { gap:0 14px; }
   .content section { display:block; padding:32px 0; }
   .section-detail { margin-top:22px; }

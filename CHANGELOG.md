@@ -19,6 +19,46 @@ Notable changes to the Blood Libs workspace are listed here.
 
 - Restyled the documentation site with a dark, red-accented, monospaced visual language inspired by Blood.
 
+## [blood-docx-v0.2.0] - 2026-12-30
+
+### Added
+
+- Native rich text, merged table cells, embedded PNG/JPEG images and image extraction, bullets and numbered lists.
+- Page margins and orientation, headers and footers, PAGE and TOC fields, hyperlinks and watermarks.
+- Cross-run text replacement, template values, supported document merging and Markdown conversion; legacy API preserved.
+
+## [blood-xlsx-v0.1.0] - 2026-12-30
+
+### Added
+
+- Create, open, edit and serialize real XLSX workbooks with multiple worksheets, typed cells and stored formulas.
+- Preserve untouched workbook parts and cell styles; formula recalculation belongs to Excel or another spreadsheet application.
+
+## [blood-tray-v0.1.0] - 2026-12-30
+
+### Added
+
+- Native Win32 tray icon lifecycle, Unicode tooltip, activation events, Explorer restart handling and context menu commands.
+
+## [blood-clipboard-v0.1.0] - 2026-12-30
+
+### Added
+
+- Native Windows clipboard text, Unicode file paths and bitmap image formats with validated codecs and memory ownership.
+
+## [blood-gamepad-v0.1.0] - 2026-12-30
+
+### Added
+
+- Native XInput for four controller slots with button edges, stick dead zones, triggers, connection state and explicit vibration.
+
+## [blood-updater-v0.1.0] - 2026-12-30
+
+### Added
+
+- Public GitHub Release checks, stable version comparison, HTTPS transport and asset verification using a trusted SHA-256 pin.
+- Explicit staging, atomic replacement of a stopped application file, verified backup and rollback.
+
 ## [blood-ui-v0.2.0] - 2026-12-30
 
 ### Added
@@ -44,5 +84,11 @@ Notable changes to the Blood Libs workspace are listed here.
 - PowerShell scripts to build the workspace and test DOCX output, overwrite protection, and (optionally) Windows notification registration.
 
 [Unreleased]: https://github.com/kirillsql1kaa11/blood-libs/compare/v0.1.0...HEAD
+[blood-docx-v0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-docx-v0.2.0
+[blood-xlsx-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-xlsx-v0.1.0
+[blood-tray-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-tray-v0.1.0
+[blood-clipboard-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-clipboard-v0.1.0
+[blood-gamepad-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-gamepad-v0.1.0
+[blood-updater-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-updater-v0.1.0
 [blood-ui-v0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.2.0
 [0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.1.0

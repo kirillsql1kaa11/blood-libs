@@ -14,6 +14,6 @@
     <path d="m139 92 22-10 9 3-14 7 11 4-9 5zm36 6 22-10 9 3-14 7 11 4-8 4z" fill="#f54265"/>
   </g>
   <g stroke="#a77c82" stroke-width="1"><path d="M307 88h28l18-16h28m-74 57h35l16-9h23m-74 48h74"/><path d="M307 85v6m0 35v6m0 33v6" stroke="#fb4967"/></g>
-  <g fill="#e1d5d3" font-family="ui-monospace,monospace" font-size="16"><text x="390" y="77">docx</text><text x="390" y="125">notify</text><text x="390" y="173">bui</text></g>
+  <g fill="#e1d5d3" font-family="ui-monospace,monospace" font-size="13"><text x="390" y="68">docx</text><text x="390" y="85">xlsx</text><text x="390" y="111">notify</text><text x="390" y="128">bui · tray</text><text x="390" y="145">clipboard</text><text x="390" y="172">gamepad</text><text x="390" y="189">updater</text></g>
   <g fill="#aca6a1" font-family="ui-monospace,monospace" font-size="9" letter-spacing="1.2"><text x="36" y="250">BL / PKG</text><text x="421" y="250">FIG. 01</text></g>
 </svg>

@@ -162,6 +162,9 @@ jobs:
           "$RUNNER_TEMP/gallery/bin/pip" install playwright==1.62.0
           "$RUNNER_TEMP/gallery/bin/python" -m playwright install --with-deps chromium
 
+      - name: Verify the expanded bilingual documentation
+        run: '"$RUNNER_TEMP/gallery/bin/python" tests/documentation.py'
+
       - name: Exercise all four controls on both documentation sites
         run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery.py'
 

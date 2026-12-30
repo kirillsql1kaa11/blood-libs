@@ -17,11 +17,18 @@ BLOOD_REPO = "https://github.com/anomalyco/blood.git"
 BLOOD_COMMIT = "427981f4d5a53da52eaa1f70b75170bd23c2de46"
 CALLBACK = "blood_ui_live_relayout_cb"
 PACKAGES = {
-    "docx": ("blood-docx", "Create and edit DOCX documents"),
+    "docx": ("blood-docx", "Rich Word documents, templates and Markdown"),
     "notify": ("blood-notify", "Windows notification area (FFI)"),
     "bui": ("blood-ui", "Desktop UI components (FFI; also installs official ui)"),
+    "xlsx": ("blood-xlsx", "Create and edit Excel workbooks"),
+    "tray": ("blood-tray", "Windows tray icons and menus (FFI)"),
+    "clipboard": ("blood-clipboard", "Windows clipboard text, file paths and bitmaps (FFI)"),
+    "gamepad": ("blood-gamepad", "Xbox controller input via XInput (FFI)"),
+    "updater": ("blood-updater", "Verified GitHub Releases updates (FFI, Fs, Process)"),
 }
 FILES = ("package.blood", "package.lock")
+FFI_PACKAGES = {"notify", "bui", "tray", "clipboard", "gamepad", "updater"}
+PACKAGE_CAPS = {"updater": ("Fs", "Process")}
 
 
 class Release(NamedTuple):
@@ -32,9 +39,14 @@ class Release(NamedTuple):
 
 COMMON_RELEASE = Release("0.1.0", "v0.1.0", "7bc1ea39987a12aef37782d932227e7e9d1d7f34")
 RELEASES = {
-    "docx": (COMMON_RELEASE,),
+    "docx": (COMMON_RELEASE, Release("0.2.0", "blood-docx-v0.2.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593")),
     "notify": (COMMON_RELEASE,),
     "bui": (COMMON_RELEASE, Release("0.2.0", "blood-ui-v0.2.0", "866803f024ba3e89658de3b15fd9d285aa167860")),
+    "xlsx": (Release("0.1.0", "blood-xlsx-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
+    "tray": (Release("0.1.0", "blood-tray-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
+    "clipboard": (Release("0.1.0", "blood-clipboard-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
+    "gamepad": (Release("0.1.0", "blood-gamepad-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
+    "updater": (Release("0.1.0", "blood-updater-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
 }
 
 
@@ -69,6 +81,8 @@ def plan(names, version="latest"):
     if "all" in names and names != ["all"]:
         raise InstallError("Use 'all' on its own or list individual packages.")
     selected = list(PACKAGES) if names == ["all"] else []
+    if names == ["all"] and version == COMMON_RELEASE.tag:
+        selected = [key for key in selected if COMMON_RELEASE in RELEASES[key]]
     for name in ([] if names == ["all"] else names):
         if name not in aliases:
             raise InstallError(f"Unknown package {name!r}; use 'list' to see package names.")
@@ -80,8 +94,10 @@ def plan(names, version="latest"):
         if key == "bui":
             result.append(Target("ui", ["ui", "--allow-ffi", f"--allow-callback={CALLBACK}"], None))
         args = [URL, f"--tag={release.tag}", f"--name={key}", f"--path={PACKAGES[key][0]}"]
-        if key in ("notify", "bui"):
+        if key in FFI_PACKAGES:
             args.append("--allow-ffi")
+        if key in PACKAGE_CAPS:
+            args.append("--caps=" + ",".join(PACKAGE_CAPS[key]))
         result.append(Target(key, args, release))
     return result
 
@@ -158,7 +174,8 @@ def verify_release(binary, stage, target):
     else:
         valid = (src.get("kind") == "git" and src.get("url") == URL and src.get("tag") == release.tag
                  and src.get("commit") == release.commit and src.get("path") == PACKAGES[key][0]
-                 and info.get("allow_ffi") is (key in ("notify", "bui"))
+                 and info.get("allow_ffi") is (key in FFI_PACKAGES)
+                 and sorted(info.get("caps", [])) == sorted(PACKAGE_CAPS.get(key, ()))
                  and info.get("version") == release.version)
     if not valid or info.get("name") != key or not info.get("cached"):
         raise InstallError(f"Resolved {key!r} does not match the reviewed release or is not cached.")
