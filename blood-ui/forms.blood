@@ -1,0 +1,88 @@
+namespace bui
+
+@derive(Eq, Show, Copy)
+pub enum FormVariant { Plain, Outlined, Filled }
+
+@derive(Eq, Show, Copy)
+pub struct FormStyle {
+    pub variant: FormVariant = .Plain
+    pub dark: bool = true
+}
+
+priv fn form_colors(style: FormStyle) -> ui.Theme {
+    if style.dark { ui.Theme.dark() } else { ui.Theme.light() }
+}
+
+priv fn form_kit_theme(style: FormStyle) -> ui.tokens.Theme {
+    if style.dark { .Dark } else { .Light }
+}
+
+priv fn form_frame(style: FormStyle) -> ui.Style {
+    let t = form_colors(style)
+    match style.variant {
+        .Plain => ui.Style {}
+        .Outlined => ui.Style { border: .Some(t.subtle), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 8.0) }
+        .Filled => ui.Style { bg: .Some(t.surface), radius: 12.0, pad: ui.Insets.xy(14.0, 10.0) }
+    }
+}
+
+priv fn form_box<Msg>(mut v: ui.View<Msg>, style: FormStyle) -> ui.Box {
+    ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: v.style(form_frame(style)) }
+}
+
+priv fn form_label<Msg>(mut v: ui.View<Msg>, label: str, style: FormStyle) {
+    let t = form_colors(style)
+    v.text("label", label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) }))
+}
+
+pub fn text_input<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, style: FormStyle, send: |move str| -> Msg) {
+    let b = form_box(mut v, style)
+    let t = form_colors(style)
+    v.col(key, b, |mut v| {
+        form_label(mut v, label, style)
+        let ink = v.style(ui.Style {
+            bg: .Some(t.bg), color: .Some(t.text), border: .Some(t.subtle), border_w: 1.0, radius: 6.0,
+            pad: ui.Insets.xy(10.0, 6.0), focus_for: v.scope_id().child("control")
+        })
+        v.field("control", label, value, ui.FieldSpec { h: .Fixed(36.0), style: ink }, send)
+    })
+}
+
+pub fn dropdown<Msg>(mut v: ui.View<Msg>, key: str, label: str, placeholder: str, options: [str],
+    selected: Option<u64>, open: bool, style: FormStyle, move toggle: Msg, pick: |u64| -> Msg) {
+    let b = form_box(mut v, style)
+    v.col(key, b, |mut v| {
+        form_label(mut v, label, style)
+        ui.kit.select(mut v, "control", placeholder, options, selected, open, form_kit_theme(style), move toggle, pick)
+    })
+}
+
+pub fn checkbox<Msg>(mut v: ui.View<Msg>, key: str, label: str, state: ui.kit.CheckState,
+    style: FormStyle, move toggle: Msg) {
+    let b = form_box(mut v, style)
+    v.col(key, b, |mut v| {
+        ui.kit.checkbox(mut v, "control", label, state, move toggle, form_kit_theme(style))
+    })
+}
+
+pub fn radio_group<Msg>(mut v: ui.View<Msg>, key: str, label: str, options: [str], selected: Option<u64>,
+    style: FormStyle, pick: |u64| -> Msg) {
+    let b = form_box(mut v, style)
+    let index = match selected {
+        .Some(i) => i
+        .None => options.len()
+    }
+    v.col(key, b, |mut v| {
+        form_label(mut v, label, style)
+        ui.kit.radio_group(mut v, "control", options, index, form_kit_theme(style), pick)
+    })
+}
+
+pub fn slider<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, value: f32, spec: ui.kit.SliderSpec,
+    style: FormStyle, on_change: |f32| -> Msg) {
+    let b = form_box(mut v, style)
+    v.col(key, b, |mut v| {
+        form_label(mut v, label, style)
+        ui.kit.slider(mut v, "control", label, value, spec, form_kit_theme(style), on_change)
+    })
+}

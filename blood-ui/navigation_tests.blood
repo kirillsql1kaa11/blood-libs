@@ -1,0 +1,146 @@
+namespace bui.navigation_tests
+
+@derive(Copy, Eq)
+priv enum Msg { Transfer, Choose { index: u64 }, Close, OpenModal, OpenNav }
+
+@derive(Copy)
+priv struct Demo {
+    second: bool = false
+    active: u64 = 0
+    transfers: u64 = 0
+    modal_open: bool = false
+    nav_open: bool = false
+    alternate: bool = false
+    rtl: bool = false
+}
+
+priv fn update(mut s: Demo, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Transfer => { s.second = !s.second; s.transfers += 1 }
+        .Choose { index } => { s.active = index; s.nav_open = false }
+        .Close => { s.modal_open = false; s.nav_open = false }
+        .OpenModal => s.modal_open = true
+        .OpenNav => s.nav_open = true
+    }
+    cmds
+}
+
+priv fn pair_draw(s: Demo, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { direction: if s.rtl { .RightToLeft } else { .LeftToRight } })
+    let host = v.open_col("host", ui.Box { style, w: .Fill, h: .Fill })
+    bui.drag_pair(mut v, "pair", "Draft", "Move here", s.second,
+        if s.alternate { .Down } else { .Across }, true, .Transfer)
+    v.end(move host)
+}
+
+priv fn nav_draw(s: Demo, mut v: ui.View<Msg>) {
+    let host = v.open_stack("root", ui.Box.fill())
+    let main = v.open_col("main", ui.Box.fill())
+    bui.tabs(mut v, "tabs", ["Index", "Files"], s.active, if s.alternate { .Pill } else { .Underline },
+        true, |i| Msg.Choose { index: i })
+    bui.page(mut v, if s.active == 0 { "index" } else { "files" }, false, |mut v| {
+        v.button("confirm", "Open dialog", .OpenModal)
+    })
+    bui.page(mut v, "motion-off", true, |mut v| { v.button("menu", "Open nav", .OpenNav) })
+    v.end(move main)
+    bui.modal(mut v, "modal", s.modal_open, "Notice", if s.alternate { .Sheet } else { .Center },
+        true, .Close, |mut v| { v.button("done", "Done", .Close) })
+    bui.side_nav(mut v, "nav", s.nav_open, "Sections", ["Index", "Files"], s.active,
+        if s.alternate { .Right } else { .Left }, true, .Close, |i| Msg.Choose { index: i })
+    v.end(move host)
+}
+
+test "BUI navigation drag captures both orientations and ignores cancelled or outside drops" {
+    for index in 0..4 {
+        let w = ui.Scene.open<Msg>(16, 400.0, 200.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let app = Demo { alternate: index % 2 == 1, rtl: index >= 2 }
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, pair_draw)
+        let pair = ui.key("host").child("pair")
+        let .Some(a) = w.rect_of(pair.child("item")) else { assert false; return }
+        let .Some(b) = w.rect_of(pair.child("target")) else { assert false; return }
+        w.input_with(mut app, .Down { x: a.x + 5.0, y: a.y + 5.0 }, pair_draw, update)
+        w.input_with(mut app, .Move { x: b.x + 3.0, y: b.y + 3.0 }, pair_draw, update)
+        assert !app.second && w.is_dragging()
+        w.input_with(mut app, .Cancel, pair_draw, update)
+        assert !app.second && !w.is_dragging()
+        w.input_with(mut app, .Down { x: a.x + 5.0, y: a.y + 5.0 }, pair_draw, update)
+        w.input_with(mut app, .Up { x: 398.0, y: 198.0 }, pair_draw, update)
+        assert !app.second && app.transfers == 0
+        w.input_with(mut app, .Down { x: a.x + 5.0, y: a.y + 5.0 }, pair_draw, update)
+        w.input_with(mut app, .Up { x: b.x + 3.0, y: b.y + 3.0 }, pair_draw, update)
+        assert app.second && app.transfers == 1
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, pair_draw)
+        w.input_with(mut app, .Down { x: b.x + 3.0, y: b.y + 3.0 }, pair_draw, update)
+        w.input_with(mut app, .Up { x: a.x + 5.0, y: a.y + 5.0 }, pair_draw, update)
+        assert !app.second && app.transfers == 2
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, pair_draw)
+        w.input_with(mut app, .Activate { id: pair.child("item") }, pair_draw, update)
+        assert app.second && app.transfers == 3
+    }
+}
+
+test "BUI navigation tabs change page, modal Escape dismisses, sidebar selection changes route" {
+    for index in 0..2 {
+        let w = ui.Scene.open<Msg>(128, 640.0, 420.0)
+        w.prefer(.Instant)
+        let sh = ui.Window.headless(.Dark)
+        let app = Demo { alternate: index == 1 }
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, nav_draw)
+        let root = ui.key("root")
+        let main = root.child("main")
+        let tab = main.child("tabs").child("items").index(1).child("tab")
+        w.input_with(mut app, .Activate { id: tab }, nav_draw, update)
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, nav_draw)
+        assert app.active == 1 && w.rect_of(main.child("files")).is_some()
+        assert w.rect_of(main.child("index")).is_none()
+        w.input_with(mut app, .Activate { id: main.child("files").child("confirm") }, nav_draw, update)
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, nav_draw)
+        assert app.modal_open && w.rect_of(root.child("modal")).is_some()
+        w.input_with(mut app, .Key { key: .Escape }, nav_draw, update)
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, nav_draw)
+        assert !app.modal_open && w.rect_of(root.child("modal")).is_none()
+        w.input_with(mut app, .Activate { id: main.child("motion-off").child("menu") }, nav_draw, update)
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, nav_draw)
+        let panel = root.child("nav").child("anchor").child("panel")
+        let .Some(r) = w.rect_of(panel) else { assert false; return }
+        assert app.nav_open
+        assert if app.alternate { r.x > 0.0 } else { r.x == 0.0 }
+        let first = panel.child("links").index(0).child("item")
+        w.input_with(mut app, .Activate { id: first }, nav_draw, update)
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, nav_draw)
+        assert !app.nav_open && app.active == 0 && w.rect_of(main.child("index")).is_some()
+    }
+}
+
+priv fn transition_draw(s: Demo, mut v: ui.View<Msg>) {
+    bui.page(mut v, if s.active == 0 { "home" } else { "files" }, s.alternate, |mut v| {
+        v.button("next", "Next", .Choose { index: 1 })
+    })
+}
+
+test "BUI navigation page transition animates then settles; reduced motion swaps immediately" {
+    for index in 0..2 {
+        let w = ui.Scene.open<Msg>(16, 280.0, 100.0)
+        w.prefer(.Full)
+        let sh = ui.Window.headless(.Dark)
+        let app = Demo { alternate: index == 1 }
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, transition_draw)
+        for t in 1..121 {
+            w.input_with(mut app, .Tick { now_ns: t * 16_666_667 }, transition_draw, update)
+            let _ = w.step_with(app, mut sh, ui.OutlineText {}, transition_draw)
+        }
+        let old = ui.key("home").child("next")
+        assert !w.wants_frame() && w.control(old).is_some()
+        w.input_with(mut app, .Activate { id: old }, transition_draw, update)
+        let _ = w.step_with(app, mut sh, ui.OutlineText {}, transition_draw)
+        assert app.active == 1 && w.control(old).is_none()
+        assert w.wants_frame() == !app.alternate
+        for t in 121..241 {
+            w.input_with(mut app, .Tick { now_ns: t * 16_666_667 }, transition_draw, update)
+            let _ = w.step_with(app, mut sh, ui.OutlineText {}, transition_draw)
+        }
+        assert !w.wants_frame() && w.control(ui.key("files").child("next")).is_some()
+    }
+}

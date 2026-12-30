@@ -1,0 +1,185 @@
+namespace demo
+
+enum StudioMsg {
+    Route(u64), Name(str), TogglePicker, Skin(u64), Quiet, Density(u64), Radius(f32),
+    Drawer, Modal, Close, Transfer, Material(u64)
+}
+
+struct Studio {
+    route: u64 = 0, name: str = "", picker: bool = false, skin: u64 = 1,
+    quiet: bool = false, density: u64 = 0, radius: f32 = 14.0, material: u64 = 1,
+    drawer: bool = false, modal: bool = false, transferred: bool = false
+}
+
+priv fn studio_on(mut s: Studio, move msg: StudioMsg, move cmds: ui.Cmds<StudioMsg>) -> ui.Cmds<StudioMsg> {
+    match move msg {
+        .Route(ix) => { s.route = ix; s.drawer = false; s.picker = false }
+        .Name(value) => s.name = move value
+        .TogglePicker => s.picker = !s.picker
+        .Skin(ix) => { s.skin = ix; s.picker = false }
+        .Quiet => s.quiet = !s.quiet
+        .Density(ix) => s.density = ix
+        .Radius(n) => s.radius = n
+        .Material(ix) => s.material = ix
+        .Drawer => { s.drawer = true; s.modal = false; s.picker = false }
+        .Modal => { s.modal = true; s.drawer = false; s.picker = false }
+        .Close => { s.modal = false; s.drawer = false }
+        .Transfer => s.transferred = !s.transferred
+    }
+    move cmds
+}
+
+priv fn studio_name(move text: str) -> StudioMsg { .Name(move text) }
+
+priv fn studio_form(s: Studio, mut v: ui.View<StudioMsg>) {
+    let variant: bui.FormVariant = if s.skin == 0 { .Plain } else if s.skin == 1 { .Outlined } else { .Filled }
+    let st = bui.FormStyle { variant, dark: true }
+    v.col("controls", ui.Box { gap: if s.density == 0 { 10.0 } else { 4.0 }, h: .Hug }, |mut v| {
+        bui.text_input(mut v, "name", "Profile name", s.name, st, studio_name)
+        bui.dropdown(mut v, "skin", "Control style", "Select a style",
+            ["Plain", "Outlined", "Filled"], .Some(s.skin), s.picker, st, .TogglePicker, |i| StudioMsg.Skin(i))
+        bui.radio_group(mut v, "density", "Spacing", ["Comfortable", "Compact"], .Some(s.density), st, |i| StudioMsg.Density(i))
+        bui.checkbox(mut v, "quiet", "Reduce motion", if s.quiet { .Checked } else { .Unchecked }, st, .Quiet)
+        bui.slider(mut v, "radius", "Materials page: corner radius", s.radius,
+            ui.kit.SliderSpec { min: 0.0, max: 32.0, step: 1.0, width: 200.0 }, st, |n| StudioMsg.Radius(n))
+        bui.primary(mut v, "preview", "Preview profile", true, true, .Modal)
+    })
+}
+
+priv fn studio_move(s: Studio, mut v: ui.View<StudioMsg>) {
+    let t = ui.Theme.dark()
+    v.col("board", ui.Box { gap: 16.0, h: .Hug }, |mut v| {
+        v.text("hint", "Drag the card to the other slot, or activate a slot with the keyboard.", v.style(ui.Style { color: .Some(t.muted) }))
+        bui.drag_pair(mut v, "pair", "Field notes", "Move here", s.transferred, .Across, true, .Transfer)
+        v.text("status", if s.transferred { "Filed" } else { "In tray" }, v.style(ui.Style { color: .Some(t.text) }))
+    })
+}
+
+priv fn studio_effects(s: Studio, mut v: ui.View<StudioMsg>) {
+    let st = bui.FormStyle { variant: .Plain, dark: true }
+    let kind: bui.SurfaceKind = if s.material == 0 { .Solid } else if s.material == 1 { .Gradient } else { .Glass }
+    v.col("samples", ui.Box { gap: 12.0, h: .Hug }, |mut v| {
+        bui.tabs(mut v, "materials", ["Solid", "Gradient", "Glass"], s.material, .Pill, true, |i| StudioMsg.Material(i))
+        bui.slider(mut v, "radius", "Corner radius", s.radius,
+            ui.kit.SliderSpec { min: 0.0, max: 32.0, step: 1.0, width: 200.0 }, st, |n| StudioMsg.Radius(n))
+        bui.checkbox(mut v, "quiet", "Reduce motion", if s.quiet { .Checked } else { .Unchecked }, st, .Quiet)
+        bui.surface(mut v, "sample", bui.SurfaceSpec { kind, radius: s.radius, shadow: 0.24, pad: 20.0 }, true, |mut v| {
+            let t = ui.Theme.dark()
+            v.text("caption", "Activity indicators", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) }))
+            let spec = bui.LoaderSpec { size: 28.0, animate: !s.quiet }
+            v.row("round", ui.Box { gap: 18.0, h: .Hug, align: .Center }, |mut v| {
+                bui.loader(mut v, "spinner", bui.LoaderSpec { kind: .Spinner, ..spec }, true)
+                bui.loader(mut v, "bars", bui.LoaderSpec { kind: .Bars, ..spec }, true)
+                bui.loader(mut v, "dots", bui.LoaderSpec { kind: .Dots, ..spec }, true)
+                bui.loader(mut v, "pulse", bui.LoaderSpec { kind: .PulseRing, ..spec }, true)
+            })
+            bui.loader(mut v, "skeleton", bui.LoaderSpec { kind: .Skeleton, ..spec }, true)
+            bui.loader(mut v, "sweep", bui.LoaderSpec { kind: .Sweep, ..spec }, true)
+        })
+    })
+}
+
+priv fn studio_draw(s: Studio, mut v: ui.View<StudioMsg>) {
+    let t = ui.Theme.dark()
+    let bg = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
+    v.stack("studio", ui.Box.fill(), |mut v| {
+        v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: bg }, |mut v| {
+            v.row("header", ui.Box { gap: 16.0, align: .Center }, |mut v| {
+                v.text("title", "BLOOD UI / STUDIO", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) }))
+                ui.kit.button(mut v, "sections", "Sections", ui.kit.ButtonStyle {}, .Dark, .Drawer)
+            })
+            bui.tabs(mut v, "routes", ["Profile", "Transfer", "Materials"], s.route, .Underline, true, |i| StudioMsg.Route(i))
+            v.scroll("scroll", ui.Box.fill(), |mut v| {
+                if s.route == 0 {
+                    bui.page(mut v, "profile", s.quiet, |mut v| { studio_form(s, mut v) })
+                } else if s.route == 1 {
+                    bui.page(mut v, "transfer", s.quiet, |mut v| { studio_move(s, mut v) })
+                } else {
+                    bui.page(mut v, "effects", s.quiet, |mut v| { studio_effects(s, mut v) })
+                }
+            })
+        })
+        bui.side_nav(mut v, "drawer", s.drawer, "Studio sections", ["Profile", "Transfer", "Materials"], s.route,
+            .Left, true, .Close, |i| StudioMsg.Route(i))
+        bui.modal(mut v, "dialog", s.modal, "Profile preview", .Center, true, .Close, |mut v| {
+            let label = if s.name.is_empty() { "Untitled profile" } else { s.name.clone() }
+            v.text("profile-name", label, v.style(ui.Style { color: .Some(t.text) }))
+            bui.primary(mut v, "done", "Done", true, true, .Close)
+        })
+    })
+}
+
+pub fn showcase_main() -> u8 needs { ui.WindowHost } {
+    ui.run("Blood UI / Studio", 660.0, 720.0, Studio {}, studio_draw, studio_on)
+}
+
+pub fn showcase_test() -> u8 {
+    let app = Studio {}
+    let scene = ui.Scene.open<StudioMsg>(280, 660.0, 720.0)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let root = ui.key("studio")
+    let main = root.child("main")
+    let route = main.child("routes").child("items")
+    let scroll = main.child("scroll")
+    let form = scroll.child("profile").child("controls")
+    let _ = scene.step_with(app, mut shell, text, studio_draw)
+    let field = form.child("name").child("control")
+    if scene.a11y.node(field) is .None { return 11 }
+    scene.input_with(mut app, .Focus { id: field }, studio_draw, studio_on)
+    let edit = ui.FieldChange { operation: .Paste, text: "Ada", selection: ui.FieldSelection { anchor: 0, caret: 0 } }
+    if !scene.edit_field_with(mut app, field, edit, studio_draw, studio_on) || app.name != "Ada" { return 12 }
+    let picker = form.child("skin").child("control")
+    scene.input_with(mut app, .Activate { id: picker.child("trigger").child("action") }, studio_draw, studio_on)
+    let _ = scene.step_with(app, mut shell, text, studio_draw)
+    if !app.picker { return 13 }
+    scene.input_with(mut app, .Activate { id: picker.child("menu").index(2).child("item") }, studio_draw, studio_on)
+    if app.picker || app.skin != 2 { return 14 }
+    let _ = scene.step_with(app, mut shell, text, studio_draw)
+    scene.input_with(mut app, .Activate { id: form.child("quiet").child("control").child("action") }, studio_draw, studio_on)
+    if !app.quiet { return 15 }
+    scene.input_with(mut app, .Activate { id: form.child("density").child("control").index(1).child("option").child("action") }, studio_draw, studio_on)
+    if app.density != 1 { return 16 }
+    scene.input_with(mut app, .Focus { id: form.child("radius").child("control").child("action") }, studio_draw, studio_on)
+    scene.input_with(mut app, .Key { key: .Right }, studio_draw, studio_on)
+    if app.radius != 15.0 { return 23 }
+    scene.input_with(mut app, .Activate { id: form.child("preview") }, studio_draw, studio_on)
+    let _ = scene.step_with(app, mut shell, text, studio_draw)
+    if !app.modal { return 17 }
+    scene.input_with(mut app, .Activate { id: root.child("dialog").child("center").child("middle").child("panel").child("done") }, studio_draw, studio_on)
+    if app.modal { return 18 }
+    let _ = scene.step_with(app, mut shell, text, studio_draw)
+    scene.input_with(mut app, .Activate { id: route.index(1).child("tab") }, studio_draw, studio_on)
+    let _ = scene.step_with(app, mut shell, text, studio_draw)
+    let pair = scroll.child("transfer").child("board").child("pair")
+    let .Some(from) = scene.slab.shown.find(pair.child("item")) else { return 24 }
+    let .Some(to) = scene.slab.shown.find(pair.child("target")) else { return 25 }
+    let a = scene.slab.shown.presented[from]
+    let b = scene.slab.shown.presented[to]
+    let ax = a.x + a.w * 0.5
+    let ay = a.y + a.h * 0.5
+    let bx = b.x + b.w * 0.5
+    let by = b.y + b.h * 0.5
+    scene.input_with(mut app, .Down { x: ax, y: ay }, studio_draw, studio_on)
+    scene.input_with(mut app, .Move { x: bx, y: by }, studio_draw, studio_on)
+    scene.input_with(mut app, .Up { x: bx, y: by }, studio_draw, studio_on)
+    if !app.transferred || app.route != 1 { return 19 }
+    scene.input_with(mut app, .Activate { id: route.index(2).child("tab") }, studio_draw, studio_on)
+    let _ = scene.step_with(app, mut shell, text, studio_draw)
+    let samples = scroll.child("effects").child("samples")
+    if app.route != 2 || scene.slab.shown.find(samples.child("sample").child("sweep")) is .None { return 20 }
+    scene.input_with(mut app, .Activate { id: samples.child("materials").child("items").index(2).child("tab") }, studio_draw, studio_on)
+    if app.material != 2 { return 21 }
+    scene.input_with(mut app, .Activate { id: main.child("header").child("sections") }, studio_draw, studio_on)
+    let _ = scene.step_with(app, mut shell, text, studio_draw)
+    if !app.drawer || scene.slab.shown.find(root.child("drawer")) is .None { return 22 }
+    let links = root.child("drawer").child("anchor").child("panel").child("links")
+    scene.input_with(mut app, .Activate { id: links.index(0).child("item") }, studio_draw, studio_on)
+    if app.drawer || app.route != 0 { return 26 }
+    0
+}
+
+test "native component studio routes real input and draws all three pages" {
+    assert showcase_test() == 0
+}

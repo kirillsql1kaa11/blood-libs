@@ -1,0 +1,157 @@
+namespace bui
+
+@derive(Copy, Eq)
+pub enum ModalVariant { Center, Sheet }
+
+@derive(Copy, Eq)
+pub enum TabsVariant { Underline, Pill }
+
+@derive(Copy, Eq)
+pub enum SideNavVariant { Left, Right }
+
+@derive(Copy, Eq)
+pub enum DragPairVariant { Across, Down }
+
+pub fn modal<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, open: bool, title: str, variant: ModalVariant,
+    dark: bool, move close: Msg, body: |mut ui.View<Msg>| -> (),
+) {
+    let theme: ui.tokens.Theme = if dark { .Dark } else { .Light }
+    match variant {
+        .Center => ui.kit.dialog(mut v, key, open, title, theme, move close, body)
+        .Sheet => ui.kit.drawer(mut v, key, open, title, theme, ui.kit.DrawerSpec {
+            edge: .Bottom, size: 232.0
+        }, move close, body)
+    }
+}
+
+pub fn tabs<Msg>(
+    mut v: ui.View<Msg>, key: str, labels: [str], active: u64,
+    variant: TabsVariant, dark: bool, pick: |u64| -> Msg,
+) {
+    let style: ui.kit.TabVariant = if variant is .Pill { .Pill } else { .Underline }
+    ui.kit.tabs(mut v, key, labels, active, style, if dark { .Dark } else { .Light }, pick)
+}
+
+pub fn side_nav<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, open: bool, title: str, labels: [str], active: u64,
+    variant: SideNavVariant, dark: bool, move close: Msg, pick: |u64| -> Msg from {},
+) {
+    if !open { let _ = move close; return }
+    let theme: ui.tokens.Theme = if dark { .Dark } else { .Light }
+    let t = if dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let width = if v.width() < 264.0 { v.width() } else { 264.0 }
+    let scrim = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.46))
+    })
+    let host = v.open_stack(key, ui.Box { style: scrim, w: .Fill, h: .Fill })
+    v.rect("backdrop", ui.Box.fill())
+    v.on_click(close.clone())
+    v.decorative()
+    let anchor = v.open_row("anchor", ui.Box.fill())
+    let after_space = (variant is .Right) != v.rtl()
+    if after_space { v.spacer("lead", .Fill, .Fixed(0.0)) }
+    let style = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(t.surface), border_w: 1.0,
+        border: .Some(t.border), pad: ui.Insets.all(12.0), shadow_blur: 14.0, shadow_alpha: 0.2
+    })
+    let panel = v.open_col("panel", ui.Box { style, w: .Fixed(width), h: .Fill, gap: 8.0 })
+    v.describe_dialog()
+    v.describe_pane_title(title)
+    v.key(.Escape, ui.Mods {}, close.clone())
+    let heading = v.open_row("heading", ui.Box { w: .Fill, h: .Hug, align: .Center })
+    v.text_box("title", title, .Fill, .Hug, v.style(ui.Style {
+        color: .Some(t.text), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD)
+    }))
+    v.describe_heading()
+    ui.kit.button(mut v, "close", "×", ui.kit.ButtonStyle { kind: .Ghost }, theme, move close)
+    v.describe_click_label("Close navigation")
+    v.end(move heading)
+    let links = v.open_scroll("links", ui.Box { w: .Fill, h: .Fill, gap: 4.0 })
+    for i in 0..labels.len() {
+        let item = v.open_col_ix(i, ui.Box { w: .Fill, h: .Hug })
+        let current = i == active
+        let item_style = ui.kit.ButtonStyle {
+            kind: if current { .Primary } else { .Ghost }, size: .Lg, fill: true
+        }
+        ui.kit.button(mut v, "item", labels[i], item_style, theme, pick(i))
+        v.describe(if current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.end(move item)
+    }
+    v.end(move links)
+    v.end(move panel)
+    if !after_space { v.spacer("trail", .Fill, .Fixed(0.0)) }
+    v.end(move anchor)
+    v.end(move host)
+}
+
+pub fn page<Msg>(
+    mut v: ui.View<Msg>, page_key: str, reduced_motion: bool, body: |mut ui.View<Msg>| -> (),
+) {
+    let style = if reduced_motion {
+        v.style(ui.Style { transition: .Snap })
+    } else {
+        v.style(ui.Style { animate: true, fade_enter: true, fade_exit: true, group_opacity: true })
+    }
+    v.col(page_key, ui.Box { style, w: .Fill, h: .Hug }, body)
+}
+
+priv const PAIR_GAP: f32 = 8.0
+
+priv fn pair_hit(ev: ui.DragEvent, second: bool, variant: DragPairVariant, rtl: bool) -> bool {
+    if !(ev.kind is .End) { return false }
+    let r = ev.rect
+    let across = variant is .Across
+    let goes_back = second != (across && rtl)
+    let direction: f32 = if goes_back { -1.0 } else { 1.0 }
+    let x = if across { r.x + direction * (r.w + PAIR_GAP) } else { r.x }
+    let y = if across { r.y } else { r.y + direction * (r.h + PAIR_GAP) }
+    ui.Rect.new(x, y, r.w, r.h).contains(ev.x, ev.y)
+}
+
+priv fn pair_slots<Msg: std.Clone>(
+    mut v: ui.View<Msg>, item_label: str, target_label: str, second: bool,
+    variant: DragPairVariant, dark: bool, width: f32, transfer: Msg,
+) {
+    let t = if dark { ui.Theme.dark() } else { ui.Theme.light() }
+    let rtl = v.rtl()
+    for i in 0..2 {
+        let occupied = (i == 1) == second
+        let key = if occupied { "item" } else { "target" }
+        let base = if occupied { t.accent.with_alpha(0.20) } else { t.surface }
+        let owner = v.scope_id().child(key)
+        let style = v.style(ui.Style {
+            bg: .Some(base), color: .Some(t.text), border_w: 1.0,
+            border: .Some(if occupied { t.accent } else { t.border }),
+            font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), radius: 8.0,
+            hover_bg: .Some(t.accent.with_alpha(0.28)), pressed_bg: .Some(t.accent.with_alpha(0.42)),
+            focus_for: owner
+        })
+        if occupied {
+            v.button_box(key, item_label, .Fixed(width), .Fixed(48.0), style, transfer.clone())
+            v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                if pair_hit(ev, second, variant, rtl) { .Some(transfer.clone()) } else { .None }
+            })
+        } else {
+            v.button_box(key, target_label, .Fixed(width), .Fixed(48.0), style, transfer.clone())
+        }
+    }
+}
+
+pub fn drag_pair<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, item_label: str, target_label: str, second: bool,
+    variant: DragPairVariant, dark: bool, move on_transfer: Msg,
+) {
+    let max_w = if variant is .Across { (v.width() - PAIR_GAP) / 2.0 } else { v.width() }
+    let width = if max_w < 1.0 { 1.0 } else if max_w > 136.0 { 136.0 } else { max_w }
+    let box = ui.Box { w: .Hug, h: .Hug, gap: PAIR_GAP }
+    match variant {
+        .Across => v.row(key, box, |mut v| {
+            pair_slots(mut v, item_label, target_label, second, variant, dark, width, on_transfer)
+        })
+        .Down => v.col(key, box, |mut v| {
+            pair_slots(mut v, item_label, target_label, second, variant, dark, width, on_transfer)
+        })
+    }
+    let _ = move on_transfer
+}

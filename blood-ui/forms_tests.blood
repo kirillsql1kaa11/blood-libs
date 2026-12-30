@@ -1,0 +1,123 @@
+namespace bui.forms_tests
+
+enum Msg {
+    Edit { value: str }
+    Open
+    Select { index: u64 }
+    Check
+    Radio { index: u64 }
+    Slide { value: f32 }
+}
+
+struct State {
+    name: str = "oak"
+    open: bool = false
+    selected: Option<u64> = .None
+    check: ui.kit.CheckState = .Indeterminate
+    radio: Option<u64> = .None
+    gain: f32 = 3.0
+    style: bui.FormStyle = bui.FormStyle {}
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let labels: [str; 2] = ["North", "South"]
+    v.col("root", ui.Box {}, |mut v| {
+        bui.text_input(mut v, "name", "Name", s.name, s.style, |move value| .Edit { value: move value })
+        bui.dropdown(mut v, "place", "Place", "Choose", labels, s.selected, s.open, s.style, .Open, |index| .Select { index })
+        bui.checkbox(mut v, "tick", "All", s.check, s.style, .Check)
+        bui.radio_group(mut v, "route", "Route", labels, s.radio, s.style, |index| .Radio { index })
+        bui.slider(mut v, "gain", "Gain", s.gain, ui.kit.SliderSpec { min: 0.0, max: 10.0, step: 1.0 }, s.style, |value| .Slide { value })
+    })
+}
+
+priv fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Edit { value } => { s.name = value.clone() }
+        .Open => { s.open = !s.open }
+        .Select { index } => { s.selected = .Some(index); s.open = false }
+        .Check => { s.check = .Checked }
+        .Radio { index } => { s.radio = .Some(index) }
+        .Slide { value } => { s.gain = value }
+    }
+    cmds
+}
+
+priv fn control(key: str) -> ui.Id {
+    ui.key("root").child(key).child("control")
+}
+
+test "bui form actions edit, expand, select and adjust the controlled model" {
+    let app = State {}
+    let w = ui.Scene.open<Msg>(160, 420.0, 680.0)
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let _ = w.step_with(app, mut sh, text, draw)
+    let name = control("name")
+    let tick = control("tick").child("action")
+    let place = control("place")
+    let trigger = place.child("trigger").child("action")
+    let radio = control("route").index(1).child("option").child("action")
+    let slider = control("gain").child("action")
+    assert w.a11y.speak(name).contains("Name")
+    assert w.a11y.speak(tick).contains("mixed")
+    assert w.a11y.speak(trigger).contains("Choose")
+    w.input_with(mut app, .Focus { id: name }, draw, update)
+    let change = ui.FieldChange { operation: .Paste, text: "Ёлка", selection: ui.FieldSelection { anchor: 0, caret: 3 } }
+    assert w.edit_field_with(mut app, name, change, draw, update)
+    assert app.name == "Ёлка"
+    w.input_with(mut app, .Activate { id: trigger }, draw, update)
+    let _ = w.step_with(app, mut sh, text, draw)
+    assert app.open
+    w.input_with(mut app, .Activate { id: place.child("menu").index(1).child("item") }, draw, update)
+    let _ = w.step_with(app, mut sh, text, draw)
+    assert !app.open && w.a11y.speak(trigger).contains("South")
+    w.input_with(mut app, .Activate { id: tick }, draw, update)
+    w.input_with(mut app, .Activate { id: radio }, draw, update)
+    w.input_with(mut app, .Activate { id: slider }, draw, update)
+    let _ = w.step_with(app, mut sh, text, draw)
+    assert app.check is .Checked && app.gain == 4.0
+    w.input_with(mut app, .Focus { id: slider }, draw, update)
+    w.input_with(mut app, .Key { key: .Right }, draw, update)
+    assert app.gain == 5.0
+    let .Some(choice) = w.a11y.node(radio) else { assert false; return }
+    assert (choice.flags & ui.SELECTED) != 0
+    app.style = bui.FormStyle { variant: .Outlined, dark: false }
+    let _ = w.step_with(app, mut sh, text, draw)
+    let .Some(field) = w.a11y.node(name) else { assert false; return }
+    assert field.role is .TextField && field.value_len.to_u64() == app.name.len()
+    assert app.name == "Ёлка" && w.a11y.speak(trigger).contains("South")
+    app.style = bui.FormStyle { variant: .Filled }
+    let _ = w.step_with(app, mut sh, text, draw)
+    assert w.a11y.node(slider) is .Some && w.a11y.node(tick) is .Some
+}
+
+priv fn edge_draw(s: State, mut v: ui.View<Msg>) {
+    let empty: [str; 0] = []
+    let options = ["Only option"]
+    let st = bui.FormStyle { variant: .Filled, dark: false }
+    v.col("root", ui.Box {}, |mut v| {
+        bui.dropdown(mut v, "place", "Place", "Choose", empty, .Some(64), true, st, .Open, |index| .Select { index })
+        bui.radio_group(mut v, "empty-route", "Route", empty, .None, st, |index| .Radio { index })
+        bui.radio_group(mut v, "route", "Route", options, .Some(64), st, |index| .Radio { index })
+        bui.slider(mut v, "gain", "Gain", s.gain, ui.kit.SliderSpec { min: 0.0, max: 10.0, step: 1.0, disabled: true }, st, |value| .Slide { value })
+    })
+}
+
+test "bui form boundaries do not invent selections or adjust a disabled slider" {
+    let app = State {}
+    let w = ui.Scene.open<Msg>(160, 420.0, 680.0)
+    let sh = ui.Window.headless(.Light)
+    let text = ui.OutlineText {}
+    let _ = w.step_with(app, mut sh, text, edge_draw)
+    let place = control("place")
+    let trigger = place.child("trigger").child("action")
+    assert w.a11y.speak(trigger).contains("Choose")
+    assert !w.a11y.speak(trigger).contains("expanded")
+    assert w.a11y.node(place.child("menu").index(0).child("item")) is .None
+    assert w.a11y.node(control("empty-route").index(0).child("option").child("action")) is .None
+    let .Some(choice) = w.a11y.node(control("route").index(0).child("option").child("action")) else { assert false; return }
+    assert (choice.flags & ui.SELECTED) == 0
+    let slider = control("gain").child("action")
+    w.input_with(mut app, .Activate { id: slider }, edge_draw, update)
+    assert app.gain == 3.0
+}

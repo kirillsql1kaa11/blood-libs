@@ -68,6 +68,8 @@ fn on(mut s:State,move msg:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> needs { Win
 pub fn main()->u8 {
  provide { Win,notify.Shell,ui.WindowHost,std.sys.Host } {
   let args = std.os.args()
+  if args.len() == 1 && args[0] == "--showcase" { return showcase_main() }
+  if args.len() == 1 && args[0] == "--test-showcase" { return showcase_test() }
   if args.len() == 1 && args[0] == "--test" {
    let invalid = try { let d = docx.Document.open("invalid")?; false } catch { _ => true }
    if !invalid { return 3 }

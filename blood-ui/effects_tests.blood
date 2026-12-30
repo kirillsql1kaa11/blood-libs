@@ -1,0 +1,76 @@
+namespace bui.effect_tests
+
+test "loaders emit bounded native strokes and stop under reduced motion" {
+    let kinds: [bui.LoaderKind;6] = [.Spinner,.Dots,.Bars,.PulseRing,.Skeleton,.Sweep]
+    let counts: [u32;6] = [1u32,3u32,3u32,2u32,3u32,2u32]
+    let prefs: [ui.MotionPref;3] = [.Full,.Reduced,.Instant]
+    for pref in prefs {
+        for i in 0u64..6u64 {
+            for active in [true,false] {
+                let v = ui.View.new<u64>(16,180.0,80.0)
+                v.springs.pref = pref
+                bui.loader(mut v,"waiting",bui.LoaderSpec { kind:kinds[i],animate:active },true)
+                assert v.decl.canvases.len() == 1u64
+                let rec = v.decl.canvases[0u64]
+                assert rec.to-rec.from == counts[i]
+                assert rec.dropped == 0u32
+                let moving = active && pref == ui.MotionPref.Full
+                assert rec.drifts == moving
+                let changed = false
+                for j in rec.from.to_u64()..rec.to.to_u64() {
+                    let st = v.decl.strokes[j]
+                    let drift = v.decl.drift[j]
+                    let a = ui.canvas.drifted(st,drift,0u64)
+                    let b = ui.canvas.drifted(st,drift,510000000u64)
+                    if std.simd.f32x4.to_array(a.ctrl)[2u64] != std.simd.f32x4.to_array(b.ctrl)[2u64]
+                        || std.simd.f16x4.to_array(a.arc)[1u64] != std.simd.f16x4.to_array(b.arc)[1u64]
+                        || std.simd.f16x4.to_array(a.ink)[3u64] != std.simd.f16x4.to_array(b.ink)[3u64] {
+                        changed = true
+                    }
+                }
+                assert changed == moving
+            }
+        }
+    }
+}
+
+test "loader sizing handles invalid and extreme inputs" {
+    assert bui.loader_size(bui.LoaderSpec { size:std.f32.NAN }).h == 24.0
+    assert bui.loader_size(bui.LoaderSpec { size:std.f32.INFINITY }).h == 24.0
+    assert bui.loader_size(bui.LoaderSpec { size:-1.0 }).h == 24.0
+    assert bui.loader_size(bui.LoaderSpec { size:2.0 }).h == 8.0
+    assert bui.loader_size(bui.LoaderSpec { size:3000.0 }).h == 256.0
+    let sweep = bui.loader_size(bui.LoaderSpec { kind:.Sweep, size:20.0 })
+    assert sweep.h == 20.0 && sweep.w == 76.0
+}
+
+test "surface preserves custom gradient colors, orientation, shadow and radius" {
+    let a = ui.Color.from_rgb(0xa11932u32,1.0)
+    let b = ui.Color.from_rgb(0x371b22u32,1.0)
+    let st = bui.surface_style(bui.SurfaceSpec {
+        kind:.Gradient, from_color:.Some(a), to_color:.Some(b), vertical:false,
+        radius:4.0, shadow:0.35, shadow_blur:14.0, shadow_dy:-3.0
+    },true)
+    let .Some(gradient) = st.gradient else { assert false; return }
+    assert gradient.from == a && gradient.to == b && !gradient.vertical
+    assert st.radius == 4.0 && st.shadow_alpha == 0.35
+    assert st.shadow_dy == -3.0 && st.shadow_blur == 14.0
+    let edges = bui.surface_style(bui.SurfaceSpec { radii:.Some(ui.CornerRadii.new(0.0,12.0,-1.0,6.0)) },false)
+    let .Some(r) = edges.radii else { assert false; return }
+    assert r == ui.CornerRadii.new(0.0,12.0,0.0,6.0)
+}
+
+test "glass defaults inline and reserves backdrop frost for the macOS overlay path" {
+    let spec = bui.SurfaceSpec { kind:.Glass, radius:-1.0, shadow:9.0, shadow_blur:std.f32.NAN }
+    let flat = bui.surface_style(spec,false)
+    assert !flat.overlay && flat.glass == ui.Glass.Flat && flat.frost == 0.0
+    assert flat.radius == 0.0 && flat.shadow_alpha == 1.0 && flat.shadow_blur == 0.0
+    assert flat.border_w > 0.0 && flat.bg is .Some(_)
+    let st = bui.surface_style(bui.SurfaceSpec { frost:0.7, ..spec },true)
+    assert !st.blocks_input
+    if std.os.target_os() == 2u8 {
+        assert st.overlay && st.frost == 0.7 && st.glass == ui.Glass.Surface
+    } else {
+        assert !st.overlay && st.frost == 0.0 && st.glass == ui.Glass.Flat
+    }
+}

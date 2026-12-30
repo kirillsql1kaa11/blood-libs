@@ -1,0 +1,168 @@
+namespace bui
+
+@derive(Copy, Eq)
+pub enum LoaderKind { Spinner, Dots, Bars, PulseRing, Skeleton, Sweep }
+
+@derive(Copy)
+pub struct LoaderSpec {
+    kind: bui.LoaderKind = .Spinner
+    size: f32 = 24.0
+    animate: bool = true
+    ink: Option<ui.Color> = .None
+}
+
+pub fn loader_size(spec: bui.LoaderSpec) -> ui.Size {
+    let n: f32 = if std.f32.is_finite(spec.size) && spec.size > 0.0 {
+        std.num.clamp<f32>(spec.size, 8.0, 256.0)
+    } else { 24.0 }
+    let factor: f32 = match spec.kind {
+        .Dots => 1.65
+        .Skeleton => 3.2
+        .Sweep => 3.8
+        _ => 1.0
+    }
+    ui.Size { w: n * factor, h: n }
+}
+
+priv fn loader_line(mut c: ui.canvas.Ctx, x0:f32, y0:f32, x1:f32, y1:f32, st:ui.canvas.StrokeStyle) {
+    c.line(ui.canvas.Pt.new(x0,y0),ui.canvas.Pt.new(x1,y1),st)
+}
+
+priv fn loader_paint(mut c:ui.canvas.Ctx, spec:bui.LoaderSpec, ink:ui.Color) {
+    let w = c.bounds.w
+    let h = c.bounds.h
+    let center = ui.canvas.Pt.new(w*0.5,h*0.5)
+    let base = ui.canvas.StrokeStyle { ink, width: h*0.11, caps: ui.CAP_ROUND }
+    let track = ui.canvas.StrokeStyle { ink: ink.with_alpha(0.20), ..base }
+    match spec.kind {
+        .Spinner => {
+            let drift: ui.canvas.Drift = if spec.animate { .Spin { rad_per_s: 4.8 } } else { .Still }
+            c.arc(center,h*0.39,-1.5708,3.1416,ui.canvas.StrokeStyle { drift, ..base })
+        }
+        .PulseRing => {
+            c.arc(center,h*0.39,-1.5708,4.7124,track)
+            let drift: ui.canvas.Drift = if spec.animate { .Fill { period_ns: 1500000000u64 } } else { .Still }
+            c.arc(center,h*0.39,-1.5708,4.7124,ui.canvas.StrokeStyle { s1: if spec.animate {1.0} else {0.64}, drift, ..base })
+        }
+        .Dots => {
+            for i in 0u64..3u64 {
+                let x = w * (0.18 + i.to_f32()*0.32)
+                let drift: ui.canvas.Drift = if spec.animate {
+                    .Breathe { period_ns: 1100000000u64 + i*160000000u64, low: 0.25 }
+                } else { .Still }
+                loader_line(mut c,x,h*0.5,x+h*0.012,h*0.5,ui.canvas.StrokeStyle { drift, width: h*0.34, ..base })
+            }
+        }
+        .Bars => {
+            for i in 0u64..3u64 {
+                let x = w * (0.16 + i.to_f32()*0.34)
+                let top = if i == 1u64 { 0.11 } else if i == 0u64 { 0.29 } else { 0.39 }
+                let drift: ui.canvas.Drift = if spec.animate {
+                    .Fill { period_ns: 740000000u64 + i*210000000u64 }
+                } else { .Still }
+                loader_line(mut c,x,h*0.86,x,h*top,ui.canvas.StrokeStyle { width: h*0.17, drift, ..base })
+            }
+        }
+        .Skeleton => {
+            for i in 0u64..3u64 {
+                let y = h*(0.15 + i.to_f32()*0.35)
+                let right = if i == 0u64 { 0.72 } else if i == 1u64 { 0.94 } else { 0.56 }
+                let drift: ui.canvas.Drift = if spec.animate {
+                    .Breathe { period_ns: 1650000000u64, low: 0.42 }
+                } else { .Still }
+                loader_line(mut c,h*0.14,y,w*right,y,ui.canvas.StrokeStyle { drift, ink: ink.with_alpha(0.42), width: h*0.17, ..base })
+            }
+        }
+        .Sweep => {
+            let start = h*0.14
+            let end = w-start
+            loader_line(mut c,start,h*0.5,end,h*0.5,ui.canvas.StrokeStyle { width: h*0.21, ..track })
+            let drift: ui.canvas.Drift = if spec.animate { .Slide { period_ns: 1280000000u64 } } else { .Still }
+            loader_line(mut c,start,h*0.5,end,h*0.5,ui.canvas.StrokeStyle {
+                s0: if spec.animate {0.0} else {0.27}
+                s1: if spec.animate {0.34} else {0.61}
+                width: h*0.21
+                drift
+                ..base
+            })
+        }
+    }
+}
+
+pub fn loader<Msg>(mut v:ui.View<Msg>, key:str, spec:bui.LoaderSpec, dark:bool) {
+    let theme = if dark {ui.Theme.dark()} else {ui.Theme.light()}
+    let ink = spec.ink ?? theme.accent
+    let active = bui.LoaderSpec { animate: spec.animate && v.springs.pref == ui.MotionPref.Full, ..spec }
+    v.canvas(key,bui.loader_size(active),|mut c,_| { loader_paint(mut c,active,ink) })
+    v.decorative()
+}
+
+@derive(Copy, Eq)
+pub enum SurfaceKind { Solid, Gradient, Glass }
+
+@derive(Copy)
+pub struct SurfaceSpec {
+    kind: bui.SurfaceKind = .Solid
+    radius: f32 = 12.0
+    radii: Option<ui.CornerRadii> = .None
+    pad: f32 = 16.0
+    gap: f32 = 8.0
+    from_color: Option<ui.Color> = .None
+    to_color: Option<ui.Color> = .None
+    vertical: bool = true
+    shadow: f32 = 0.0
+    shadow_blur: f32 = 16.0
+    shadow_dy: f32 = 4.0
+    frost: f32 = 0.0
+}
+
+pub fn surface_style(spec:bui.SurfaceSpec, dark:bool) -> ui.Style {
+    let t = if dark {ui.Theme.dark()} else {ui.Theme.light()}
+    let radii: Option<ui.CornerRadii> = match spec.radii {
+        .Some(r) => .Some(ui.CornerRadii.new(ui.nonneg_f32(r.tl),ui.nonneg_f32(r.tr),ui.nonneg_f32(r.br),ui.nonneg_f32(r.bl)))
+        .None => .None
+    }
+    let base = ui.Style {
+        radii
+        radius: ui.nonneg_f32(spec.radius)
+        pad: ui.Insets.all(ui.nonneg_f32(spec.pad))
+        bg: .Some(spec.from_color ?? t.surface)
+        border: .Some(t.border)
+        border_w: 1.0
+        shadow_alpha: ui.clamp01(spec.shadow)
+        shadow_blur: ui.nonneg_f32(spec.shadow_blur)
+        shadow_dy: if std.f32.is_finite(spec.shadow_dy) {spec.shadow_dy} else {0.0}
+    }
+    match spec.kind {
+        .Solid => base
+        .Gradient => ui.Style {
+            gradient: .Some(ui.Gradient {
+                from: spec.from_color ?? ui.Color.over_srgb(t.surface,t.accent,0.27)
+                to: spec.to_color ?? t.surface
+                vertical: spec.vertical
+                rim_alpha: 0.12
+            })
+            ..base
+        }
+        .Glass => {
+            let frost = ui.clamp01(spec.frost)
+            let native_overlay = frost > 0.0 && std.os.target_os() == 2u8
+            ui.Style {
+                bg: .Some(spec.from_color ?? t.surface.with_alpha(0.72))
+                border: .Some(spec.to_color ?? t.text.with_alpha(0.22))
+                overlay: native_overlay
+                blocks_input: false
+                frost: if native_overlay {frost} else {0.0}
+                glass: if native_overlay {.Surface} else {.Flat}
+                ..base
+            }
+        }
+    }
+}
+
+pub fn surface<Msg>(mut v:ui.View<Msg>, key:str, spec:bui.SurfaceSpec, dark:bool, body:|mut ui.View<Msg>| -> ()) {
+    let style = v.style(bui.surface_style(spec,dark))
+    v.col(key,ui.Box { h:.Hug, gap:ui.nonneg_f32(spec.gap), style }) { mut v =>
+        body(mut v)
+    }
+}

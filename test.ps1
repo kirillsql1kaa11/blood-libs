@@ -21,6 +21,8 @@ try {
     if (!$xml.GetElementsByTagName('w:outlineLvl').Count) { throw 'Missing heading' }
 } finally { $zip.Dispose() }
 Write-Output "DOCX PASS $file"
+Invoke-DemoTest '--test-showcase' 0
+Write-Output 'Blood UI headless showcase PASS'
 if ($Notify) {
     Invoke-DemoTest '--test-notify' 0
     Write-Output 'Shell_NotifyIconW PASS'

@@ -1,6 +1,21 @@
 # blood-ui
 
-Four typed components for the official [Blood UI](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/ui) view. Pass stable keys, the current theme and your own messages. The application owns the state.
+Native, typed components for the official [Blood UI](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/ui) view. Blood UI 0.2.0 expands the original four controls into a configurable component library. Pass stable keys, the current appearance and your own typed messages; the application owns state.
+
+[Interactive component gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/) · [Русская документация](https://kirillsql1kaa11.github.io/blood-libs/) · [English documentation](https://kirillsql1kaa11.github.io/blood-libs/en/)
+
+## Components
+
+| Group | Components |
+| --- | --- |
+| Basics | `card`, `primary`, `toggle`, `progress` |
+| [Form controls](forms.md) | `text_input`, `dropdown`, `checkbox`, `radio_group`, `slider` — plain, outlined and filled variants |
+| [Navigation and overlays](navigation.md) | `modal`, `tabs`, `side_nav`, `drag_pair`, `page` |
+| [Motion and materials](effects.md) | `loader` (six variants), `surface`, `surface_style` (solid, gradient and tinted glass), configurable rounding/shadow |
+
+## Original API
+
+The four 0.1.0 functions remain compatible:
 
 ```blood
 @derive(Copy, Eq) enum Msg { Theme, Export }
@@ -13,4 +28,27 @@ fn drawPanel(mut v: ui.View<Msg>, dark: bool) {
 }
 ```
 
-The progress value is clamped to 0–1 with a spring transition. Width is in layout points. The last boolean on `primary` enables the button. The first boolean on `toggle` is the checked state. See the [complete app](../examples/main.blood).
+The progress value is clamped to 0–1 with a spring transition. Width is in layout points. The last boolean on `primary` enables the button; the first boolean on `toggle` is the checked state.
+
+## Independent version and installation
+
+Blood UI 0.2.0 uses Blood 0.0.25. It adds components without changing `blood-docx` or `blood-notify`; the original shared `v0.1.0` tag remains available. The UI package's own release tag is `blood-ui-v0.2.0`.
+
+Using the Blood Libs installer from a checkout:
+
+```shell
+python installer/blood_libs.py install blood-ui --project ../my-app
+```
+
+The installer resolves the official `ui` dependency with the required FFI and callback. See the [root instructions](../README.md#using-a-package) for installation and version selection.
+
+## Native showcase
+
+Build the Windows demo from the repository root and open its native studio:
+
+```powershell
+pwsh -File build.ps1
+.\\out\\Demo.exe --showcase
+```
+
+The [showcase source](../examples/ui_showcase.blood) exercises forms, overlays, navigation, motion and materials in the real UI. The web gallery uses HTML previews; it does not execute the Blood runtime. In-app drag and drop is not operating-system file import. Glass effects depend on the host; see the native material reference.
