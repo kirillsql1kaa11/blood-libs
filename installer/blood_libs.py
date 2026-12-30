@@ -18,7 +18,7 @@ BLOOD_COMMIT = "427981f4d5a53da52eaa1f70b75170bd23c2de46"
 CALLBACK = "blood_ui_live_relayout_cb"
 PACKAGES = {
     "docx": ("blood-docx", "Rich Word documents, templates and Markdown"),
-    "notify": ("blood-notify", "Windows notification area (FFI)"),
+    "notify": ("blood-notify", "Desktop notifications (FFI; Process in new releases)"),
     "bui": ("blood-ui", "Desktop UI components (FFI; also installs official ui)"),
     "xlsx": ("blood-xlsx", "Create and edit Excel workbooks"),
     "tray": ("blood-tray", "Windows tray icons and menus (FFI)"),
@@ -28,7 +28,7 @@ PACKAGES = {
 }
 FILES = ("package.blood", "package.lock")
 FFI_PACKAGES = {"notify", "bui", "tray", "clipboard", "gamepad", "updater"}
-PACKAGE_CAPS = {"updater": ("Fs", "Process")}
+PACKAGE_CAPS = {"updater": ("Fs", "Process"), "notify": ("Process",)}
 
 
 class Release(NamedTuple):
@@ -75,6 +75,12 @@ def package_release(key, version="latest"):
     return matches[0]
 
 
+def release_caps(key, release):
+    if key == "notify" and release == COMMON_RELEASE:
+        return ()
+    return PACKAGE_CAPS.get(key, ())
+
+
 def plan(names, version="latest"):
     aliases = {key: key for key in PACKAGES}
     aliases.update({value[0]: key for key, value in PACKAGES.items()})
@@ -96,8 +102,8 @@ def plan(names, version="latest"):
         args = [URL, f"--tag={release.tag}", f"--name={key}", f"--path={PACKAGES[key][0]}"]
         if key in FFI_PACKAGES:
             args.append("--allow-ffi")
-        if key in PACKAGE_CAPS:
-            args.append("--caps=" + ",".join(PACKAGE_CAPS[key]))
+        if caps := release_caps(key, release):
+            args.append("--caps=" + ",".join(caps))
         result.append(Target(key, args, release))
     return result
 
@@ -175,7 +181,7 @@ def verify_release(binary, stage, target):
         valid = (src.get("kind") == "git" and src.get("url") == URL and src.get("tag") == release.tag
                  and src.get("commit") == release.commit and src.get("path") == PACKAGES[key][0]
                  and info.get("allow_ffi") is (key in FFI_PACKAGES)
-                 and sorted(info.get("caps", [])) == sorted(PACKAGE_CAPS.get(key, ()))
+                 and sorted(info.get("caps", [])) == sorted(release_caps(key, release))
                  and info.get("version") == release.version)
     if not valid or info.get("name") != key or not info.get("cached"):
         raise InstallError(f"Resolved {key!r} does not match the reviewed release or is not cached.")

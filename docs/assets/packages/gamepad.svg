@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="title description">
+  <title id="title">Blood Gamepad</title>
+  <desc id="description">Controller with a direction pad and two buttons</desc>
+  <path fill="#191318" stroke="#763247" stroke-width="2" d="M5 1h48l10 10v48l-4 4H11L1 53V5z"/>
+  <path fill="#f3e5e3" d="M21 18h5l3 3h7l3-3h4c6 0 9 5 11 13l3 13c1 6-4 9-9 6l-9-8H25l-9 8c-5 3-10 0-9-6l3-13c2-8 5-13 11-13z"/>
+  <path fill="#9d2543" d="M17 25h5v5h5v5h-5v5h-5v-5h-5v-5h5z"/>
+  <g fill="#c62147"><circle cx="40" cy="33" r="3.3"/><circle cx="47" cy="27" r="3.3"/></g>
+</svg>

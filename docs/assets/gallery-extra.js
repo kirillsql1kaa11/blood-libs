@@ -22,7 +22,7 @@
     info:[t('Проект готов к работе.','Your workspace is ready.'),t('В проекте три документа.','Your workspace has three documents.'),t('Последняя сборка сохранена.','The last build was saved.')]
   };
   const memory = new Map();
-  const q = s => JSON.stringify(String(s));
+  const q = s => JSON.stringify(String(s).replaceAll('$', () => '$$'));
   const arr = values => '['+values.map(q).join(', ')+']';
   const f = n => Number(n).toFixed(1);
   function paintCode(node, source) {
@@ -191,11 +191,11 @@
       markBadge();const card=el('div','gx-page'),title=el('strong'),desc=el('p'),row=el('div','gx-page-nav');card.append(title,desc);
       const keys=['overview','files','history'];
       function show(i,animate=true){m.tab=i;title.textContent=presets.pages[i];desc.textContent=presets.info[i];card.dataset.page=keys[i];
-        if(animate&&!m.reducing&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&card.animate){card.getAnimations().forEach(x=>x.cancel());card.animate([{opacity:.15},{opacity:1}],{duration:240,easing:'ease-out'});}
+        if(animate&&!m.reducing&&!window.BloodGalleryAdvanced.reduce()&&card.animate){card.getAnimations().forEach(x=>x.cancel());card.animate([{opacity:.15},{opacity:1}],{duration:240,easing:'ease-out'});}
         sync();}
       const prev=button(t('Назад','Previous'),()=>show((m.tab+2)%3)),next=button(t('Далее','Next'),()=>show((m.tab+1)%3));row.append(prev,next);stage.append(card,row);
       checkOpt('reduce',t('Без анимации','Reduced motion'),'reducing',()=>{if(m.reducing && card.getAnimations)card.getAnimations().forEach(x=>x.cancel());});
-      snip=()=> 'bui.page(mut v, '+q(keys[m.tab])+', '+m.reducing+') { mut v =>\n    bui.card(mut v, "summary", '+q(presets.pages[m.tab])+',\n        '+q(presets.info[m.tab])+', '+dark()+')\n}';show(m.tab,false);
+      snip=()=> 'bui.page(mut v, '+q(keys[m.tab])+', '+(m.reducing||window.BloodGalleryAdvanced.reduce())+') { mut v =>\n    bui.card(mut v, "summary", '+q(presets.pages[m.tab])+',\n        '+q(presets.info[m.tab])+', '+dark()+')\n}';show(m.tab,false);
     }
     if(key==='loader'){
       const box=el('div','gx-load-zone'),loader=el('div','gx-loader'),label=el('span','gx-status',t('Загрузка…','Loading…'));
@@ -204,7 +204,7 @@
       function paint(){loader.dataset.kind=m.loader;loader.dataset.play=m.animate;loader.style.setProperty('--s',m.size+'px');}
       choose('loader',t('Вид загрузки','Loader type'),modes,'loader',paint);
       sliderOpt('size',t('Размер, пт','Size, pt'),16,64,1,'size',paint);checkOpt('animate',t('Анимация','Animate'),'animate',paint);
-      snip=()=> 'bui.loader(mut v, "status", bui.LoaderSpec {\n    kind: .'+m.loader+', size: '+f(m.size)+', animate: '+m.animate+'\n}, '+dark()+')';paint();
+      snip=()=> 'bui.loader(mut v, "status", bui.LoaderSpec {\n    kind: .'+m.loader+', size: '+f(m.size)+', animate: '+(m.animate&&!window.BloodGalleryAdvanced.reduce())+'\n}, '+dark()+')';paint();
     }
     if(key==='surface'){
       const wrap=el('div','gx-material-scene'),face=el('div','gx-material'),eyebrow=el('span','gx-eyebrow',t('РАБОЧАЯ ОБЛАСТЬ','WORKSPACE'));
@@ -219,5 +219,5 @@
     }
     return sync;
   }
-  window.BloodGallery=Object.freeze({has:key=>Object.hasOwn(descriptions,key),details:key=>descriptions[key],render});
+  window.BloodGallery=Object.freeze({has:key=>Object.hasOwn(descriptions,key),details:key=>descriptions[key],render,paintCode});
 })();

@@ -6,6 +6,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "https://github.com/kirillsql1kaa11/blood-libs"
 RU = {
+    'Native context menus, tooltips, calendar, RGB color picker, sortable tables, search field, avatars, badges, accordions, skeleton loading, command palette and toolbar.': 'Нативные контекстные меню, подсказки, календарь, выбор RGB-цвета, сортируемые таблицы, поиск, аватары, бейджи, аккордеоны, скелетоны, командная палитра и панель инструментов.',
+    'Custom app-owned palettes, system appearance detection, reduced motion policy, spring values and interactive hover and press feedback.': 'Пользовательские палитры, определение темы ОС, уменьшенная анимация, пружинные переходы и реакция на наведение и нажатие.',
+    'Bilingual expanded interactive gallery and standalone mini-app examples: Xbox Input Lab and Report Kit.': 'Расширенная двуязычная галерея и отдельные мини-приложения Xbox Input Lab и Report Kit.',
+    'Distinct package logos and bilingual contributor guide.': 'Отдельные логотипы пакетов и двуязычный гайд для контрибьюторов.',
+    'Windowless desktop notification API with Windows ToastGeneric, Linux freedesktop notifications and basic macOS Notification Center delivery.': 'API уведомлений без окна: Windows ToastGeneric, Linux freedesktop и базовые уведомления macOS.',
+    'Windows local images, protocol actions, duration and audio options, progress, tagged replacement, groups and native scheduling; Linux capability-based notification actions and replacement.': 'В Windows — локальные изображения, действия через протокол, длительность и звук, прогресс, замена по тегу, группы и планировщик; в Linux — действия и замена с учётом возможностей системы.',
+    'Validated payloads, portable in-process notification queue and delayed delivery, with explicit unsupported-platform errors and legacy tray API compatibility.': 'Валидация данных, переносимая очередь и отложенные уведомления в процессе, явные ошибки неподдерживаемых возможностей и совместимость со старым API трея.',
     'Native rich text, merged table cells, embedded PNG/JPEG images and image extraction, bullets and numbered lists.': 'Форматированный текст, объединение ячеек таблиц, вставка и извлечение PNG/JPEG, маркированные и нумерованные списки.',
     'Page margins and orientation, headers and footers, PAGE and TOC fields, hyperlinks and watermarks.': 'Поля и ориентация страниц, колонтитулы, поля PAGE и TOC, гиперссылки и водяные знаки.',
     'Cross-run text replacement, template values, supported document merging and Markdown conversion; legacy API preserved.': 'Замена текста между фрагментами, шаблоны, объединение поддерживаемых документов и преобразование Markdown; старый API сохранён.',

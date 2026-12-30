@@ -118,6 +118,10 @@ pub struct SurfaceSpec {
 
 pub fn surface_style(spec:bui.SurfaceSpec, dark:bool) -> ui.Style {
     let t = if dark {ui.Theme.dark()} else {ui.Theme.light()}
+    bui.palette_surface_style(t,spec)
+}
+
+pub fn palette_surface_style(t:ui.Theme, spec:bui.SurfaceSpec) -> ui.Style {
     let radii: Option<ui.CornerRadii> = match spec.radii {
         .Some(r) => .Some(ui.CornerRadii.new(ui.nonneg_f32(r.tl),ui.nonneg_f32(r.tr),ui.nonneg_f32(r.br),ui.nonneg_f32(r.bl)))
         .None => .None

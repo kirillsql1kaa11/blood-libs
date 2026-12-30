@@ -1,6 +1,8 @@
 # blood-ui
 
-Native, typed components for the official [Blood UI](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/ui) view. Blood UI 0.2.0 expands the original four controls into a configurable component library. Pass stable keys, the current appearance and your own typed messages; the application owns state.
+<img src="../docs/assets/packages/ui.svg" width="48" height="48" alt="">
+
+Native, typed components for the official [Blood UI](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/ui) view. Blood UI 0.3.0 adds advanced native controls and app-owned appearance settings to the configurable component library. Pass stable keys, the current appearance and your own typed messages; the application owns state.
 
 [Interactive component gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/) · [Русская документация](https://kirillsql1kaa11.github.io/blood-libs/) · [English documentation](https://kirillsql1kaa11.github.io/blood-libs/en/)
 
@@ -11,7 +13,8 @@ Native, typed components for the official [Blood UI](https://github.com/anomalyc
 | Basics | `card`, `primary`, `toggle`, `progress` |
 | [Form controls](forms.md) | `text_input`, `dropdown`, `checkbox`, `radio_group`, `slider` — plain, outlined and filled variants |
 | [Navigation and overlays](navigation.md) | `modal`, `tabs`, `side_nav`, `drag_pair`, `page` |
-| [Motion and materials](effects.md) | `loader` (six variants), `surface`, `surface_style` (solid, gradient and tinted glass), configurable rounding/shadow |
+| [Advanced native controls](advanced.md) | `context_menu`, `tooltip`, `calendar`, `color_picker`, `sort_table`, `search_bar`, `avatar`, `badge`, `accordion`, `skeleton`, `command_palette`, `toolbar` |
+| [Motion and materials](effects.md) | `loader` (six variants), `surface`, `surface_style` (solid, gradient and tinted glass), configurable rounding/shadow, app palettes, system theme, springs and press/hover feedback |
 
 ## Original API
 
@@ -32,7 +35,7 @@ The progress value is clamped to 0–1 with a spring transition. Width is in lay
 
 ## Independent version and installation
 
-Blood UI 0.2.0 uses Blood 0.0.25. It adds components without changing `blood-docx` or `blood-notify`; the original shared `v0.1.0` tag remains available. The UI package's own release tag is `blood-ui-v0.2.0`.
+Blood UI 0.3.0 uses Blood 0.0.25. The original shared `v0.1.0` tag and standalone `blood-ui-v0.2.0` tag remain available. The UI package's own current release tag is `blood-ui-v0.3.0`.
 
 Using the Blood Libs installer from a checkout:
 
@@ -51,4 +54,4 @@ pwsh -File build.ps1
 .\\out\\Demo.exe --showcase
 ```
 
-The [showcase source](../examples/ui_showcase.blood) exercises forms, overlays, navigation, motion and materials in the real UI. The web gallery uses HTML previews; it does not execute the Blood runtime. In-app drag and drop is not operating-system file import. Glass effects depend on the host; see the native material reference.
+The [showcase source](../examples/ui_showcase.blood) exercises forms, overlays, navigation, motion, materials and an Advanced catalog with filtering, sorting, date/color editing and the command palette in the real UI. The new advanced widgets have native Blood APIs and tests. The web gallery uses HTML previews; it does not execute the Blood runtime. In-app drag and drop is not operating-system file import. Glass effects depend on the host; see the native material reference.

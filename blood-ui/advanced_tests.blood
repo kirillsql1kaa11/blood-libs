@@ -1,0 +1,226 @@
+namespace bui.advanced_tests
+
+enum Msg {
+    Menu, Palette, Close, Details, Hint, Clear,
+    Pick(u64), Tool(u64), Query(str), Date(bui.CalendarDate), Color(bui.RgbEdit), Sort(bui.TableSort)
+}
+struct App {
+    menu:bool=false, palette:bool=false, expanded:bool=false, hint:bool=false,
+    picked:Option<u64> = .None, tool:u64=0, query:str="",
+    date:bui.CalendarDate=bui.CalendarDate {year:2024,month:1,day:31},
+    rgb:bui.RgbValue=bui.RgbValue {r:10,g:30,b:65}, sort:bui.TableSort=bui.TableSort {}
+}
+priv fn on(mut s:App,move msg:Msg,move cmds:ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Menu => s.menu=true
+        .Palette => { s.palette=true; s.query=""; cmds.focus(bui.command_query_id(ui.key("root"),"palette")) }
+        .Close => { s.menu=false; s.palette=false }
+        .Details => s.expanded=!s.expanded
+        .Hint => s.hint=!s.hint
+        .Clear => s.query=""
+        .Pick(i) => { s.picked=.Some(i); s.menu=false; s.palette=false }
+        .Tool(i) => s.tool=i
+        .Query(q) => s.query=move q
+        .Date(d) => s.date=d
+        .Color(c) => s.rgb=bui.apply_rgb(s.rgb,c)
+        .Sort(x) => s.sort=x
+    }
+    move cmds
+}
+priv fn data_draw(s:App,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    bui.calendar(mut v,"date",s.date,true,|d| Msg.Date(d))
+    bui.color_picker(mut v,"color",s.rgb,true,|c| Msg.Color(c))
+    bui.sort_table(mut v,"table",["Name","Kind"],["Map","Tool","Audio","Lib"],s.sort,true,|order| Msg.Sort(order))
+    v.end(move root)
+}
+priv fn utilities_draw(s:App,mut v:ui.View<Msg>) {
+    let root=v.open_stack("root",ui.Box.fill())
+    let main=v.open_col("main",ui.Box.fill())
+    bui.context_menu(mut v,"menu","Actions",["Open","Rename"],s.menu,false,.Menu,.Close,|i| Msg.Pick(i))
+    bui.search_bar(mut v,"find","Search",s.query,false,|move q| Msg.Query(move q),.Clear)
+    bui.tooltip(mut v,"help","Details","Native help",s.hint,false,.Hint)
+    bui.avatar(mut v,"avatar","BL",.None,36.0,.Circle,false)
+    bui.badge(mut v,"badge","Stable",.Ok,false)
+    bui.accordion(mut v,"more","Details",s.expanded,false,.Details,|mut v| { v.text("content","Content",ui.StyleId.none()) })
+    bui.toolbar(mut v,"tools",["Edit","Preview"],.Some(s.tool),false,|i| Msg.Tool(i))
+    bui.skeleton(mut v,"loading",if s.tool==0 {.Article} else {.Profile},false)
+    v.end(move main)
+    bui.command_palette(mut v,"palette",s.palette,s.query,["Open docs","Switch theme","Open file"],false,.Palette,.Close,|move q| Msg.Query(move q),|i| Msg.Pick(i))
+    v.end(move root)
+}
+
+test "bui advanced calendar covers Gregorian leap rules, month boundaries and weekday" {
+    assert bui.month_days(1900,2)==28 && bui.month_days(2000,2)==29 && bui.month_days(2024,13)==0
+    assert bui.calendar_weekday(bui.CalendarDate {year:2024,month:1,day:1})==0
+    assert bui.calendar_weekday(bui.CalendarDate {year:2024,month:2,day:29})==3
+    assert bui.calendar_date(bui.CalendarDate {year:0,month:17,day:64})==bui.CalendarDate {year:1,month:12,day:31}
+    assert bui.calendar_step_month(bui.CalendarDate {year:2024,month:1,day:31},true)==bui.CalendarDate {year:2024,month:2,day:29}
+    assert bui.calendar_step_month(bui.CalendarDate {year:2023,month:1,day:31},false)==bui.CalendarDate {year:2022,month:12,day:31}
+    let first=bui.CalendarDate {year:1,month:1,day:12}
+    let last=bui.CalendarDate {year:9999,month:12,day:31}
+    assert bui.calendar_step_month(first,false)==first && bui.calendar_step_month(last,true)==last
+}
+test "bui advanced table keeps equal keys stable; search preserves Unicode and matches ASCII case" {
+    let cells=["Z","x","A","x","B","y","partial"]
+    let by_name=bui.table_order(2,cells,bui.TableSort {})
+    let groups=bui.table_order(2,cells,bui.TableSort {column:1,descending:true})
+    let unchanged=bui.table_order(2,cells,bui.TableSort {column:3})
+    assert by_name.len()==3 && by_name[0]==1 && by_name[1]==2 && by_name[2]==0
+    assert groups.len()==3 && groups[0]==2 && groups[1]==0 && groups[2]==1
+    assert unchanged[0]==0 && unchanged[1]==1 && unchanged[2]==2
+    assert bui.table_order(0,cells,bui.TableSort {}).len()==0
+    assert bui.search_matches("Журнал DOCX","docx") && bui.search_matches("Журнал","нал")
+    assert bui.search_matches("","") && !bui.search_matches("abc","abc!") && !bui.search_matches("Aba","ac")
+}
+test "bui advanced calendar, RGB sliders and sortable table dispatch actual controls" {
+    let app=App {}
+    let w=ui.Scene.open<Msg>(220,540.0,720.0)
+    w.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    let root=ui.key("root")
+    let date=root.child("date")
+    let _=w.step_with(app,mut sh,ui.OutlineText {},data_draw)
+    w.input_with(mut app,.Activate {id:date.child("header").child("next")},data_draw,on)
+    assert app.date.month==2 && app.date.day==29
+    let _=w.step_with(app,mut sh,ui.OutlineText {},data_draw)
+    let first=date.child("grid").index(0).index(3).child("day")
+    w.input_with(mut app,.Activate {id:first},data_draw,on)
+    assert app.date.day==1
+    let red=root.child("color").child("red").child("action")
+    w.input_with(mut app,.Focus {id:red},data_draw,on)
+    w.input_with(mut app,.Key {key:.Right},data_draw,on)
+    assert app.rgb.r==11 && app.rgb.g==30 && app.rgb.b==65
+    let green=root.child("color").child("green").child("action")
+    let .Some(control)=w.rect_of(green) else {assert false; return}
+    let y=control.y+control.h/2.0
+    w.input_with(mut app,.Down {x:control.x+3.0,y},data_draw,on)
+    w.input_with(mut app,.Move {x:control.x+control.w-1.0,y},data_draw,on)
+    w.input_with(mut app,.Up {x:control.x+control.w-1.0,y},data_draw,on)
+    assert app.rgb.r==11 && app.rgb.g==255 && app.rgb.b==65
+    let rows=root.child("table").child("rows")
+    let .Some(a0)=w.rect_of(rows.index(0)) else {assert false; return}
+    let .Some(b0)=w.rect_of(rows.index(1)) else {assert false; return}
+    assert b0.y<a0.y
+    let kind=root.child("table").child("headers").index(1).child("sort")
+    w.input_with(mut app,.Activate {id:kind},data_draw,on)
+    assert app.sort.column==1 && !app.sort.descending
+    let _=w.step_with(app,mut sh,ui.OutlineText {},data_draw)
+    w.input_with(mut app,.Activate {id:kind},data_draw,on)
+    assert app.sort.column==1 && app.sort.descending
+    let _=w.step_with(app,mut sh,ui.OutlineText {},data_draw)
+    let .Some(a1)=w.rect_of(rows.index(0)) else {assert false; return}
+    let .Some(b1)=w.rect_of(rows.index(1)) else {assert false; return}
+    assert a1.y<b1.y
+}
+
+// Inject an actual secondary-button event; ordinary headless .Down defaults to a primary button.
+priv fn right_down(mut w:ui.Scene<Msg>,mut app:App,x:f32,y:f32) {
+    let (drv,first)=ui.engine.InputDriver.begin_input_with_meta(mut w,.Down {x,y},1u64,ui.engine.InputMeta {button:.Right,time_ns:10u64})
+    let pump=first
+    let done=false
+    defer { if !done { drv.abort(mut w) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => { utilities_draw(app,mut w.draft); pump=drv.after_draw(mut w) }
+            .On {msg} => {
+                let cmds=ui.dispatch_prepare(mut w)
+                let updated=on(mut app,move msg,move cmds)
+                ui.dispatch_commit(mut w,move updated)
+                pump=.Draw
+            }
+        }
+    }
+    done=true
+}
+
+test "bui advanced context menu binds secondary pointer and Shift F10, and Escape closes" {
+    let app=App {}
+    let w=ui.Scene.open<Msg>(180,520.0,640.0)
+    w.prefer(.Instant)
+    let sh=ui.Window.headless(.Light)
+    let menu=ui.key("root").child("main").child("menu")
+    let trigger=menu.child("trigger")
+    let _=w.step_with(app,mut sh,ui.OutlineText {},utilities_draw)
+    let .Some(r)=w.rect_of(trigger) else {assert false; return}
+    right_down(mut w,mut app,r.x+r.w/2.0,r.y+r.h/2.0)
+    assert app.menu
+    let _=w.step_with(app,mut sh,ui.OutlineText {},utilities_draw)
+    w.input_with(mut app,.Activate {id:menu.child("items").index(1).child("item")},utilities_draw,on)
+    assert !app.menu && app.picked==.Some(1u64)
+    let _=w.step_with(app,mut sh,ui.OutlineText {},utilities_draw)
+    w.input_with(mut app,.Focus {id:trigger},utilities_draw,on)
+    w.input_with(mut app,.Key {key:.F {n:10},mods:ui.Mods {shift:true}},utilities_draw,on)
+    assert app.menu
+    let _=w.step_with(app,mut sh,ui.OutlineText {},utilities_draw)
+    w.input_with(mut app,.Key {key:.Escape},utilities_draw,on)
+    assert !app.menu
+}
+test "bui advanced command palette keyboard shortcut, query, empty results, original index and Escape" {
+    let app=App {}
+    let w=ui.Scene.open<Msg>(180,520.0,640.0)
+    w.prefer(.Instant)
+    let sh=ui.Window.headless(.Light)
+    let root=ui.key("root")
+    let id=bui.command_query_id(root,"palette")
+    let panel=root.child("palette").child("center").child("middle").child("panel")
+    let results=panel.child("results")
+    let _=w.step_with(app,mut sh,ui.OutlineText {},utilities_draw)
+    w.input_with(mut app,.Key {key:.Char {ch:'k'}, mods:ui.Mods {ctrl:true}},utilities_draw,on)
+    let _=w.step_with(app,mut sh,ui.OutlineText {},utilities_draw)
+    assert app.palette && w.rect_of(id).is_some()
+    let no_match=ui.FieldChange {operation:.Paste,text:"xyz",selection:ui.FieldSelection {anchor:0,caret:0}}
+    assert w.edit_field_with(mut app,id,no_match,utilities_draw,on)
+    let _=w.step_with(app,mut sh,ui.OutlineText {},utilities_draw)
+    assert w.rect_of(results.child("empty")).is_some()
+    let pick_theme=ui.FieldChange {operation:.Paste,text:"THEME",selection:ui.FieldSelection {anchor:0,caret:3}}
+    assert w.edit_field_with(mut app,id,pick_theme,utilities_draw,on)
+    let _=w.step_with(app,mut sh,ui.OutlineText {},utilities_draw)
+    assert w.rect_of(results.index(1).child("command")).is_some() && w.rect_of(results.index(0).child("command")).is_none()
+    w.input_with(mut app,.Focus {id},utilities_draw,on)
+    w.input_with(mut app,.Key {key:.Enter},utilities_draw,on)
+    assert !app.palette && app.picked==.Some(1u64)
+    let _=w.step_with(app,mut sh,ui.OutlineText {},utilities_draw)
+    w.input_with(mut app,.Key {key:.Char {ch:'k'}, mods:ui.Mods {cmd:true}},utilities_draw,on)
+    let _=w.step_with(app,mut sh,ui.OutlineText {},utilities_draw)
+    assert app.palette
+    w.input_with(mut app,.Key {key:.Escape},utilities_draw,on)
+    assert !app.palette
+}
+test "bui advanced search, accordion, tooltip, toolbar, avatar, badge and skeleton derive from state" {
+    let app=App {}
+    let w=ui.Scene.open<Msg>(180,520.0,640.0)
+    w.prefer(.Instant)
+    let sh=ui.Window.headless(.Light)
+    let main=ui.key("root").child("main")
+    let text=ui.OutlineText {}
+    let _=w.step_with(app,mut sh,text,utilities_draw)
+    let tip=main.child("help").child("tip")
+    let trigger=main.child("help").child("trigger")
+    assert w.rect_of(tip).is_none()
+    let .Some(box)=w.rect_of(trigger) else {assert false; return}
+    w.input_with(mut app,.Move {x:box.x+box.w/2.0,y:box.y+box.h/2.0},utilities_draw,on)
+    let _=w.step_with(app,mut sh,text,utilities_draw)
+    assert w.rect_of(tip).is_some() && !app.hint
+    w.input_with(mut app,.Move {x:519.0,y:639.0},utilities_draw,on)
+    let _=w.step_with(app,mut sh,text,utilities_draw)
+    assert w.rect_of(tip).is_none()
+    let field=main.child("find").child("query")
+    w.input_with(mut app,.Focus {id:field},utilities_draw,on)
+    let edit=ui.FieldChange {operation:.Paste,text:"forest",selection:ui.FieldSelection {anchor:0,caret:0}}
+    assert w.edit_field_with(mut app,field,edit,utilities_draw,on)
+    assert app.query=="forest"
+    let _=w.step_with(app,mut sh,text,utilities_draw)
+    w.input_with(mut app,.Activate {id:main.child("find").child("clear")},utilities_draw,on)
+    assert app.query==""
+    w.input_with(mut app,.Activate {id:main.child("help").child("trigger")},utilities_draw,on)
+    w.input_with(mut app,.Activate {id:main.child("more").child("header").child("action")},utilities_draw,on)
+    w.input_with(mut app,.Activate {id:main.child("tools").index(1).child("action")},utilities_draw,on)
+    let _=w.step_with(app,mut sh,text,utilities_draw)
+    assert app.hint && app.expanded && app.tool==1
+    assert w.rect_of(main.child("help").child("tip")).is_some()
+    assert w.rect_of(main.child("more").child("body").child("content")).is_some()
+    assert w.rect_of(main.child("loading").child("portrait")).is_some()
+    assert w.rect_of(main.child("avatar").child("initials")).is_some() && w.rect_of(main.child("badge").child("label")).is_some()
+}

@@ -2,8 +2,9 @@
   <img src="assets/logo.svg" width="104" height="104" alt="Blood Libs logo">
   <h1>Blood Libs</h1>
   <p>Create Word and Excel documents, build desktop interfaces, integrate with Windows and update applications in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
-  <p><a href="https://kirillsql1kaa11.github.io/blood-libs/">Documentation (RU)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/en/">Documentation (EN)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/gallery/">UI gallery</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/benchmarks/">Benchmarks</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/changelog/">Changelog</a> · <a href="CHANGELOG.md">Change log source</a></p>
-  <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/latest/download/Demo.exe"><img src="https://img.shields.io/badge/Download_demo-Windows_x64-e32948?style=for-the-badge" alt="Download the Windows x64 demo"></a>
+  <p><a href="https://kirillsql1kaa11.github.io/blood-libs/">Documentation (RU)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/en/">Documentation (EN)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/gallery/">UI gallery</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/benchmarks/">Benchmarks</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/changelog/">Changelog</a> · <a href="CONTRIBUTING.md">Contributing · Участие</a> · <a href="CHANGELOG.md">Change log source</a></p>
+  <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.2.0/Demo.exe"><img src="https://img.shields.io/badge/UI_showcase-0.2.0-e32948?style=for-the-badge" alt="Download UI showcase 0.2.0 for Windows x64"></a>
+  <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/latest/download/Demo.exe"><img src="https://img.shields.io/badge/Classic_demo-Windows_x64-24242e?style=for-the-badge" alt="Download the classic Windows x64 demo"></a>
   <p>
     <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-24242e" alt="Release v0.1.0"></a>
     <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.2.0"><img src="https://img.shields.io/badge/blood--ui-v0.2.0-e32948" alt="Blood UI v0.2.0"></a>
@@ -15,14 +16,14 @@
 
 | Package | Namespace | Version | What it does |
 | --- | --- | --- | --- |
-| [blood-docx](blood-docx) | `docx` | 0.2.0 | Rich DOCX documents, tables, media, formatting, templates and Markdown |
-| [blood-notify](blood-notify) | `notify` | 0.1.0 | Show and remove Windows x64 notification area icons with balloon messages |
-| [blood-ui](blood-ui) | `bui` | 0.2.0 | Native form controls, navigation, loaders, motion, and configurable surfaces |
-| [blood-xlsx](blood-xlsx) | `xlsx` | 0.1.0 | Create and edit Excel workbooks and typed cells |
-| [blood-tray](blood-tray) | `tray` | 0.1.0 | Native Windows notification-area icons and popup menus |
-| [blood-clipboard](blood-clipboard) | `clipboard` | 0.1.0 | Windows clipboard text, image and file-list formats |
-| [blood-gamepad](blood-gamepad) | `gamepad` | 0.1.0 | Xbox controller input and vibration via XInput |
-| [blood-updater](blood-updater) | `updater` | 0.1.0 | GitHub Releases update checking, verification, staging and recovery |
+| <img src="docs/assets/packages/docx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-docx](blood-docx) | `docx` | 0.2.0 | Rich DOCX documents, tables, media, formatting, templates and Markdown |
+| <img src="docs/assets/packages/notify.svg" alt="" width="24" height="24" align="absmiddle"> [blood-notify](blood-notify) | `notify` | 0.2.0 | Desktop notification delivery; Windows Toasts, Linux notifications and macOS basics |
+| <img src="docs/assets/packages/ui.svg" alt="" width="24" height="24" align="absmiddle"> [blood-ui](blood-ui) | `bui` | 0.3.0 | Forms, navigation, advanced native controls, appearance and motion |
+| <img src="docs/assets/packages/xlsx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-xlsx](blood-xlsx) | `xlsx` | 0.1.0 | Create and edit Excel workbooks and typed cells |
+| <img src="docs/assets/packages/tray.svg" alt="" width="24" height="24" align="absmiddle"> [blood-tray](blood-tray) | `tray` | 0.1.0 | Native Windows notification-area icons and popup menus |
+| <img src="docs/assets/packages/clipboard.svg" alt="" width="24" height="24" align="absmiddle"> [blood-clipboard](blood-clipboard) | `clipboard` | 0.1.0 | Windows clipboard text, image and file-list formats |
+| <img src="docs/assets/packages/gamepad.svg" alt="" width="24" height="24" align="absmiddle"> [blood-gamepad](blood-gamepad) | `gamepad` | 0.1.0 | Xbox controller input and vibration via XInput |
+| <img src="docs/assets/packages/updater.svg" alt="" width="24" height="24" align="absmiddle"> [blood-updater](blood-updater) | `updater` | 0.1.0 | GitHub Releases update checking, verification, staging and recovery |
 
 ## Try the original desktop demo
 
@@ -39,7 +40,17 @@
 
 ## Native UI showcase
 
-After building the current Windows demo, launch `./out/Demo.exe --showcase` to explore a native form, navigation, drag-and-drop, loaders and material effects. The [web gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/) is a browser preview of the same APIs.
+[Download the prebuilt UI 0.2.0 Demo.exe](https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.2.0/Demo.exe) for Windows x64. Open PowerShell in its folder and run:
+
+```powershell
+.\Demo.exe --showcase
+```
+
+Try the native form, navigation, drag-and-drop, loaders and material effects. The 0.3.0 source also includes the Advanced package catalog and Ctrl/Cmd+K command palette. Without `--showcase`, this executable opens the classic sample. [Release notes](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.2.0) · [Interactive web gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/)
+
+## Mini-apps / Мини-приложения
+
+[Field tools](mini-apps/README.md): **Xbox Input Lab** uses real XInput with a deterministic controller fixture; **Report Kit** generates a DOCX and XLSX from the same project counts. Build them on Windows with `./mini-apps/build.ps1 -Test`. Report Kit also builds on Linux.
 
 ## Examples
 
@@ -57,7 +68,17 @@ fn report() -> Vec<u8> fails { docx.Error } {
 
 [Document API and limits](blood-docx) · `replace()` retains its original single-text-element behavior; `replace_text()` searches across formatted text runs.
 
-### Notify a Windows user
+### Send a desktop notification without a window
+
+```blood
+fn finished() needs { std.sys.Process } fails { notify.NoticeError } {
+    let receipt = notify.send(notify.Notice { app_id: "Example.Export", title: "Export complete", body: "Three sheets saved" })?
+}
+```
+
+On Windows use your own registered app ID (AUMID). Linux uses the desktop notification service; macOS supports basic Notification Center delivery. Images, actions, progress, replacement, grouping and OS scheduling vary by platform: see [Blood Notify](blood-notify).
+
+### Legacy Windows tray notification
 
 ```blood
 fn saved(hwnd: u64) needs { notify.Shell } fails { notify.Error } {
@@ -102,7 +123,7 @@ python installer/blood_libs.py install blood-docx blood-notify --project ../my-a
 python installer/blood_libs.py install all --project ../my-app --dry-run
 ```
 
-Use any namespace in the package table or its full package name. The installer uses Blood's package manager and the latest reviewed tag for each package; UI also installs the official `ui` dependency. Windows integration packages use FFI, and Updater requests FFI plus explicit `Fs` and `Process` access. Use only the libraries your application needs. `--dry-run` previews an installation without applying it. The installer keeps existing dependency pins, refuses conflicting versions and only writes the manifest and lockfile after successful resolution. Workspace-root installation is not supported. Use `all --version v0.1.0` to reproduce the original three-package shared release, or choose an individual package and version (for example `blood-docx --version 0.2.0`). Use `--blood PATH` to select the compiler and `--offline` to use an already populated cache.
+Use any namespace in the package table or its full package name. The installer uses Blood's package manager and the latest reviewed tag for each package; UI also installs the official `ui` dependency. Windows integration packages use FFI. Notify 0.2.0 requests `Process`; Updater requests FFI plus explicit `Fs` and `Process` access. Use only the libraries your application needs. `--dry-run` previews an installation without applying it. The installer keeps existing dependency pins, refuses conflicting versions and only writes the manifest and lockfile after successful resolution. Workspace-root installation is not supported. Use `all --version v0.1.0` to reproduce the original three-package shared release, or choose an individual package and version (for example `blood-docx --version 0.2.0`). Use `--blood PATH` to select the compiler and `--offline` to use an already populated cache.
 
 ### Manual installation
 
@@ -119,7 +140,7 @@ Dep {
 }
 ```
 
-For Windows integration packages use the namespace and path in the table, with `allow_ffi: true`. For Updater, grant `caps: [.Fs,.Process]` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.2.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). All application and library source is Blood. Native Windows calls and the official UI backend require FFI.
+For Windows integration packages use the namespace and path in the table, with `allow_ffi: true`. For Notify 0.2.0, grant `caps: [.Process]`. For Updater, grant `caps: [.Fs,.Process]` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.3.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). Application APIs are written in Blood. Native platform integrations and the official UI backend require FFI; system appearance detection uses small host-native sources.
 
 ## Build and test
 

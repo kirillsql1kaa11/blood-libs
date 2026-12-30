@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="title description">
+  <title id="title">Blood Updater</title>
+  <desc id="description">Up arrow inside an open circular update ring</desc>
+  <path fill="#191318" stroke="#763247" stroke-width="2" d="M5 1h48l10 10v48l-4 4H11L1 53V5z"/>
+  <path fill="none" stroke="#fc486a" stroke-width="5" d="M46 15a22 22 0 1 0 8 16"/>
+  <path fill="#fc486a" d="m47 9 1 13-13-3z"/>
+  <path fill="#f3e5e3" d="m32 18 12 13-4 4-5-6v15h-6V29l-5 6-4-4z"/>
+</svg>

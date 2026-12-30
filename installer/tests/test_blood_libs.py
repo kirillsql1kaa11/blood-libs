@@ -107,10 +107,13 @@ class InstallTests(unittest.TestCase):
             self.assertEqual("--allow-ffi" in plan[key].args, key in CLI.FFI_PACKAGES)
             if key == "updater":
                 self.assertIn("--caps=Fs,Process", plan[key].args)
+            elif key == "notify" and plan[key].release != CLI.COMMON_RELEASE:
+                self.assertIn("--caps=Process", plan[key].args)
             else:
                 self.assertFalse(any(arg.startswith("--caps=") for arg in plan[key].args))
         historical = {t.key for t in CLI.plan(["all"], "v0.1.0")}
         self.assertEqual(historical, {"docx", "notify", "bui", "ui"})
+        self.assertNotIn("--caps=Process", CLI.plan(["notify"], "v0.1.0")[-1].args)
 
     def test_verifier_uses_selected_release_metadata(self):
         new = CLI.Release("0.2.0", "blood-ui-v0.2.0", "a" * 40)
@@ -216,7 +219,7 @@ class RealBloodTests(unittest.TestCase):
         for key in (*CLI.PACKAGES, "ui"):
             info = json.loads(self.native("pkg", "info", key, "--json"))
             self.assertEqual(info["allow_ffi"], key in CLI.FFI_PACKAGES or key == "ui")
-            self.assertEqual(sorted(info.get("caps", [])), sorted(CLI.PACKAGE_CAPS.get(key, ())))
+            self.assertEqual(sorted(info.get("caps", [])), sorted(CLI.release_caps(key, CLI.package_release(key)) if key in CLI.RELEASES else ()))
             if key == "ui":
                 self.assertEqual(info["allow_callbacks"], [CLI.CALLBACK])
             else:
@@ -259,6 +262,19 @@ class RealBloodTests(unittest.TestCase):
         self.native("check", "--frozen")
         if os.name != "nt":
             self.assertIn("passed=1", self.native("test", "--frozen", "--engine", "native"))
+
+    def test_current_notification_and_ui_examples_compile(self):
+        if CLI.package_release("notify") == CLI.COMMON_RELEASE or CLI.package_release("bui").version != "0.3.0":
+            self.skipTest("new independent tags not yet published")
+        self.install("notify", "bui", *self.offline)
+        n = json.loads(self.native("pkg", "info", "notify", "--json"))
+        self.assertEqual(n.get("caps"), ["Process"])
+        source = (SCRIPT.parents[1] / "docs/en/index.html").read_text(encoding="utf-8")
+        section = source.split('<section id="notify">', 1)[1].split('</section>', 1)[0]
+        code = html.unescape(re.findall(r'<pre tabindex="0"><code>(.*?)</code></pre>', section, re.S)[0])
+        (self.project / "main.blood").write_text('namespace consumer\n' + code + '\n'
+            'fn current_theme() -> bui.ResolvedAppearance { bui.resolve_appearance(bui.Appearance {}, bui.SystemAppearance {}) }\n', encoding="utf-8")
+        self.native("check", "--frozen")
 
     def test_docx_in_a_real_consumer(self):
         self.install("docx", *self.offline)

@@ -1,0 +1,119 @@
+namespace notify
+
+const WIN_BRIDGE:str = r#"$ErrorActionPreference='Stop'
+try {
+ $null=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]
+ $null=[Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom.XmlDocument,ContentType=WindowsRuntime]
+ $doc=[Windows.Data.Xml.Dom.XmlDocument]::new()
+ $doc.LoadXml($env:BLOOD_NOTICE_XML)
+ $null=[Windows.UI.Notifications.ToastNotification,Windows.UI.Notifications,ContentType=WindowsRuntime]
+ $item=[Windows.UI.Notifications.ToastNotification]::new($doc)
+ if ($env:BLOOD_NOTICE_TAG) { $item.Tag=$env:BLOOD_NOTICE_TAG }
+ if ($env:BLOOD_NOTICE_GROUP) { $item.Group=$env:BLOOD_NOTICE_GROUP }
+ if ($env:BLOOD_NOTICE_QUIET -eq 'yes') { $item.SuppressPopup=$true }
+ if ($env:BLOOD_NOTICE_MODE -eq 'check') { exit 0 }
+ $notifier=[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:BLOOD_NOTICE_APP)
+ if ($notifier.Setting.ToString() -ne 'Enabled') { exit 2 }
+ if ($env:BLOOD_NOTICE_MODE -eq 'schedule') {
+  $null=[Windows.UI.Notifications.ScheduledToastNotification,Windows.UI.Notifications,ContentType=WindowsRuntime]
+  $scheduled=[Windows.UI.Notifications.ScheduledToastNotification]::new($doc,[DateTimeOffset]::Now.AddSeconds([int]$env:BLOOD_NOTICE_DELAY))
+  if ($env:BLOOD_NOTICE_TAG) { $scheduled.Tag=$env:BLOOD_NOTICE_TAG }
+  if ($env:BLOOD_NOTICE_GROUP) { $scheduled.Group=$env:BLOOD_NOTICE_GROUP }
+  if ($env:BLOOD_NOTICE_QUIET -eq 'yes') { $scheduled.SuppressPopup=$true }
+  $notifier.AddToSchedule($scheduled)
+ } else {
+  if ($env:BLOOD_NOTICE_MODE -eq 'replace') { $item.SuppressPopup=$true }
+  $notifier.Show($item)
+ }
+ exit 0
+} catch { exit 1 }"#
+
+fn win_cmd(n:Notice,mode:str,delay:u32)->std.sys.Command fails { NoticeError } {
+ let xml = windows_xml(n)?
+ let quiet = if n.quiet { "yes" } else { "no" }
+ let cmd = std.sys.command("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+ cmd.cwd = "C:\\Windows\\System32"
+ cmd.env = .Some(["SystemRoot=C:\\Windows","WINDIR=C:\\Windows","BLOOD_NOTICE_XML=$xml","BLOOD_NOTICE_APP=${n.app_id}","BLOOD_NOTICE_TAG=${n.tag}","BLOOD_NOTICE_GROUP=${n.group}","BLOOD_NOTICE_MODE=$mode","BLOOD_NOTICE_DELAY=$delay","BLOOD_NOTICE_QUIET=$quiet"])
+ cmd.args = ["-NoLogo","-NoProfile","-NonInteractive","-Command",WIN_BRIDGE]
+ cmd.timeout_ns = 12000000000
+ cmd
+}
+
+fn gstr(s:str)->str { let x = s.replace("\\","\\\\").replace("'","\\'").replace("\n","\\n").replace("\r","\\r").replace("\t","\\t"); "'$x'" }
+
+fn linux_cmd(n:Notice,previous:u32)->std.sys.Command fails { NoticeError } {
+ validate(n)?
+ if n.quiet || !n.actions.is_empty() || n.scheme != "" || n.group != "" || n.tag != "" { fail NoticeError.Unsupported }
+ let cmd = std.sys.command("/usr/bin/gdbus")
+ cmd.cwd = "/"
+ let hints = "{"
+ let used = false
+ if n.image_uri != "" { hints.push("'image-path':<${gstr(n.image_uri)}>"); used = true }
+ if n.progress is .Some(p) { if used { hints.push(",") }; hints.push("'value':<int32 ${p.percent}>"); used = true }
+ if n.sound is .Silent { if used { hints.push(",") }; hints.push("'suppress-sound':<true>") }
+ if n.sound is .Chime { if used { hints.push(",") }; hints.push("'sound-name':<'message-new-instant'>") }
+ hints.push("}")
+ let body = esc(n.body)
+ if n.progress is .Some(p) { if body != "" { body.push("\n") }; body.push("${esc(p.status)} (${p.percent}%)") }
+ let ms = match n.duration { .Default => "-1", .Short => "4000", .Long => "10000" }
+ cmd.args = ["call","--session","--dest","org.freedesktop.Notifications","--object-path","/org/freedesktop/Notifications","--method","org.freedesktop.Notifications.Notify","--",gstr(n.app_id),"$previous",gstr(n.icon_uri),gstr(n.title),gstr(body),"[]",move hints,ms]
+ cmd.timeout_ns = 5000000000
+ cmd
+}
+fn linux_id(reply:str)->u32 fails { NoticeError } {
+ let t = reply.trim()
+ if !t.starts_with("(uint32 ") || !t.ends_with(",)") || t.len() < 11 { fail NoticeError.InvalidReply }
+ let digits = std.text.from_utf8_slice(std.bytes.of_str(t)[8..t.len()-2]) ?? fail NoticeError.InvalidReply
+ let id = digits.parse_u64() ?? fail NoticeError.InvalidReply
+ if id == 0 || id > 4294967295 { fail NoticeError.InvalidReply }; id.to_u32()
+}
+
+pub fn send_wait_linux(n:Notice,wait_seconds:u32)->Option<str> needs { std.sys.Process } fails { NoticeError } {
+ if !(std.os.target() is .Linux) { fail NoticeError.Unsupported }
+ let reply = run_plan(linux_wait_cmd(n,wait_seconds)?)?
+ let id = reply.trim()
+ if id == "" { return .None }
+ for a in n.actions { if a.id == id { return .Some(a.id.clone()) } }; fail NoticeError.InvalidReply
+}
+fn linux_wait_cmd(n:Notice,wait_seconds:u32)->std.sys.Command fails { NoticeError } {
+ validate(n)?
+ if n.actions.is_empty() || wait_seconds == 0 || wait_seconds > 300 { fail NoticeError.Invalid }
+ if n.quiet || n.tag != "" || n.group != "" || n.scheme != "" || n.progress is .Some { fail NoticeError.Unsupported }
+ let cmd = std.sys.command("/usr/bin/notify-send")
+ cmd.cwd = "/"
+ cmd.args = ["--wait","--app-name",n.app_id.clone()]
+ if n.duration is .Short { cmd.args.push("--expire-time=4000") }; if n.duration is .Long { cmd.args.push("--expire-time=10000") }
+ for a in n.actions { cmd.args.push("--action=${a.id}=${a.label}") }
+ if n.icon_uri != "" { cmd.args.push("--icon=${n.icon_uri}") }
+ if n.image_uri != "" { cmd.args.push("--hint=string:image-path:${n.image_uri}") }
+ if n.sound is .Silent { cmd.args.push("--hint=boolean:suppress-sound:true") }
+ if n.sound is .Chime { cmd.args.push("--hint=string:sound-name:message-new-instant") }
+ cmd.args.push("--"); cmd.args.push(n.title.clone()); cmd.args.push(esc(n.body))
+ cmd.timeout_ns = wait_seconds.to_u64()*1000000000
+ cmd
+}
+
+const MAC_SCRIPT:str = r#"on run values
+set noticeTitle to item 1 of values
+set noticeBody to item 2 of values
+if item 3 of values is "chime" then
+ display notification noticeBody with title noticeTitle sound name "Glass"
+else
+ display notification noticeBody with title noticeTitle
+end if
+end run"#
+fn mac_cmd(n:Notice)->std.sys.Command fails { NoticeError } {
+ validate(n)?
+ if n.quiet || n.tag != "" || n.group != "" || !n.actions.is_empty() || n.scheme != "" || n.icon_uri != "" || n.image_uri != "" || n.progress is .Some || !(n.duration is .Default) || n.sound is .Silent { fail NoticeError.Unsupported }
+ let cmd = std.sys.command("/usr/bin/osascript")
+ cmd.cwd = "/"; cmd.args = ["-e",MAC_SCRIPT,"--",n.title.clone(),n.body.clone(),if n.sound is .Chime { "chime" } else { "none" }]
+ cmd.timeout_ns = 10000000000; cmd
+}
+
+fn run_plan(cmd:std.sys.Command)->str needs { std.sys.Process } fails { NoticeError } {
+ let reply = std.sys.run_bytes(cmd,8192) ?? fail NoticeError.Unavailable
+ if reply.timed_out { fail NoticeError.TimedOut }
+ if reply.spawn is .Some { fail NoticeError.Unavailable }
+ if reply.truncated || !(reply.status == std.sys.Exit.Code { code:0 }) { fail NoticeError.Rejected }
+ std.text.from_utf8_slice(reply.stdout) ?? fail NoticeError.InvalidReply
+}

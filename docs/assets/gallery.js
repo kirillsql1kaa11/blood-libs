@@ -21,6 +21,8 @@
   };
   const model = { key: 'card', dark: true, preset: 0, checked: false, enabled: true, value: 75, width: 280, count: 0 };
   const extra = window.BloodGallery;
+  const advanced = window.BloodGalleryAdvanced;
+  let lifecycle = new AbortController();
   const links = [...document.querySelectorAll("[data-select]")];
   const keys = links.map(a => a.dataset.select);
   let refreshExtra = null;
@@ -92,10 +94,12 @@
     input.addEventListener('input', () => { model[mKey]=Number(input.value); renderProgress(); });
   }
   function createPreview(key) {
+    lifecycle.abort(); lifecycle = new AbortController();
     controls.replaceChildren(); preview.replaceChildren(); refreshExtra = null;
     const note = $('g-extra-note'); note.hidden = true; note.textContent = '';
-    if (extra.has(key)) {
-      refreshExtra = extra.render(key,{ preview, controls, field, el, note, code:$('snippet'), theme:()=>model.dark });
+    const provider = advanced.has(key) ? advanced : extra;
+    if (provider.has(key)) {
+      refreshExtra = provider.render(key,{ preview, controls, field, el, note, code:$('snippet'), theme:()=>model.dark, signal:lifecycle.signal });
       refreshExtra(); return;
     }
     if (key === 'card') {
@@ -141,12 +145,12 @@
       if(a.dataset.select === model.key) a.setAttribute('aria-current','true'); else a.removeAttribute('aria-current');
     });
     $('g-index').textContent = String(keys.indexOf(model.key)+1).padStart(2,'0')+' / '+keys.length;
-    [$('g-title').textContent,$('g-desc').textContent] = text[model.key] || [$(model.key).querySelector('strong').textContent,extra.details(model.key)];
+    [$('g-title').textContent,$('g-desc').textContent] = text[model.key] || [$(model.key).querySelector('strong').textContent,(advanced.has(model.key)?advanced:extra).details(model.key)];
     const keyPart = model.key;
     const guide = ['input','select','checkbox','radio','slider'].includes(keyPart) ? 'forms'
       : ['modal','tabs','sidebar','drag','page'].includes(keyPart) ? 'navigation'
-      : ['loader','surface'].includes(keyPart) ? 'effects' : 'README';
-    $('g-reference').href = 'https://github.com/kirillsql1kaa11/blood-libs/blob/blood-ui-v0.2.0/blood-ui/'+guide+'.md';
+      : ['loader','surface','appearance'].includes(keyPart) ? 'effects' : advanced.has(keyPart) ? 'advanced' : 'README';
+    $('g-reference').href = 'https://github.com/kirillsql1kaa11/blood-libs/blob/main/blood-ui/'+guide+'.md';
     createPreview(model.key);
   }
   links.forEach(a => a.addEventListener('click', e => {
@@ -180,8 +184,18 @@
     else if (e.key==='Enter') { const first=links.find(a=>!a.hidden); if(first) first.click(); }
   });
   $('theme').value='dark';
-  function theme() {model.dark = $('theme').value === 'dark'; $('stage').dataset.theme = model.dark ? 'dark' : 'light'; showCode();}
+  const systemColor = matchMedia('(prefers-color-scheme: dark)');
+  function theme() {model.dark = $('theme').value === 'system' ? systemColor.matches : $('theme').value === 'dark'; $('stage').dataset.theme = model.dark ? 'dark' : 'light'; showCode();}
+  const systemMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  function syncMotion() {
+    $('stage').dataset.reduce = String(advanced.reduce());
+    if (advanced.reduce()) $('preview').getAnimations({subtree:true}).forEach(animation => animation.cancel());
+    if (refreshExtra) refreshExtra();
+  }
+  systemMotion.addEventListener('change', syncMotion);
+  syncMotion();
   $('theme').addEventListener('change',theme);
+  systemColor.addEventListener('change',() => { if ($('theme').value === 'system') theme(); });
   window.addEventListener('hashchange',renderRoute);
   renderRoute(); theme();
 })();

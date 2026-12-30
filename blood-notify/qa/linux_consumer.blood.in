@@ -1,0 +1,13 @@
+namespace fixture
+
+pub fn main()->u8 {
+ provide { std.sys.SystemProcess } {
+  let n = notify.Notice { app_id:"Blood.QA",title:"Отчёт '<&>",body:"Literal <tag> ' $ \\ slash",icon_uri:"file:///tmp/icon.png",image_uri:"file:///tmp/hero.png",progress:.Some(notify.Progress {percent:25,status:"working"}),sound:.Silent,duration:.Short }
+  let .Some(receipt) = (try notify.send(n)).ok() else { return 1 }
+  let .Linux { id } = receipt else { return 2 }; if id != 72 { return 3 }
+  n.progress = .Some(notify.Progress {percent:100,status:"done"})
+  let .Some(changed) = (try notify.replace(receipt,n)).ok() else { return 4 }
+  let .Linux { id:new_id } = changed else { return 5 }; if new_id != 72 { return 6 }
+  0
+ }
+}

@@ -1,0 +1,170 @@
+namespace notify
+
+pub enum NoticeError { Invalid, Unsupported, Unavailable, Rejected, TimedOut, InvalidReply, Full }
+@derive(Copy, Eq) pub enum Duration { Default, Short, Long }
+@derive(Copy, Eq) pub enum Sound { Default, Chime, Silent }
+pub struct Action { pub id:str, pub label:str }
+pub struct Progress { pub percent:u32, pub status:str }
+pub struct Notice {
+ pub app_id:str
+ pub title:str
+ pub body:str = ""
+ pub icon_uri:str = ""
+ pub image_uri:str = ""
+ pub tag:str = ""
+ pub group:str = ""
+ pub scheme:str = ""
+ pub actions:Vec<Action> = []
+ pub progress:Option<Progress> = .None
+ pub duration:Duration = .Default
+ pub sound:Sound = .Default
+ pub quiet:bool = false
+}
+pub enum Receipt { Windows { app_id:str, tag:str, group:str }, Linux { id:u32 }, Mac }
+
+fn text_ok(s:str,limit:u64)->bool {
+ if s.len() > limit || s.contains("\u{fffe}") || s.contains("\u{ffff}") { return false }
+ for b in std.bytes.of_str(s) { if b < 32 && b != 10 && b != 13 && b != 9 { return false } }
+ true
+}
+fn letter(b:u8)->bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+fn id_ok(s:str,max:u64)->bool {
+ if s.len() == 0 || s.len() > max || !letter(s.byte(0)) { return false }
+ for b in std.bytes.of_str(s) { if !letter(b) && !(b >= '0' && b <= '9') && b != '-' && b != '.' && b != '_' { return false } }
+ true
+}
+fn hex_nibble(b:u8)->u32 {
+ if b >= '0' && b <= '9' { return (b-'0').to_u32() }
+ if b >= 'A' && b <= 'F' { return (b-'A').to_u32()+10 }
+ if b >= 'a' && b <= 'f' { return (b-'a').to_u32()+10 }
+ 99
+}
+fn local_image(s:str)->bool {
+ if s == "" { return true }
+ if !s.starts_with("file:///") || s.len() <= 8 || s.len() > 1024 || s.byte(8) == '/' || s.contains("\\") || s.contains("?") || s.contains("#") { return false }
+ let i = 8u64
+ while i < s.len() {
+  let b = s.byte(i)
+  if b <= 32 || b == 127 { return false }
+  if b == '%' {
+   if i+2 >= s.len() { return false }
+   let hi = hex_nibble(s.byte(i+1)); let lo = hex_nibble(s.byte(i+2))
+   if hi > 15 || lo > 15 { return false }
+   let byte = hi*16+lo
+   if byte < 32 || byte == 127 || byte == 47 || byte == 92 || byte == 37 { return false }
+   i += 2
+  }
+  i += 1
+ }
+ true
+}
+fn valid_scheme(s:str)->bool {
+ if !s.starts_with("blood-") || s.len() < 7 || s.len() > 48 { return false }
+ for b in std.bytes.of_str(s) { if !(b >= 'a' && b <= 'z') && !(b >= '0' && b <= '9') && b != '-' { return false } }
+ true
+}
+pub fn validate(n:Notice) fails { NoticeError } {
+ if !id_ok(n.app_id,128) || n.title.trim() == "" || !text_ok(n.title,256) || !text_ok(n.body,2048) { fail NoticeError.Invalid }
+ if !local_image(n.icon_uri) || !local_image(n.image_uri) { fail NoticeError.Invalid }
+ if n.tag != "" && !id_ok(n.tag,16) { fail NoticeError.Invalid }
+ if n.group != "" && (!id_ok(n.group,16) || n.tag == "") { fail NoticeError.Invalid }
+ if n.scheme != "" && !valid_scheme(n.scheme) { fail NoticeError.Invalid }
+ if n.quiet && n.sound is .Chime { fail NoticeError.Invalid }
+ if n.actions.len() > 5 { fail NoticeError.Invalid }
+ for i in 0..n.actions.len() {
+  let a = n.actions[i]
+  if !id_ok(a.id,40) || a.id == "open" || a.id == "default" || a.label.trim() == "" || !text_ok(a.label,100) || a.label.contains("\n") { fail NoticeError.Invalid }
+  for j in 0..i { if n.actions[j].id == a.id { fail NoticeError.Invalid } }
+ }
+ if n.progress is .Some(p) { if p.percent > 100 || p.status.trim() == "" || !text_ok(p.status,128) { fail NoticeError.Invalid } }
+}
+
+fn route(n:Notice,id:str)->str { "${n.scheme}://notify/$id" }
+pub fn activation_action(n:Notice,uri:str)->Option<str> {
+ if (try validate(n)).is_err() || !valid_scheme(n.scheme) { return .None }
+ if uri == route(n,"open") { return .Some("open") }
+ for a in n.actions { if uri == route(n,a.id) { return .Some(a.id.clone()) } }
+ .None
+}
+fn esc(s:str)->str { s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;") }
+fn progress_value(p:u32)->str {
+ if p == 100 { return "1" }; if p == 0 { return "0" }; if p < 10 { return "0.0$p" }; "0.$p"
+}
+pub fn windows_xml(n:Notice)->str fails { NoticeError } {
+ validate(n)?
+ if !n.actions.is_empty() && n.scheme == "" { fail NoticeError.Invalid }
+ let xml = "<toast"
+ if n.scheme != "" { xml.push(" activationType=\"protocol\" launch=\"${route(n,"open")}\"") }
+ if n.duration is .Short { xml.push(" duration=\"short\"") }; if n.duration is .Long { xml.push(" duration=\"long\"") }
+ xml.push("><visual><binding template=\"ToastGeneric\"><text>${esc(n.title)}</text>")
+ if n.body != "" { xml.push("<text>${esc(n.body)}</text>") }
+ if n.icon_uri != "" { xml.push("<image placement=\"appLogoOverride\" src=\"${esc(n.icon_uri)}\"/>") }
+ if n.image_uri != "" { xml.push("<image placement=\"hero\" src=\"${esc(n.image_uri)}\"/>") }
+ if n.progress is .Some(p) { xml.push("<progress value=\"${progress_value(p.percent)}\" status=\"${esc(p.status)}\"/>") }
+ xml.push("</binding></visual>")
+ if !n.actions.is_empty() {
+  xml.push("<actions>")
+  for a in n.actions { xml.push("<action content=\"${esc(a.label)}\" activationType=\"protocol\" arguments=\"${route(n,a.id)}\"/>") }
+  xml.push("</actions>")
+ }
+ if n.quiet || n.sound is .Silent { xml.push("<audio silent=\"true\"/>") }
+ if n.sound is .Chime { xml.push("<audio src=\"ms-winsoundevent:Notification.IM\"/>") }
+ xml.push("</toast>")
+ if xml.len() > 5000 { fail NoticeError.Invalid }
+ xml
+}
+
+pub fn send(n:Notice)->Receipt needs { std.sys.Process } fails { NoticeError } {
+ validate(n)?
+ match std.os.target() {
+  .Windows => { let _ = run_plan(win_cmd(n,"show",0)?)?; .Windows { app_id:n.app_id.clone(),tag:n.tag.clone(),group:n.group.clone() } },
+  .Linux => .Linux { id:linux_id(run_plan(linux_cmd(n,0)?)?)? },
+  .MacOs => { let _ = run_plan(mac_cmd(n)?)?; .Mac },
+  _ => fail NoticeError.Unsupported
+ }
+}
+
+pub fn replace(previous:Receipt,n:Notice)->Receipt needs { std.sys.Process } fails { NoticeError } {
+ validate(n)?
+ match previous {
+  .Windows { app_id,tag,group } => {
+   if !(std.os.target() is .Windows) || tag == "" || n.tag != tag || n.group != group || n.app_id != app_id { fail NoticeError.Invalid }
+   let _ = run_plan(win_cmd(n,"replace",0)?)?
+   .Windows { app_id:n.app_id.clone(),tag:n.tag.clone(),group:n.group.clone() }
+  },
+  .Linux { id } => {
+   if !(std.os.target() is .Linux) || id == 0 { fail NoticeError.Invalid }
+   .Linux { id:linux_id(run_plan(linux_cmd(n,id)?)?)? }
+  },
+  .Mac => fail NoticeError.Unsupported
+ }
+}
+
+pub fn schedule_windows(n:Notice,after_seconds:u32) needs { std.sys.Process } fails { NoticeError } {
+ if !(std.os.target() is .Windows) { fail NoticeError.Unsupported }
+ if after_seconds < 1 || after_seconds > 2592000 { fail NoticeError.Invalid }
+ let _ = run_plan(win_cmd(n,"schedule",after_seconds)?)?
+}
+
+pub struct Capabilities {
+ pub basic:bool = false
+ pub images:bool = false
+ pub actions_by_protocol:bool = false
+ pub actions_wait:bool = false
+ pub progress:bool = false
+ pub replace:bool = false
+ pub grouping:bool = false
+ pub native_schedule:bool = false
+ pub duration_hint:bool = false
+ pub sound:bool = false
+ pub silent:bool = false
+ pub quiet:bool = false
+}
+pub fn capabilities()->Capabilities {
+ match std.os.target() {
+  .Windows => Capabilities { basic:true,images:true,actions_by_protocol:true,progress:true,replace:true,grouping:true,quiet:true,native_schedule:true,duration_hint:true,sound:true,silent:true },
+  .Linux => Capabilities { basic:true,images:true,actions_wait:true,progress:true,replace:true,duration_hint:true,sound:true,silent:true },
+  .MacOs => Capabilities { basic:true,sound:true },
+  _ => Capabilities {}
+ }
+}

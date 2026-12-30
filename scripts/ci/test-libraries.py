@@ -4,10 +4,11 @@ import re
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKAGES = ("blood-docx", "blood-xlsx", "blood-tray", "blood-clipboard", "blood-gamepad", "blood-updater")
+PACKAGES = ("blood-notify", "blood-docx", "blood-xlsx", "blood-tray", "blood-clipboard", "blood-gamepad", "blood-updater")
 
 
 def run(cwd, *args):
@@ -44,6 +45,22 @@ def main():
             run(dest, "check", "--frozen")
             run(dest, "test", "--frozen", "--engine", "native")
     print(f"{len(selected)} standalone package test suites passed.", flush=True)
+    if not args.packages:
+        if os.name == "nt":
+            subprocess.run(["pwsh", "-NoProfile", "-File", str(ROOT / "mini-apps" / "build.ps1"), "-Test"], cwd=ROOT, check=True)
+        else:
+            with tempfile.TemporaryDirectory(prefix="blood-mini-apps-") as temp:
+                exe = Path(temp) / "ReportKit"
+                run(ROOT, "build", "reportkit.main", "--frozen", "-o", str(exe))
+                subprocess.run([sys.executable, str(ROOT / "mini-apps/test_apps.py"), "--report-kit", str(exe)], cwd=ROOT, check=True)
+                run(ROOT, "test", "--frozen", "-k", "inputlab.", "--engine", "native")
+                subprocess.run([sys.executable, str(ROOT / "blood-ui/host/test_linux_appearance.py")], cwd=ROOT, check=True)
+            available = (shutil.which("gdbus") and shutil.which("dbus-run-session") and
+                         subprocess.run(["/usr/bin/python3", "-c", "import gi"], capture_output=True).returncode == 0)
+            if available:
+                subprocess.run([sys.executable, str(ROOT / "blood-notify/qa/linux_bus.py")], cwd=ROOT, check=True)
+            else:
+                print("Private D-Bus fixture skipped: gdbus, dbus-run-session and system PyGObject are required.", flush=True)
 
 
 if __name__ == "__main__":

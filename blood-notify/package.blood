@@ -1,1 +1,1 @@
-Package { name:"notify", version:"0.1.0", ffi: Ffi { symbols:["Shell_NotifyIconW","LoadIconW","MultiByteToWideChar"], windows:Link { libs:["shell32","user32"] } } }
+Package { name:"notify", version:"0.2.0", caps:[.Process], ffi: Ffi { symbols:["Shell_NotifyIconW","LoadIconW","MultiByteToWideChar"], windows:Link { libs:["shell32","user32"] } } }

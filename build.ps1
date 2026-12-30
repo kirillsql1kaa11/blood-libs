@@ -17,6 +17,7 @@ $ir = "out/ir-$([guid]::NewGuid()).ll"
 blood build demo.main --emit ir -o $ir
 Confirm-Step
 $native = @('win/shell_win.c','win/text_win.c','win/d3d12_win.c','win/uia_win.c','linux/wayland_stubs.c') | ForEach-Object {Join-Path $ui $_}
+$native += Join-Path $PSScriptRoot "blood-ui/host/appearance.c"
 $objects = foreach ($source in $native) {
     $object = Join-Path out ([IO.Path]::GetFileNameWithoutExtension($source)+'.o')
     clang -std=c23 -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DUNICODE -D_UNICODE -DCOBJMACROS "-I$ui" "-I$ui/win" "-I$ui/mac" -O1 -c $source -o $object

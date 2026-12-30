@@ -1,5 +1,7 @@
 # Blood DOCX 0.2.0
 
+<img src="../docs/assets/packages/docx.svg" width="48" height="48" alt="">
+
 Create, edit and combine ordinary Word documents entirely in memory. The library produces real OOXML ZIP parts, not HTML renamed to `.docx`. No Word, network, filesystem capability or native FFI is needed. [Русская документация](README.ru.md).
 
 ```blood

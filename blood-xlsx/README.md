@@ -1,5 +1,7 @@
 # Blood XLSX 0.1.0
 
+<img src="../docs/assets/packages/xlsx.svg" width="48" height="48" alt="">
+
 **RU** · Нативная библиотека Blood для создания и редактирования обычных книг Excel `.xlsx`. Работает с реальными ZIP/XML-пакетами, без Excel, COM, FFI или доступа к файловой системе. Чтение и запись файла остаются за приложением.
 
 **EN** · A pure Blood library for creating and editing ordinary Excel `.xlsx` workbooks. It reads and writes real ZIP/XML packages. No Excel installation, COM, FFI or filesystem capability is required by the library; the caller handles file I/O.

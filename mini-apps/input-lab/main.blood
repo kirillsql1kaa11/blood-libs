@@ -1,0 +1,242 @@
+namespace inputlab
+
+extern service PulseTimer {
+    @target(os: "windows") fn sleep(ms: u32) = "Sleep";
+}
+
+@derive(Copy, Eq) enum Link { Waiting, Online, Offline, Failed }
+@derive(Copy, Eq) enum Msg { Slot(u64), Filter, Next, Pulse }
+struct Lab {
+    slot: u64 = 0
+    filtered: bool = true
+    fixture: bool = false
+    step: u64 = 0
+    link: Link = .Waiting
+    prev: Option<gamepad.State> = .None
+    sample: gamepad.State = gamepad.normalize(gamepad.Raw {}, gamepad.DeadZones {})
+    edge: str = "No button edge yet"
+    motor: str = "Motors idle"
+    request_pulse: bool = false
+}
+
+priv fn fixture_sample(step: u64) -> Option<gamepad.Raw> {
+    match step % 6 {
+        0 => .None,
+        1 => .Some(gamepad.Raw { packet: 1 }),
+        2 => .Some(gamepad.Raw { packet: 2, lx: 6000, ly: -3000, rx: -18000, ry: 18000, left_trigger: 17, right_trigger: 176, buttons: 0x1000 }),
+        3 => .Some(gamepad.Raw { packet: 3, lx: 26000, ly: 12000, rx: -21000, ry: 24000, left_trigger: 255, right_trigger: 215, buttons: 0x9000 }),
+        4 => .Some(gamepad.Raw { packet: 4, lx: -15000, ly: -21000, left_trigger: 75, buttons: 0x8000 }),
+        _ => .Some(gamepad.Raw { packet: 5 })
+    }
+}
+
+priv fn zones(filtered: bool) -> gamepad.DeadZones {
+    if filtered { gamepad.DeadZones {} } else { gamepad.DeadZones { left: 0, right: 0, trigger: 0 } }
+}
+
+priv fn reset(mut s: Lab, target: Link) -> bool {
+    if s.link == target { return false }
+    s.link = target
+    s.prev = .None
+    s.sample = gamepad.normalize(gamepad.Raw {}, zones(s.filtered))
+    s.edge = "No button edge yet"
+    s.request_pulse = false
+    s.motor = "Motors idle"
+    true
+}
+
+priv fn sample(mut s: Lab, next: Option<gamepad.State>) -> bool {
+    let .Some(n) = next else { return reset(mut s, .Offline) }
+    if s.prev is .Some(p) {
+        if n.raw.packet == p.raw.packet && s.link == .Online { return false }
+        let buttons = [gamepad.Button.A, .B, .X, .Y, .LeftShoulder, .RightShoulder, .Start, .Back, .LeftStick, .RightStick, .DpadUp, .DpadDown, .DpadLeft, .DpadRight]
+        let names = ["A", "B", "X", "Y", "LB", "RB", "Start", "Back", "L3", "R3", "Up", "Down", "Left", "Right"]
+        let changes: str = ""
+        for i in 0u64..14u64 {
+            let b = buttons[i]
+            if n.just_pressed(p, b) || n.just_released(p, b) {
+                if !changes.is_empty() { changes.push("  /  ") }
+                changes.push(names[i])
+                changes.push(if n.down(b) { " pressed" } else { " released" })
+            }
+        }
+        if !changes.is_empty() { s.edge = move changes }
+    }
+    s.link = .Online
+    s.sample = n
+    s.prev = .Some(n)
+    true
+}
+
+priv fn name_slot(n: u64) -> gamepad.Slot { gamepad.Slot.from_index(n.to_u32()) ?? .One }
+
+priv fn tick(mut s: Lab) -> bool needs { gamepad.XInput } {
+    if s.fixture {
+        let .Some(raw) = fixture_sample(s.step + s.slot) else { return reset(mut s, .Offline) }
+        return sample(mut s, .Some(gamepad.normalize(raw, zones(s.filtered))))
+    }
+    match try gamepad.poll(name_slot(s.slot), zones(s.filtered)) {
+        .Ok(value) => sample(mut s, value)
+        .Err(_) => reset(mut s, .Failed)
+    }
+}
+
+priv fn pulse(mut s: Lab) needs { gamepad.XInput, PulseTimer } {
+    s.request_pulse = false
+    if s.fixture || s.link != .Online || std.os.target() != .Windows { return }
+    let slot = name_slot(s.slot)
+    if !(gamepad.vibrate(slot, 14000, 8000) ?? false) { s.motor = "Pulse was not accepted"; return }
+    defer {
+        let stopped = gamepad.vibrate(slot, 0, 0) ?? false
+        s.motor = if stopped { "150 ms pulse completed" } else { "Stop not confirmed by XInput" }
+    }
+    PulseTimer.sleep(150u32)
+}
+
+priv fn on(mut s: Lab, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Slot(n) => {
+            if n != s.slot && n < 4 {
+                s.slot = n
+                let _ = reset(mut s, .Waiting)
+            }
+        }
+        .Filter => {
+            s.filtered = !s.filtered
+            if s.link == .Online {
+                s.sample = gamepad.normalize(s.sample.raw, zones(s.filtered))
+                s.prev = .Some(s.sample)
+            }
+        }
+        .Next => { if s.fixture { s.step = (s.step + 1) % 6 } }
+        .Pulse => s.request_pulse = !s.fixture && s.link == .Online
+    }
+    move cmds
+}
+
+priv fn ink(mut c: ui.canvas.Ctx, ax: f32, ay: f32, bx: f32, by: f32, color: ui.Color, width: f32) {
+    c.line(ui.canvas.Pt.new(ax, ay), ui.canvas.Pt.new(bx, by), ui.canvas.StrokeStyle { ink: color, width, caps: ui.CAP_ROUND })
+}
+
+priv fn plot(mut v: ui.View<Msg>, key: str, title: str, x: i16, y: i16, stick: gamepad.Stick) {
+    let t = ui.Theme.dark()
+    v.col(key, ui.Box { gap: 5.0, h: .Hug }, |mut v| {
+        v.text("title", title, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) }))
+        v.canvas("plot", ui.Size { w: 138.0, h: 138.0 }, |mut c, _| {
+            let cx = 69.0f32
+            let r = 59.0f32
+            c.arc(ui.canvas.Pt.new(cx, cx), r, 0.0, 6.28316, ui.canvas.StrokeStyle { ink: t.border, width: 2.0 })
+            ink(mut c, cx-r, cx, cx+r, cx, t.border, 1.0)
+            ink(mut c, cx, cx-r, cx, cx+r, t.border, 1.0)
+            let raw = gamepad.normalize(gamepad.Raw { lx: x, ly: y }, zones(false)).left
+            let ax = cx + raw.x * r
+            let ay = cx - raw.y * r
+            c.arc(ui.canvas.Pt.new(ax, ay), 5.5, 0.0, 6.28316, ui.canvas.StrokeStyle { ink: t.muted, width: 2.0 })
+            let bx = cx + stick.x * r
+            let by = cx - stick.y * r
+            ink(mut c, cx, cx, bx, by, t.accent, 2.0)
+            ink(mut c, bx, by, bx+0.12, by, t.accent, 6.0)
+        })
+        v.decorative()
+        let fx = (stick.x*100.0).to_i32()
+        let fy = (stick.y*100.0).to_i32()
+        v.text("raw", "Raw  ${x}  /  ${y}", v.style(ui.Style { color: .Some(t.muted) }))
+        v.text("value", "X ${fx}%   Y ${fy}%", v.style(ui.Style { color: .Some(t.text) }))
+    })
+}
+
+priv fn trigger(mut v: ui.View<Msg>, key: str, name: str, raw: u8, value: f32) {
+    let t = ui.Theme.dark()
+    let pct = (value*100.0).to_u32()
+    v.col(key, ui.Box { gap: 5.0, h: .Hug }, |mut v| {
+        v.text("label", "${name}   ${raw}/255   ·   ${pct}%", v.style(ui.Style { color: .Some(t.text) }))
+        bui.progress(mut v, "bar", value, 150.0, true)
+    })
+}
+
+priv fn draw(s: Lab, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let title = match s.link { .Online => "Connected", .Offline => "Disconnected", .Failed => "XInput unavailable", .Waiting => "Waiting for sample" }
+    let note = if s.fixture { "FIXTURE  /  recorded samples, no hardware access" } else { "LIVE  /  Windows XInput" }
+    let body = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(22.0) })
+    v.scroll("scroll", ui.Box.fill(), |mut v| {
+      v.col("lab", ui.Box { w: .Fill, h: .Hug, style: body, gap: 14.0 }, |mut v| {
+        bui.card(mut v, "header", "INPUT LAB", note, true)
+        bui.tabs(mut v, "slots", ["Slot 1", "Slot 2", "Slot 3", "Slot 4"], s.slot, .Underline, true, |i| Msg.Slot(i))
+        v.text("status", title, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) }))
+        v.row("sticks", ui.Box { gap: 36.0, h: .Hug }, |mut v| {
+            plot(mut v, "left", "LEFT STICK", s.sample.raw.lx, s.sample.raw.ly, s.sample.left)
+            plot(mut v, "right", "RIGHT STICK", s.sample.raw.rx, s.sample.raw.ry, s.sample.right)
+        })
+        v.row("triggers", ui.Box { gap: 24.0, h: .Hug }, |mut v| {
+            trigger(mut v, "lt", "LT", s.sample.raw.left_trigger, s.sample.left_trigger)
+            trigger(mut v, "rt", "RT", s.sample.raw.right_trigger, s.sample.right_trigger)
+        })
+        v.text("edge", s.edge, v.style(ui.Style { color: .Some(t.text) }))
+        bui.toggle(mut v, "filter", "Apply XInput dead zones", s.filtered, true, .Filter)
+        if s.fixture { bui.primary(mut v, "next", "Next fixture frame", true, true, .Next) }
+        else {
+            bui.primary(mut v, "pulse", "Test vibration · 150 ms", true, s.link == .Online, .Pulse)
+            v.text("motor", s.motor, v.style(ui.Style { color: .Some(t.muted) }))
+        }
+      })
+    })
+}
+
+priv fn self_test() -> u8 needs { gamepad.XInput } {
+    let s = Lab { fixture: true }
+    let scene = ui.Scene.open<Msg>(220, 520.0, 610.0)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let key = ui.key("scroll").child("lab")
+    {
+        if !tick(mut s) || s.link != .Offline { return 11 }
+        let _ = scene.step_with(s, mut shell, text, draw)
+        if scene.a11y.node(key.child("next")) is .None { return 12 }
+        scene.input_with(mut s, .Activate { id: key.child("next") }, draw, on)
+        if s.step != 1 || !tick(mut s) || s.link != .Online { return 13 }
+        s.step = 2
+        if !tick(mut s) || s.edge != "A pressed" || s.sample.left.x != 0.0 || s.sample.right.y <= 0.0 || s.sample.right.x >= 0.0 { return 14 }
+        s.step = 3
+        if !tick(mut s) || s.edge != "Y pressed" || s.sample.left_trigger != 1.0 { return 15 }
+        s.step = 4
+        if !tick(mut s) || s.edge != "A released" { return 16 }
+        s.step = 0
+        if !tick(mut s) || !(s.prev is .None) || s.request_pulse { return 17 }
+        s.step = 2
+        if !tick(mut s) || s.edge != "No button edge yet" { return 18 }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, ui.WindowHost, gamepad.XInput, PulseTimer } {
+        let args = std.os.args()
+        if args.len() == 1 && args[0] == "--self-test" { return self_test() }
+        let fixture = args.len() == 1 && args[0] == "--fixture"
+        if args.len() != 0 && !fixture { return 2 }
+        if !fixture && std.os.target() != .Windows { return 3 }
+        let sh = ui.Window.open(500.0, 650.0, "Blood / Xbox Input Lab", .Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 4 }
+        defer sh.close()
+        let s = Lab { fixture }
+        let w = ui.Scene.open<Msg>(240, 500.0, 650.0)
+        let ev = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+        let text = ui.OutlineText {}
+        loop {
+            let changed = tick(mut s)
+            if changed { w.invalidate() }
+            if s.request_pulse { pulse(mut s); w.invalidate() }
+            let frame = w.step_host_with(s, mut sh, draw)
+            if !(frame is ui.engine.FrameKind.Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, frame, w.wants_frame()) }
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+            if !sh.poll_inputs_with(16, mut into, mut w, mut s, text, draw, on) || w.quit { break }
+        }
+        0
+    }
+}
+
+test "inputlab. fixture renders controls and routes captured transitions without motor commands" {
+    provide { gamepad.XInput } { assert self_test() == 0 }
+}

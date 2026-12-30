@@ -1,0 +1,8 @@
+.pkg .mini { display: flex; align-items: center; gap: .75em; }
+.pkg .mini img { width: 28px; height: 28px; flex: none; }
+@media (max-width: 660px) {
+  .pkg { grid-template-columns: 38px minmax(0, 1fr); align-content: center; }
+  .pkg .mini { grid-column: 2; }
+  .pkg .mini img { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); }
+  .pkg .name, .pkg small { grid-column: 2; }
+}

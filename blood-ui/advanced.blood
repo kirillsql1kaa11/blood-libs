@@ -1,0 +1,343 @@
+namespace bui
+
+priv fn advanced_theme(dark: bool) -> ui.tokens.Theme { if dark { .Dark } else { .Light } }
+priv fn advanced_colors(dark: bool) -> ui.Theme { if dark { ui.Theme.dark() } else { ui.Theme.light() } }
+
+/// Renders an actions trigger with secondary-click, Shift+F10, keyboard and pointer activation.
+/// The application owns the open flag and closes it on selection.
+pub fn context_menu<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, actions: [str], open: bool, dark: bool,
+    move show: Msg, move close: Msg, pick: |u64| -> Msg) {
+    let host = v.open_col(key, ui.Box { h: .Hug, gap: 4.0 })
+    let theme = advanced_theme(dark)
+    let t = advanced_colors(dark)
+    let style = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), color: .Some(t.text),
+        radius: 5.0, pad: ui.Insets.xy(8.0, 5.0), focus_for: v.scope_id().child("trigger") })
+    v.button_box("trigger", label, .Hug, .Fixed(32.0), style, if open { close.clone() } else { show.clone() })
+    v.describe(if open { ui.EXPANDED } else { 0u8 }, label)
+    v.on_key(.F { n: 10 }, ui.Mods { shift: true }, show.clone())
+    v.on_input(|move e: ui.InputEvent| -> ui.Reply<Msg> {
+        match e.kind {
+            .Down { button: .Right, clicks: _ } => .Send(show.clone())
+            _ => .Pass
+        }
+    })
+    if open {
+        v.key(.Escape, ui.Mods {}, close.clone())
+        ui.kit.menu(mut v, "items", actions, theme, pick)
+    }
+    v.end(move host)
+    let _ = move show
+    let _ = move close
+}
+
+/// Shows help while its trigger is hovered or the app-supplied pinned flag is set.
+pub fn tooltip<Msg>(mut v: ui.View<Msg>, key: str, label: str, hint: str, pinned: bool, dark: bool, move toggle: Msg) {
+    let t = advanced_colors(dark)
+    let host = v.open_col(key, ui.Box { h: .Hug, gap: 3.0 })
+    let id = v.scope_id().child("trigger")
+    let style = v.style(ui.Style { color: .Some(t.text), bg: .Some(t.surface), focus_for: id, pad: ui.Insets.xy(8.0, 4.0), radius: 4.0 })
+    v.button_box("trigger", label, .Hug, .Fixed(30.0), style, move toggle)
+    v.describe(0u8, hint)
+    let visible = v.is_hovered(id) || pinned
+    ui.kit.tooltip_with(mut v, "tip", visible, hint, advanced_theme(dark), ui.kit.TooltipConfig {})
+    v.end(move host)
+}
+
+@derive(Copy, Eq, Show)
+pub struct CalendarDate { pub year: u32 = 2000, pub month: u32 = 1, pub day: u32 = 1 }
+
+/// Returns the number of days in the Gregorian month, or zero for an unknown month.
+pub fn month_days(year: u32, month: u32) -> u32 {
+    if month == 2 { if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { 29 } else { 28 } }
+    else if month == 4 || month == 6 || month == 9 || month == 11 { 30 }
+    else if month >= 1 && month <= 12 { 31 } else { 0 }
+}
+
+/// Clamps a civil date to years 1–9999 and to the final day of its month.
+pub fn calendar_date(date: CalendarDate) -> CalendarDate {
+    let y = std.num.clamp<u32>(date.year, 1, 9999)
+    let m = std.num.clamp<u32>(date.month, 1, 12)
+    CalendarDate { year: y, month: m, day: std.num.clamp<u32>(date.day, 1, month_days(y, m)) }
+}
+
+/// Moves the selected date by one month, clamping the day; the outer month limits are fixed.
+pub fn calendar_step_month(date: CalendarDate, next: bool) -> CalendarDate {
+    let d = calendar_date(date)
+    if next {
+        if d.month == 12 {
+            if d.year == 9999 { return d }
+            calendar_date(CalendarDate { year: d.year + 1, month: 1, ..d })
+        } else { calendar_date(CalendarDate { month: d.month + 1, ..d }) }
+    } else if d.month == 1 {
+        if d.year == 1 { return d }
+        calendar_date(CalendarDate { year: d.year - 1, month: 12, ..d })
+    } else { calendar_date(CalendarDate { month: d.month - 1, ..d }) }
+}
+
+/// Returns a Monday-first weekday (Monday = 0, Sunday = 6). Does not consult the system clock.
+pub fn calendar_weekday(date: CalendarDate) -> u32 {
+    let d = calendar_date(date)
+    let y = d.year - 1
+    let days = y * 365 + y / 4 - y / 100 + y / 400 + d.day - 1
+    for m in 1u32..d.month { days += month_days(d.year, m) }
+    days % 7
+}
+
+/// Presents one month. Both month navigation and choosing a day send a new selected date.
+pub fn calendar<Msg>(mut v: ui.View<Msg>, key: str, date: CalendarDate, dark: bool, pick: |CalendarDate| -> Msg) {
+    let d = calendar_date(date)
+    let theme = advanced_theme(dark)
+    let t = advanced_colors(dark)
+    let days = month_days(d.year, d.month)
+    let first = calendar_weekday(CalendarDate { day: 1, ..d })
+    let heading = v.style(ui.Style { color: .Some(t.text), font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center) })
+    let weekdays = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    let host = v.open_col(key, ui.Box { w: .Fill, h: .Hug, gap: 3.0 })
+    let head = v.open_row("header", ui.Box { w: .Fill, h: .Hug, align: .Center })
+    let prev = calendar_step_month(d, false)
+    let next = calendar_step_month(d, true)
+    ui.kit.button(mut v,"prev","‹",ui.kit.ButtonStyle { size: .Sm, disabled: prev == d },theme,pick(prev))
+    v.describe_click_label("Previous month")
+    v.text_box("title", "${d.year} / ${d.month}", .Fill, .Hug, heading)
+    v.describe_heading()
+    ui.kit.button(mut v,"next","›",ui.kit.ButtonStyle { size: .Sm, disabled: next == d },theme,pick(next))
+    v.describe_click_label("Next month")
+    v.end(move head)
+    let labels = v.open_row("weekdays", ui.Box { w: .Fill, h: .Hug, gap: 2.0 })
+    for i in 0u64..7u64 {
+        let slot = v.open_col_ix(i, ui.Box { w:.Fill, h:.Hug })
+        v.text_box("label",weekdays[i],.Fill,.Hug,heading)
+        v.end(move slot)
+    }
+    v.end(move labels)
+    let grid = v.open_col("grid", ui.Box { w:.Fill, h:.Hug, gap:2.0 })
+    for week in 0u32..((first + days + 6) / 7) {
+        let row = v.open_row_ix(week.to_u64(),ui.Box { w:.Fill, h:.Hug, gap:2.0 })
+        for column in 0u32..7u32 {
+            let slot = v.open_col_ix(column.to_u64(),ui.Box { w:.Fill, h:.Hug })
+            let cell = week * 7 + column
+            if cell >= first && cell < first + days {
+                let day = cell - first + 1
+                let active = day == d.day
+                ui.kit.button(mut v, "day", "$day", ui.kit.ButtonStyle { kind: if active { .Primary } else { .Ghost }, size:.Sm, fill:true },theme, pick(CalendarDate { day, ..d }))
+                v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${d.year}-${d.month}-$day")
+            } else { v.spacer("empty", .Fill, .Fixed(1.0)) }
+            v.end(move slot)
+        }
+        v.end(move row)
+    }
+    v.end(move grid)
+    v.end(move host)
+}
+
+@derive(Copy, Eq, Show)
+pub struct RgbValue { pub r: u8 = 0, pub g: u8 = 0, pub b: u8 = 0 }
+
+@derive(Copy, Eq, Show)
+pub enum RgbEdit { Red(u8), Green(u8), Blue(u8) }
+
+/// Applies an edit to one channel of the current application color, keeping the other two.
+pub fn apply_rgb(rgb:RgbValue,edit:RgbEdit) -> RgbValue {
+    match edit {
+        .Red(r) => RgbValue {r,..rgb}
+        .Green(g) => RgbValue {g,..rgb}
+        .Blue(b) => RgbValue {b,..rgb}
+    }
+}
+
+/// Draws keyboard- and pointer-adjustable RGB channels, numeric labels and a color swatch.
+pub fn color_picker<Msg: std.Clone>(mut v: ui.View<Msg>, key:str, rgb: RgbValue, dark:bool, pick: |RgbEdit| -> Msg from {}) {
+    let theme = advanced_theme(dark)
+    let bounds = ui.kit.SliderSpec { min:0.0, max:255.0, step:1.0, width:172.0 }
+    let host = v.open_col(key, ui.Box { h:.Hug, gap:5.0 })
+    let preview = v.style(ui.Style { bg:.Some(ui.Color.srgb(rgb.r, rgb.g, rgb.b, 1.0)), border:.Some(advanced_colors(dark).border), border_w:1.0, radius:6.0 })
+    v.rect("swatch", ui.Box { w:.Fixed(172.0), h:.Fixed(28.0), style:preview })
+    v.describe_image("RGB ${rgb.r}, ${rgb.g}, ${rgb.b}")
+    v.text("red-label","Red · ${rgb.r}",v.style(ui.Style { color:.Some(advanced_colors(dark).text) }))
+    ui.kit.slider(mut v,"red","Red",rgb.r.to_f32(),bounds,theme,|n| pick(RgbEdit.Red(n.to_u8())))
+    v.text("green-label","Green · ${rgb.g}",v.style(ui.Style { color:.Some(advanced_colors(dark).text) }))
+    ui.kit.slider(mut v,"green","Green",rgb.g.to_f32(),bounds,theme,|n| pick(RgbEdit.Green(n.to_u8())))
+    v.text("blue-label","Blue · ${rgb.b}",v.style(ui.Style { color:.Some(advanced_colors(dark).text) }))
+    ui.kit.slider(mut v,"blue","Blue",rgb.b.to_f32(),bounds,theme,|n| pick(RgbEdit.Blue(n.to_u8())))
+    v.end(move host)
+}
+
+@derive(Copy, Eq, Show)
+pub struct TableSort { pub column: u64 = 0, pub descending: bool = false }
+
+/// Returns stable source-row indices for a flat text table. Incomplete trailing rows are ignored.
+pub fn table_order(columns:u64, cells:[str], sort:TableSort) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    if columns == 0 { return move ids }
+    for row in 0..(cells.len() / columns) { ids.push(row) }
+    if sort.column < columns {
+        ids.sort_by(|a,b| {
+            let ia = a * columns + sort.column
+            let ib = b * columns + sort.column
+            if sort.descending { std.Ord.cmp(cells[ib], cells[ia]) } else { std.Ord.cmp(cells[ia], cells[ib]) }
+        })
+    }
+    move ids
+}
+
+/// Renders an in-memory text table. Each heading emits the next controlled sort state.
+pub fn sort_table<Msg>(mut v:ui.View<Msg>,key:str,headers:[str],cells:[str],sort:TableSort,dark:bool,pick:|TableSort| -> Msg) {
+    let t = advanced_colors(dark)
+    let head_style = v.style(ui.Style { bg:.Some(t.surface), color:.Some(t.text), pad:ui.Insets.xy(6.0, 4.0), font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD) })
+    let body_style = v.style(ui.Style { color:.Some(t.text), pad:ui.Insets.xy(6.0,4.0) })
+    let host = v.open_col(key,ui.Box { w:.Fill,h:.Hug,gap:2.0 })
+    let row = v.open_row("headers",ui.Box { w:.Fill,h:.Hug,gap:2.0 })
+    for c in 0..headers.len() {
+        let col = v.open_col_ix(c,ui.Box { w:.Fill,h:.Hug })
+        let desc = sort.column == c && !sort.descending
+        let arrow = if c != sort.column { "" } else if sort.descending { " ↓" } else { " ↑" }
+        v.button_box("sort","${headers[c]}$arrow",.Fill,.Fixed(32.0),head_style,pick(TableSort { column:c,descending:desc }))
+        v.describe_click_label("Sort: ${headers[c]}")
+        v.end(move col)
+    }
+    v.end(move row)
+    let list = v.open_col("rows",ui.Box {w:.Fill,h:.Hug,gap:2.0})
+    let order = table_order(headers.len(),cells,sort)
+    for j in 0..order.len() {
+        let source = order[j]
+        let line = v.open_row_ix(source,ui.Box { w:.Fill,h:.Hug,gap:2.0 })
+        for c in 0..headers.len() {
+            let col = v.open_col_ix(c,ui.Box {w:.Fill,h:.Hug})
+            v.text_box("value",cells[source * headers.len() + c],.Fill,.Hug,body_style)
+            v.end(move col)
+        }
+        v.end(move line)
+    }
+    v.end(move list)
+    v.end(move host)
+}
+
+/// Sends an owned UTF-8 query for edits and a separate message on Clear.
+pub fn search_bar<Msg>(mut v:ui.View<Msg>,key:str,label:str,query:str,dark:bool,change:|move str| -> Msg,move clear:Msg) {
+    let host = v.open_row(key,ui.Box {w:.Fill,h:.Hug,gap:5.0,align:.Center})
+    let t = advanced_colors(dark)
+    let style = v.style(ui.Style {bg:.Some(t.surface),color:.Some(t.text),pad:ui.Insets.xy(8.0,4.0),focus_for:v.scope_id().child("query")})
+    v.field("query",label,query,ui.FieldSpec {w:.Fill,h:.Fixed(32.0),style},change)
+    ui.kit.button(mut v,"clear","×",ui.kit.ButtonStyle {size:.Sm,disabled:query == ""},advanced_theme(dark),move clear)
+    v.describe_click_label("Clear search")
+    v.end(move host)
+}
+
+/// Shows a registered image or the supplied initials as a circle or rounded square.
+pub fn avatar<Msg>(mut v:ui.View<Msg>,key:str,initials:str,image:Option<ui.ImageId>,size:f32,shape:ui.kit.AvatarShape,dark:bool) {
+    let t = advanced_colors(dark)
+    match image {
+        .Some(id) => ui.kit.avatar_image(mut v,key,id,size,shape)
+        .None => ui.kit.avatar_initials(mut v,key,initials,size,t.accent.with_alpha(0.20),t.text,shape)
+    }
+    v.describe_image(initials)
+}
+
+/// Shows a short status string using the requested semantic tone.
+pub fn badge<Msg>(mut v:ui.View<Msg>,key:str,label:str,tone:ui.kit.BadgeTone,dark:bool) {
+    ui.kit.badge(mut v,key,label,tone,advanced_theme(dark))
+}
+
+/// Renders an activatable heading and expands its content according to the supplied state.
+pub fn accordion<Msg>(mut v:ui.View<Msg>,key:str,title:str,open:bool,dark:bool,move toggle:Msg,body:|mut ui.View<Msg>| -> ()) {
+    ui.kit.accordion(mut v,key,title,open,advanced_theme(dark),move toggle,body)
+}
+
+@derive(Copy, Eq, Show)
+pub enum SkeletonLayout { Article, Profile }
+
+/// Shows a static article or profile placeholder. Use the Skeleton loader for animated feedback.
+pub fn skeleton<Msg>(mut v:ui.View<Msg>,key:str,layout:SkeletonLayout,dark:bool) {
+    let theme = advanced_theme(dark)
+    let host = v.open_row(key,ui.Box { w:.Fill,h:.Hug,gap:12.0,align:.Center })
+    if layout is .Profile { ui.kit.skeleton(mut v,"portrait",.Fixed(44.0),.Fixed(44.0),22.0,theme) }
+    let bars = v.open_col("bars",ui.Box { w:.Fill,h:.Hug,gap:3.0 })
+    ui.kit.skeleton_lines(mut v,"lines",if layout is .Profile {2} else {3},10.0,6.0,theme)
+    v.end(move bars)
+    v.end(move host)
+}
+
+/// ASCII-case-insensitive UTF-8 substring match; characters outside ASCII are matched literally.
+pub fn search_matches(text:str,query:str) -> bool {
+    if query == "" { return true }
+    if query.len() > text.len() { return false }
+    for i in 0..(text.len() - query.len() + 1) {
+        let ok = true
+        for j in 0..query.len() {
+            if std.text.ascii_lower(text.byte(i+j)) != std.text.ascii_lower(query.byte(j)) { ok = false; break }
+        }
+        if ok { return true }
+    }
+    false
+}
+
+/// Focus this field with cmds.focus(...) when handling the open message.
+pub fn command_query_id(parent:ui.Id,key:str) -> ui.Id {
+    parent.child(key).child("center").child("middle").child("panel").child("query")
+}
+
+/// Render once inside a viewport-sized stack. Opens with Ctrl/Cmd+K; while open, Escape dismisses
+/// and Enter in the query chooses the first match. Returned indices always refer to the unfiltered commands.
+pub fn command_palette<Msg:std.Clone>(mut v:ui.View<Msg>,key:str,open:bool,query:str,commands:[str],dark:bool,
+    move show:Msg,move close:Msg,change:|move str| -> Msg,pick:|u64| -> Msg from {}) {
+    if !open {
+        v.key(.Char {ch:'k'},ui.Mods {ctrl:true},show.clone())
+        v.key(.Char {ch:'k'},ui.Mods {cmd:true},move show)
+        let _ = move close
+        return
+    }
+    let _ = move show
+    let theme = advanced_theme(dark)
+    let t = advanced_colors(dark)
+    let host = v.open_stack(key,ui.Box {w:.Fill,h:.Fill,style:v.style(ui.Style {overlay:true,blocks_input:true,bg:.Some(ui.Color.srgb(0,0,0,0.5))})})
+    v.rect("backdrop",ui.Box.fill())
+    v.on_click(close.clone())
+    v.decorative()
+    let center = v.open_col("center",ui.Box.fill())
+    v.spacer("top",.Fixed(0.0),.Fill)
+    let middle = v.open_row("middle",ui.Box {w:.Fill,h:.Hug})
+    v.spacer("left",.Fill,.Fixed(0.0))
+    let width = std.num.min<f32>(420.0,v.width())
+    let panel = v.open_col("panel",ui.Box {w:.Fixed(width),h:.Hug,gap:8.0,style:v.style(ui.Style { overlay:true,blocks_input:true,bg:.Some(t.surface),border:.Some(t.border),border_w:1.0,radius:8.0,pad:ui.Insets.all(12.0) })})
+    v.describe_dialog()
+    v.describe_pane_title("Commands")
+    v.key(.Escape,ui.Mods {},move close)
+    v.text("title","Commands",v.style(ui.Style { color:.Some(t.text),font:ui.Font.sized(15.0,ui.FACE_SEMIBOLD) }))
+    v.describe_heading()
+    v.field("query","Find a command",query,ui.FieldSpec {w:.Fill,h:.Fixed(36.0),style:v.style(ui.Style { color:.Some(t.text),border:.Some(t.border),border_w:1.0,pad:ui.Insets.xy(6.0,4.0),focus_for:v.scope_id().child("query") })},change)
+    for i in 0..commands.len() {
+        if search_matches(commands[i],query) { v.on_key(.Enter,ui.Mods {},pick(i)); break }
+    }
+    let found = false
+    let results = v.open_scroll("results",ui.Box { w:.Fill,h:.Fixed(164.0),gap:3.0 })
+    for i in 0..commands.len() {
+        if search_matches(commands[i],query) {
+            let item = v.open_col_ix(i,ui.Box {w:.Fill,h:.Hug})
+            ui.kit.button(mut v,"command",commands[i],ui.kit.ButtonStyle {kind:.Ghost,fill:true},theme,pick(i))
+            v.end(move item)
+            found = true
+        }
+    }
+    if !found { v.text("empty","No matching commands",v.style(ui.Style { color:.Some(t.muted) })); v.describe_live_polite() }
+    v.end(move results)
+    v.end(move panel)
+    v.spacer("right",.Fill,.Fixed(0.0))
+    v.end(move middle)
+    v.spacer("bottom",.Fixed(0.0),.Fill)
+    v.end(move center)
+    v.end(move host)
+}
+
+/// Shows an activatable strip of actions; an optional index highlights the active mode.
+pub fn toolbar<Msg>(mut v:ui.View<Msg>,key:str,labels:[str],active:Option<u64>,dark:bool,pick:|u64| -> Msg) {
+    let theme = advanced_theme(dark)
+    let host = v.open_row(key,ui.Box {w:.Fill,h:.Hug,gap:4.0})
+    for i in 0..labels.len() {
+        let selected = active == .Some(i)
+        let item = v.open_col_ix(i,ui.Box {w:.Hug,h:.Hug})
+        ui.kit.button(mut v,"action",labels[i],ui.kit.ButtonStyle {kind:if selected {.Primary} else {.Secondary},size:.Sm},theme,pick(i))
+        v.describe(if selected {ui.SELECTABLE | ui.SELECTED} else {ui.SELECTABLE},"")
+        v.end(move item)
+    }
+    v.end(move host)
+}

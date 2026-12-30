@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="title description">
+  <title id="title">Blood Notify</title>
+  <desc id="description">Bell with a pulse of light</desc>
+  <path fill="#191318" stroke="#763247" stroke-width="2" d="M5 1h48l10 10v48l-4 4H11L1 53V5z"/>
+  <path fill="#f3e5e3" d="M28 13a4 4 0 0 1 8 0v2c6 2 10 7 11 14l1 7 4 5v4H12v-4l4-5 1-7c1-7 5-12 11-14z"/>
+  <path fill="#fc486a" d="M25 48h14c0 3-3 6-7 6s-7-3-7-6zM45 15l4-5 3 2-4 6zm4 8 6-2 1 4-6 2z"/>
+  <path fill="#754452" d="M25 23c-3 3-5 7-5 11h4c0-4 1-6 4-9z"/>
+</svg>

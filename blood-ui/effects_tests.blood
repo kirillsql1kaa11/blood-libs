@@ -74,3 +74,99 @@ test "glass defaults inline and reserves backdrop frost for the macOS overlay pa
         assert !st.overlay && st.frost == 0.0 && st.glass == ui.Glass.Flat
     }
 }
+
+test "application palettes, explicit theme and OS motion precedence" {
+    let light=bui.palette(false)
+    let paper=ui.Color.from_rgb(0xf3ddabu32,1.0)
+    let sun=ui.Color.from_rgb(0xb34b12u32,1.0)
+    let custom=bui.Palette {surface:paper,accent:sun,..light}
+    let prefs=bui.Appearance {mode:.System,light_palette:.Some(custom),radius:21.0}
+    let skin=bui.resolve_appearance(prefs,bui.appearance_flags(13u32))
+    assert !skin.dark && skin.reduce_motion && skin.radius==21.0
+    assert skin.palette.surface==paper && skin.palette.accent==sun
+    let pref2=bui.Appearance {mode:.Dark,accent:.Some(sun),radius:std.f32.NAN,..prefs}
+    let override=bui.resolve_appearance(pref2,bui.appearance_flags(1u32))
+    assert override.dark && !override.reduce_motion && override.radius==0.0 && override.palette.accent==sun
+    assert bui.appearance_flags(0u32)==bui.SystemAppearance{}
+    assert bui.resolve_appearance(bui.Appearance {fallback_dark:true},bui.SystemAppearance{}).dark
+    assert bui.resolve_appearance(bui.Appearance {reduce_motion:true},bui.appearance_flags(4u32)).reduce_motion
+    assert bui.appearance_flags(3u32).dark==.Some(true)
+    let style=bui.palette_surface_style(skin.palette.theme(),bui.SurfaceSpec {})
+    assert style.bg==.Some(paper)
+}
+
+@derive(Copy)
+struct PressState { held:bool=false, count:u32=0u32, reduced:bool=false }
+
+priv fn pressed_draw(s:PressState,mut v:ui.View<bui.ButtonGesture>) {
+    let skin=bui.resolve_appearance(bui.Appearance {reduce_motion:s.reduced},bui.SystemAppearance{})
+    let root=v.open_col("root",ui.Box.fill())
+    bui.press_button(mut v,"press","Press",s.held,skin,|g| g)
+    bui.motion_button(mut v,"toggle","Toggle",skin,.Activate)
+    let part=bui.spring_value(mut v,"width",if s.held {100.0} else {20.0},skin)
+    v.spacer("sample",.Fixed(part),.Fixed(5.0))
+    bui.appear(mut v,"reveal",skin,|mut v| { v.text("x","Ready",ui.StyleId.none()) })
+    bui.themed_surface(mut v,"surface",skin,bui.SurfaceSpec {kind:.Gradient},|mut v| {v.text("y","Tint",ui.StyleId.none())})
+    v.end(move root)
+}
+
+priv fn pressed_update(mut s:PressState,move msg:bui.ButtonGesture,move cmds:ui.Cmds<bui.ButtonGesture>) -> ui.Cmds<bui.ButtonGesture> {
+    match msg {
+        .Held => s.held=true
+        .Released {activate} => { s.held=false; if activate { s.count+=1u32 } }
+        .Cancelled => s.held=false
+        .Activate => s.count+=1u32
+    }
+    move cmds
+}
+
+test "sprung press delivers one click and ignores outside releases; keyboard activates" {
+    let scene=ui.Scene.open<bui.ButtonGesture>(32,400.0,300.0)
+    let shell=ui.Window.headless(.Light)
+    let state=PressState{}
+    let _=scene.step_with(state,mut shell,ui.OutlineText{},pressed_draw)
+    let id=ui.key("root").child("press")
+    let .Some(box)=scene.rect_of(id) else {assert false; return}
+    let x=box.x+2.0
+    let y=box.y+2.0
+    scene.input_with(mut state,.Down{x,y},pressed_draw,pressed_update)
+    assert state.held
+    scene.input_with(mut state,.Up{x,y},pressed_draw,pressed_update)
+    assert !state.held && state.count==1u32
+    scene.input_with(mut state,.Down{x,y},pressed_draw,pressed_update)
+    scene.input_with(mut state,.Up{x:box.x+box.w+5.0,y},pressed_draw,pressed_update)
+    assert !state.held && state.count==1u32
+    scene.input_with(mut state,.Down{x,y},pressed_draw,pressed_update)
+    scene.input_with(mut state,.Cancel,pressed_draw,pressed_update)
+    assert !state.held && state.count==1u32
+    scene.input_with(mut state,.Activate{id},pressed_draw,pressed_update)
+    scene.input_with(mut state,.Activate{id:ui.key("root").child("toggle")},pressed_draw,pressed_update)
+    assert state.count==3u32
+}
+
+test "spring samples a real intermediate value and app motion-off snaps immediately" {
+    for reduced in [false,true] {
+        let scene=ui.Scene.open<bui.ButtonGesture>(32,400.0,300.0)
+        let shell=ui.Window.headless(.Light)
+        let state=PressState{reduced}
+        let skin=bui.resolve_appearance(bui.Appearance {reduce_motion:reduced},bui.SystemAppearance{})
+        bui.apply_appearance(mut scene,skin)
+        scene.input_with(mut state,.Tick{now_ns:1000000u64},pressed_draw,pressed_update)
+        let _=scene.step_with(state,mut shell,ui.OutlineText{},pressed_draw)
+        ui.dispatch_with(mut scene,mut state,.Held,pressed_draw,pressed_update)
+        let _=scene.step_with(state,mut shell,ui.OutlineText{},pressed_draw)
+        scene.input_with(mut state,.Tick{now_ns:41000000u64},pressed_draw,pressed_update)
+        let _=scene.step_with(state,mut shell,ui.OutlineText{},pressed_draw)
+        let .Some(box)=scene.rect_of(ui.key("root").child("sample")) else {assert false;return}
+        if reduced { assert box.w==100.0 } else { assert box.w>20.0 && box.w<100.0 }
+    }
+}
+
+test "the real desktop settings bridge returns only defined preference bits" {
+    provide { bui.AppearanceHost } {
+        let flags=bui.AppearanceHost.read()
+        assert flags<=15u32
+        assert (flags & 2u32)==0u32 || (flags & 1u32)!=0u32
+        assert (flags & 8u32)==0u32 || (flags & 4u32)!=0u32
+    }
+}

@@ -1,5 +1,7 @@
 # Blood Tray 0.1.0
 
+<img src="../docs/assets/packages/tray.svg" width="48" height="48" alt="">
+
 Иконка в области уведомлений Windows и штатное контекстное меню. Для **Windows x64**, Blood 0.0.25. Пакет `tray` напрямую вызывает Shell32 и User32; отдельная DLL не нужна. [English](#english)
 
 ## Подключение

@@ -1,0 +1,6 @@
+Package {
+    name: "reportkit"
+    entry: "reportkit.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "docx" }, Dep { name: "xlsx" }]
+}

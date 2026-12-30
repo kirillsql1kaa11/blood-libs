@@ -19,6 +19,23 @@ Notable changes to the Blood Libs workspace are listed here.
 
 - Restyled the documentation site with a dark, red-accented, monospaced visual language inspired by Blood.
 
+## [blood-ui-v0.3.0] - 2026-12-30
+
+### Added
+
+- Native context menus, tooltips, calendar, RGB color picker, sortable tables, search field, avatars, badges, accordions, skeleton loading, command palette and toolbar.
+- Custom app-owned palettes, system appearance detection, reduced motion policy, spring values and interactive hover and press feedback.
+- Bilingual expanded interactive gallery and standalone mini-app examples: Xbox Input Lab and Report Kit.
+- Distinct package logos and bilingual contributor guide.
+
+## [blood-notify-v0.2.0] - 2026-12-30
+
+### Added
+
+- Windowless desktop notification API with Windows ToastGeneric, Linux freedesktop notifications and basic macOS Notification Center delivery.
+- Windows local images, protocol actions, duration and audio options, progress, tagged replacement, groups and native scheduling; Linux capability-based notification actions and replacement.
+- Validated payloads, portable in-process notification queue and delayed delivery, with explicit unsupported-platform errors and legacy tray API compatibility.
+
 ## [blood-docx-v0.2.0] - 2026-12-30
 
 ### Added
@@ -84,6 +101,8 @@ Notable changes to the Blood Libs workspace are listed here.
 - PowerShell scripts to build the workspace and test DOCX output, overwrite protection, and (optionally) Windows notification registration.
 
 [Unreleased]: https://github.com/kirillsql1kaa11/blood-libs/compare/v0.1.0...HEAD
+[blood-ui-v0.3.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.3.0
+[blood-notify-v0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-notify-v0.2.0
 [blood-docx-v0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-docx-v0.2.0
 [blood-xlsx-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-xlsx-v0.1.0
 [blood-tray-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-tray-v0.1.0

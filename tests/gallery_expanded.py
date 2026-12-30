@@ -6,6 +6,8 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+from gallery_advanced import check_advanced
+
 
 class Static(SimpleHTTPRequestHandler):
     def log_message(self, *_):
@@ -25,7 +27,7 @@ def check(browser, base, en):
             page.locator(f'[data-select="{key}"]').click()
             expect(page.locator(f'[data-select="{key}"]')).to_have_attribute("aria-current", "true")
 
-        expect(page.locator("[data-select]")).to_have_count(16)
+        expect(page.locator("[data-select]")).to_have_count(28)
         search = page.locator("#g-search")
         search.fill("bui.text_input")
         expect(page.locator("[data-select]:visible")).to_have_count(1)
@@ -34,7 +36,7 @@ def check(browser, base, en):
         search.fill("no-result-xxxx")
         expect(page.locator("#g-total")).to_have_text("/ 0")
         search.press("Escape")
-        expect(page.locator("[data-select]:visible")).to_have_count(16)
+        expect(page.locator("[data-select]:visible")).to_have_count(28)
         for appearance in ("Outlined", "Filled", "Plain"):
             page.locator("#gx-variant").select_option(appearance)
             expect(page.locator(".gx-form")).to_have_attribute("data-variant", appearance)
@@ -160,11 +162,13 @@ def main():
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(executable_path=os.getenv("GALLERY_CHROMIUM"))
                 for en in (False, True):
-                    check(browser, f"http://127.0.0.1:{server.server_port}/docs", en)
+                    base = f"http://127.0.0.1:{server.server_port}/docs"
+                    check(browser, base, en)
+                    check_advanced(browser, base, en)
                 browser.close()
         finally:
             server.shutdown()
-    print("Expanded gallery passed in RU/EN: inputs, navigation, drag/drop, effects, snippets, keyboard, reduced motion and mobile width.")
+    print("Interactive gallery passed in RU/EN: 28 sections, keyboard controls, snippets, themes, reduced motion and mobile width.")
 
 
 if __name__ == "__main__":

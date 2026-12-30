@@ -2,13 +2,18 @@ namespace demo
 
 enum StudioMsg {
     Route(u64), Name(str), TogglePicker, Skin(u64), Quiet, Density(u64), Radius(f32),
-    Drawer, Modal, Close, Transfer, Material(u64)
+    Drawer, Modal, Close, Transfer, Material(u64),
+    Search(str), Clear, Sort(bui.TableSort), Color(bui.RgbEdit), Date(bui.CalendarDate),
+    Palette, CommandQuery(str), Command(u64)
 }
 
 struct Studio {
     route: u64 = 0, name: str = "", picker: bool = false, skin: u64 = 1,
     quiet: bool = false, density: u64 = 0, radius: f32 = 14.0, material: u64 = 1,
-    drawer: bool = false, modal: bool = false, transferred: bool = false
+    drawer: bool = false, modal: bool = false, transferred: bool = false,
+    search: str = "", sort: bui.TableSort = bui.TableSort {},
+    rgb: bui.RgbValue = bui.RgbValue {r:185,g:30,b:65}, date:bui.CalendarDate=bui.CalendarDate {year:2026,month:12,day:30},
+    palette: bool=false, command_query:str=""
 }
 
 priv fn studio_on(mut s: Studio, move msg: StudioMsg, move cmds: ui.Cmds<StudioMsg>) -> ui.Cmds<StudioMsg> {
@@ -23,8 +28,17 @@ priv fn studio_on(mut s: Studio, move msg: StudioMsg, move cmds: ui.Cmds<StudioM
         .Material(ix) => s.material = ix
         .Drawer => { s.drawer = true; s.modal = false; s.picker = false }
         .Modal => { s.modal = true; s.drawer = false; s.picker = false }
-        .Close => { s.modal = false; s.drawer = false }
+        .Close => { s.modal = false; s.drawer = false; s.palette=false }
         .Transfer => s.transferred = !s.transferred
+        .Search(q) => s.search=move q
+        .Clear => s.search=""
+        .Sort(order) => s.sort=order
+        .Color(edit) => s.rgb=bui.apply_rgb(s.rgb,edit)
+        .Date(d) => s.date=d
+        .Palette => { s.palette=true; s.command_query=""; cmds.focus(bui.command_query_id(ui.key("studio"),"commands")) }
+        .CommandQuery(q) => s.command_query=move q
+        .Command(i) => { s.route=i; s.palette=false }
+
     }
     move cmds
 }
@@ -79,6 +93,29 @@ priv fn studio_effects(s: Studio, mut v: ui.View<StudioMsg>) {
     })
 }
 
+// A small package catalog: the field filters the rows, and either column header sorts them.
+priv fn studio_advanced(s:Studio,mut v:ui.View<StudioMsg>) {
+    let host=v.open_col("catalog",ui.Box {w:.Fill,h:.Hug,gap:12.0})
+    let t=ui.Theme.dark()
+    v.text("hint","Browse the catalog, set a release date and choose a label color.",v.style(ui.Style {color:.Some(t.text)}))
+    ui.kit.button(mut v,"open-commands","Commands  ·  Ctrl/Cmd+K",ui.kit.ButtonStyle {size:.Sm},.Dark,.Palette)
+    bui.search_bar(mut v,"find","Filter packages",s.search,true,|move q| StudioMsg.Search(move q),.Clear)
+    let entries=["blood-ui","Interface","blood-docx","Documents","blood-xlsx","Documents","blood-tray","Desktop"]
+    let visible:Vec<str>=[]
+    for i in 0u64..4u64 {
+        let name=entries[i*2]
+        let kind=entries[i*2 + 1]
+        if bui.search_matches(name,s.search) || bui.search_matches(kind,s.search) {visible.push(name.clone()); visible.push(kind.clone())}
+    }
+    bui.sort_table(mut v,"table",["Package","Category"],visible.view_linear(),s.sort,true,|ord| StudioMsg.Sort(ord))
+    if visible.len()==0 {v.text("empty","No matching packages",v.style(ui.Style {color:.Some(t.muted)})); v.describe_live_polite()}
+    v.text("schedule","Release date",v.style(ui.Style {color:.Some(t.text)}))
+    bui.calendar(mut v,"date",s.date,true,|d| StudioMsg.Date(d))
+    v.text("label","Label color",v.style(ui.Style {color:.Some(t.text)}))
+    bui.color_picker(mut v,"color",s.rgb,true,|edit| StudioMsg.Color(edit))
+    v.end(move host)
+}
+
 priv fn studio_draw(s: Studio, mut v: ui.View<StudioMsg>) {
     let t = ui.Theme.dark()
     let bg = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
@@ -88,18 +125,24 @@ priv fn studio_draw(s: Studio, mut v: ui.View<StudioMsg>) {
                 v.text("title", "BLOOD UI / STUDIO", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) }))
                 ui.kit.button(mut v, "sections", "Sections", ui.kit.ButtonStyle {}, .Dark, .Drawer)
             })
-            bui.tabs(mut v, "routes", ["Profile", "Transfer", "Materials"], s.route, .Underline, true, |i| StudioMsg.Route(i))
+            bui.tabs(mut v, "routes", ["Profile", "Transfer", "Materials", "Advanced"], s.route, .Underline, true, |i| StudioMsg.Route(i))
             v.scroll("scroll", ui.Box.fill(), |mut v| {
                 if s.route == 0 {
                     bui.page(mut v, "profile", s.quiet, |mut v| { studio_form(s, mut v) })
                 } else if s.route == 1 {
                     bui.page(mut v, "transfer", s.quiet, |mut v| { studio_move(s, mut v) })
-                } else {
+                } else if s.route == 2 {
                     bui.page(mut v, "effects", s.quiet, |mut v| { studio_effects(s, mut v) })
+                } else {
+                    bui.page(mut v, "advanced", s.quiet, |mut v| { studio_advanced(s,mut v) })
                 }
             })
         })
-        bui.side_nav(mut v, "drawer", s.drawer, "Studio sections", ["Profile", "Transfer", "Materials"], s.route,
+        if !s.drawer && !s.modal {
+            bui.command_palette(mut v,"commands",s.palette,s.command_query,["Profile","Transfer","Materials","Advanced"],true,
+                .Palette,.Close,|move q| StudioMsg.CommandQuery(move q),|i| StudioMsg.Command(i))
+        }
+        bui.side_nav(mut v, "drawer", s.drawer, "Studio sections", ["Profile", "Transfer", "Materials", "Advanced"], s.route,
             .Left, true, .Close, |i| StudioMsg.Route(i))
         bui.modal(mut v, "dialog", s.modal, "Profile preview", .Center, true, .Close, |mut v| {
             let label = if s.name.is_empty() { "Untitled profile" } else { s.name.clone() }
@@ -177,9 +220,30 @@ pub fn showcase_test() -> u8 {
     let links = root.child("drawer").child("anchor").child("panel").child("links")
     scene.input_with(mut app, .Activate { id: links.index(0).child("item") }, studio_draw, studio_on)
     if app.drawer || app.route != 0 { return 26 }
+    let _=scene.step_with(app,mut shell,text,studio_draw)
+    scene.input_with(mut app,.Activate {id:route.index(3).child("tab")},studio_draw,studio_on)
+    let _=scene.step_with(app,mut shell,text,studio_draw)
+    let catalog=scroll.child("advanced").child("catalog")
+    if app.route!=3 || scene.rect_of(catalog.child("date").child("header").child("next")).is_none() {return 27}
+    let search=catalog.child("find").child("query")
+    scene.input_with(mut app,.Focus {id:search},studio_draw,studio_on)
+    let filter=ui.FieldChange {operation:.Paste,text:"documents",selection:ui.FieldSelection {anchor:0,caret:0}}
+    if !scene.edit_field_with(mut app,search,filter,studio_draw,studio_on) || app.search!="documents" {return 28}
+    let _=scene.step_with(app,mut shell,text,studio_draw)
+    let rows=catalog.child("table").child("rows")
+    if scene.rect_of(rows.index(1)).is_none() || scene.rect_of(rows.index(2)).is_some() {return 29}
+    scene.input_with(mut app,.Activate {id:catalog.child("open-commands")},studio_draw,studio_on)
+    let _=scene.step_with(app,mut shell,text,studio_draw)
+    if !app.palette {return 30}
+    let query=bui.command_query_id(root,"commands")
+    let target=ui.FieldChange {operation:.Paste,text:"transfer",selection:ui.FieldSelection {anchor:0,caret:0}}
+    if !scene.edit_field_with(mut app,query,target,studio_draw,studio_on) {return 31}
+    let _=scene.step_with(app,mut shell,text,studio_draw)
+    scene.input_with(mut app,.Key {key:.Enter},studio_draw,studio_on)
+    if app.palette || app.route!=1 {return 32}
     0
 }
 
-test "native component studio routes real input and draws all three pages" {
+test "native component studio routes real input and draws all four pages" {
     assert showcase_test() == 0
 }

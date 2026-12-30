@@ -1,0 +1,14 @@
+Package {
+    name: "inputlab"
+    entry: "inputlab.main"
+    caps: [.Env]
+    ffi: Ffi {
+        symbols: ["Sleep"]
+        windows: Link { libs: ["kernel32"] }
+    }
+    deps: [
+        Dep { name: "gamepad", allow_ffi: true }
+        Dep { name: "bui", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

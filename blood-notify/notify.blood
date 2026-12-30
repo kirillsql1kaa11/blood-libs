@@ -1,9 +1,9 @@
 namespace notify
 
 pub extern service Shell {
- fn icon(instance:u64,id:u64)->u64 = "LoadIconW"
- fn utf16(cp:u32,flags:u32,@ptr input:[u8],length:i32,@ptr mut dest:[u16],capacity:i32)->i32 = "MultiByteToWideChar"
- fn send(action:u32,@ptr data:[u16])->i32 = "Shell_NotifyIconW"
+ @target(os:"windows") fn icon(instance:u64,id:u64)->u64 = "LoadIconW"
+ @target(os:"windows") fn utf16(cp:u32,flags:u32,@ptr input:[u8],length:i32,@ptr mut dest:[u16],capacity:i32)->i32 = "MultiByteToWideChar"
+ @target(os:"windows") fn send(action:u32,@ptr data:[u16])->i32 = "Shell_NotifyIconW"
 }
 
 @derive(Copy) pub enum Kind { Info, Warning, Error }
@@ -31,6 +31,7 @@ fn base(hwnd:u64,id:u32)->Vec<u16> {
 }
 
 pub fn show(hwnd:u64,id:u32,title:str,body:str,kind:Kind) needs { Shell } fails { Error } {
+ if !(std.os.target() is .Windows) { fail Error.Rejected }
  if hwnd == 0 { fail Error.InvalidWindow }
  let data = base(hwnd,id)
  if !field(mut data,410,64,title) || !field(mut data,152,256,body) || !field(mut data,20,128,title) { fail Error.InvalidText }
@@ -41,5 +42,6 @@ pub fn show(hwnd:u64,id:u32,title:str,body:str,kind:Kind) needs { Shell } fails 
 }
 
 pub fn remove(hwnd:u64,id:u32)->bool needs { Shell } {
+ if !(std.os.target() is .Windows) { return false }
  hwnd != 0 && Shell.send(2,base(hwnd,id)) != 0
 }

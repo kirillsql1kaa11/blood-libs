@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="title description">
+  <title id="title">Blood XLSX</title>
+  <desc id="description">Worksheet grid with a selected cell</desc>
+  <path fill="#191318" stroke="#763247" stroke-width="2" d="M5 1h48l10 10v48l-4 4H11L1 53V5z"/>
+  <path fill="#f3e5e3" d="M10 15h44v35H10z"/>
+  <path fill="#fc486a" d="M10 15h44v8H10z"/>
+  <path fill="#30131f" d="M14 27h9v6h-9zm13 0h9v6h-9zm13 0h10v6H40zM14 37h9v9h-9zm13 0h9v9h-9z"/>
+  <path fill="#dc254d" d="M40 37h10v9H40z"/>
+</svg>

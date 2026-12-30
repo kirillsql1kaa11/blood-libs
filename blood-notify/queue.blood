@@ -1,0 +1,38 @@
+namespace notify
+
+struct Pending { id:u64, due:u64, notice:Notice }
+pub struct Queue { priv items:Vec<Pending> = [], priv next:u64 = 1 }
+pub fn Queue.len(q:Queue)->u64 { q.items.len() }
+pub fn Queue.enqueue(mut q:Queue,move n:Notice,due_ms:u64)->u64 fails { NoticeError } {
+ validate(n)?
+ if q.items.len() >= 256 || q.next == 0xffffffffffffffff { fail NoticeError.Full }
+ let id = q.next; q.next += 1
+ q.items.push(Pending { id,due:due_ms,notice:move n })
+ id
+}
+pub fn Queue.cancel(mut q:Queue,id:u64)->bool {
+ for i in 0..q.items.len() { if q.items[i].id == id { let old = q.items.remove(i) ?? return false; return true } }; false
+}
+fn due_index(q:Queue,now:u64)->Option<u64> {
+ let best:Option<u64> = .None
+ for i in 0..q.items.len() {
+  let it = q.items[i]
+  if it.due <= now {
+   match best {
+    .None => best = .Some(i),
+    .Some(j) => { if it.due < q.items[j].due || (it.due == q.items[j].due && it.id < q.items[j].id) { best = .Some(i) } }
+   }
+  }
+ }; best
+}
+pub fn Queue.take_due(mut q:Queue,now_ms:u64)->Option<Notice> {
+ let .Some(i) = due_index(q,now_ms) else { return .None }
+ let it = q.items.remove(i) ?? return .None
+ .Some(move it.notice)
+}
+pub fn Queue.deliver_one(mut q:Queue,now_ms:u64)->Option<Receipt> needs { std.sys.Process } fails { NoticeError } {
+ let .Some(i) = due_index(q,now_ms) else { return .None }
+ let result = send(q.items[i].notice)?
+ let old = q.items.remove(i) ?? fail NoticeError.Invalid
+ .Some(move result)
+}

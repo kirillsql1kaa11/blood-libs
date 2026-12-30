@@ -1,0 +1,106 @@
+namespace reportkit
+
+struct Summary {
+    title: str
+    done: u64
+    review: u64
+    open: u64
+}
+
+priv fn total(s: Summary) -> u64 { s.done + s.review + s.open }
+
+priv fn summary(title: str, done: str, review: str, open: str) -> Option<Summary> {
+    if title.is_empty() || title.len > 120 { return .None }
+    for i in 0u64..title.len {
+        let c = title.byte(i)
+        if c < 32u8 || c == 127u8 { return .None }
+    }
+    let a = std.text.parse_u64(done) ?? 1000001u64
+    let b = std.text.parse_u64(review) ?? 1000001u64
+    let c = std.text.parse_u64(open) ?? 1000001u64
+    if a > 1000000 || b > 1000000 || c > 1000000 { return .None }
+    .Some(Summary { title: title.clone(), done: a, review: b, open: c })
+}
+
+priv fn document(s: Summary) -> Vec<u8> fails { docx.Error } {
+    let d = docx.Document.new()?
+    d.header("FIELDNOTES   /   PROJECT DESK")?
+    d.heading(s.title, 1)?
+    d.rich_paragraph([
+        docx.Run { text: "${total(s)} items", style: docx.RunStyle { bold: true, half_points: 28, color: "9F2042" } }
+        docx.Run { text: " across three work states." }
+    ])?
+    d.table(5, 2, ["State", "Items", "Complete", "${s.done}", "In review", "${s.review}", "Open", "${s.open}", "Total", "${total(s)}"], [])?
+    d.paragraph("The companion workbook contains the same counts and a recalculating total.")
+    d.footer("Fieldnotes  /  Page ", true)?
+    d.bytes()?
+}
+
+priv fn workbook(s: Summary) -> Vec<u8> fails { xlsx.Error } {
+    let book = xlsx.Workbook.new("Work items")?
+    book.set_text(0, "A1", s.title)?
+    book.set_text(0, "A3", "State")?
+    book.set_text(0, "B3", "Items")?
+    book.set_text(0, "A4", "Complete")?
+    book.set_number(0, "B4", s.done.to_f64())?
+    book.set_text(0, "A5", "In review")?
+    book.set_number(0, "B5", s.review.to_f64())?
+    book.set_text(0, "A6", "Open")?
+    book.set_number(0, "B6", s.open.to_f64())?
+    book.set_text(0, "A7", "Total")?
+    book.set_formula(0, "B7", "SUM(B4:B6)")?
+    book.bytes()?
+}
+
+priv fn save_new(path: str, data: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    let result = try std.sys.Fs.write_all(fd, data.view_of())
+    std.sys.Fs.close(move fd)?
+    match move result { .Ok(_) => (), .Err(e) => fail move e }
+}
+
+priv fn self_test() -> bool {
+    if !(summary("", "1", "2", "3") is .None) || !(summary("Title", "9", "2.5", "3") is .None) || !(summary("Title", "1000001", "0", "0") is .None) { return false }
+    let .Some(s) = summary("A & B", "9", "2", "3") else { return false }
+    if total(s) != 14 { return false }
+    let ok_doc = try {
+        let d = docx.Document.open(document(s)?)?
+        d.find_text("A & B") == 1 && d.find_text("14 items") == 1
+    } catch { _ => false }
+    let ok_book = try {
+        let b = xlsx.Workbook.open(workbook(s)?)?
+        b.cell(0, "A1")? == xlsx.Cell.Text { value: "A & B" } && b.cell(0, "B7")? == xlsx.Cell.Formula { expression: "SUM(B4:B6)" }
+    } catch { _ => false }
+    ok_doc && ok_book
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio } {
+        let a = std.os.args()
+        if a.len() == 1 && a[0] == "--self-test" { return if self_test() { 0 } else { 1 } }
+        if a.len() != 5 {
+            std.sys.Stdio.eprintln("Usage: ReportKit NEW-DIRECTORY \"Project title\" COMPLETE IN-REVIEW OPEN")
+            return 2
+        }
+        let .Some(s) = summary(a[1], a[2], a[3], a[4]) else {
+            std.sys.Stdio.eprintln("Use a nonempty one-line title (max 120 UTF-8 bytes) and three whole counts from 0 to 1000000.")
+            return 2
+        }
+        let doc = document(s) ?? []
+        let book = workbook(s) ?? []
+        if doc.is_empty() || book.is_empty() { std.sys.Stdio.eprintln("Could not assemble Office files."); return 3 }
+        let dir = a[0]
+        if dir.is_empty() || !(try { std.sys.Fs.create_dir_mode(dir, 448)?; true } catch { _ => false }) {
+            std.sys.Stdio.eprintln("Choose a NEW directory in an existing writable parent; existing output is never replaced.")
+            return 4
+        }
+        let ok = try {
+            save_new(std.path.join(dir, "summary.docx"), doc)?
+            save_new(std.path.join(dir, "work-items.xlsx"), book)?
+            true
+        } catch { _ => false }
+        if !ok { std.sys.Stdio.eprintln("Incomplete output; inspect the new directory. No existing files were replaced."); return 5 }
+        if !(try { std.sys.Stdio.write_out("Created ${dir}/summary.docx and ${dir}/work-items.xlsx\n")?; true } catch { _ => false }) { return 6 }
+        0
+    }
+}
