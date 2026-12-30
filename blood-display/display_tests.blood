@@ -1,0 +1,42 @@
+namespace display
+
+priv fn fixtures()->Vec<Monitor> fails {Error} {
+ let rows:[i32;32]=[-1080,-200,0,1720,-1080,-200,0,1680,0,1080,1920,60,90,32,150,0,0,0,1920,1080,0,0,1920,1040,1,1920,1080,1,-1,0,100,0]
+ decode(rows,2)?
+}
+
+test "hardware modes are distinct from desktop and working rectangles" {
+ let list=fixtures()?;assert list.len()==2
+ let a=list[0];assert a.bounds.width()==1080 && a.bounds.height()==1920 && a.work_area.height()==1880
+ let .Some(v)=a.mode else {assert false;return};assert v.orientation is .Some(.Deg90) && v.refresh_hz is .Some(60) && v.bits_per_pixel is .Some(32)
+ assert (a.ui_dpi() ?? 0.0)==144.0
+ let .Some(second)=list[1].mode else {assert false;return};assert second.refresh_hz.is_none() && second.orientation.is_none() && second.bits_per_pixel.is_none()
+ let .Some(p)=primary(list.view_of()) else {assert false;return};assert p.primary && p.bounds.left==0
+ let .Some(r)=desktop_bounds(list.view_of()) else {assert false;return};assert r.left== -1080 && r.top== -200 && r.width()==3000 && r.height()==1920
+}
+
+test "edge ownership, gaps and closest monitor are point-based" {
+ let list=fixtures()?;let all=list.view_of();let .Some(w)=at_point(all,-1,200) else {assert false;return};assert !w.primary
+ let .Some(e)=at_point(all,0,200) else {assert false;return};assert e.primary
+ assert at_point(all,500,-100).is_none() && at_point(all,1920,1080).is_none()
+ let .Some(n)=nearest(all,500,-100) else {assert false;return};assert n.primary
+ let .Some(west)=nearest(all,-10000,300) else {assert false;return};assert !west.primary
+ let empty=decode([],0)?;assert primary(empty.view_of()).is_none() && nearest(empty.view_of(),0,0).is_none() && desktop_bounds(empty.view_of()).is_none()
+}
+
+test "malformed snapshots, missing data and explicit platform errors" {
+ assert (try decode([],-1)) is .Err(.UnsupportedPlatform) && (try decode([],-2)) is .Err(.QueryFailed)
+ assert (try decode([],-3)) is .Err(.TooManyMonitors) && (try decode([],1)) is .Err(.InvalidSnapshot)
+ let bad:[i32;16]=[0,0,-1,1,0,0,1,1,1,4,4,60,0,24,100,0];assert (try decode(bad,1)) is .Err(.InvalidSnapshot)
+ let uncertain:[i32;16]=[-2147483648,0,2147483647,3,0,0,0,0,1,0,0,0,-1,0,0,0]
+ let list=decode(uncertain,1)?;assert list[0].bounds.width()==4294967295 && list[0].ui_dpi().is_none() && list[0].mode.is_none()
+}
+
+test "native read does not open a window or change display settings" {
+ provide {Host} {
+  if std.os.target()!=.Windows {assert (try monitors()) is .Err(.UnsupportedPlatform);return}
+  let list=monitors()?;for m in list {assert m.bounds.width()>0 && m.bounds.height()>0
+   if m.mode is .Some(v) {assert v.width_px>0 && v.height_px>0}
+  }
+ }
+}

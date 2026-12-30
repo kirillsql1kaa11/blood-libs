@@ -1,0 +1,19 @@
+namespace shortcut
+
+fn link_name(path:str)->bool {
+ clean(path) && path.len > 4 && std.text.ascii_lower_str(path).ends_with(".lnk")
+}
+/// Use a caller-selected filename. Never creates directories or replaces a file.
+pub fn save_new(path:str,s:Shortcut) needs { std.sys.Fs } fails { Error } {
+ if !link_name(path) { fail Error.InvalidArgument }
+ let data = encode(s)?
+ let fd = std.sys.Fs.open(path,.CreateNew) ?? fail Error.Storage
+ let outcome = try std.sys.Fs.write_all(fd,data.view_of())
+ std.sys.Fs.close(move fd) ?? fail Error.Storage
+ match move outcome { .Ok(_) => (), .Err(_) => fail Error.Storage }
+}
+pub fn read(path:str)->LinkInfo needs { std.sys.Fs } fails { Error } {
+ if !link_name(path) { fail Error.InvalidArgument }
+ let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,LIMIT) ?? fail Error.Storage
+ decode(bytes)?
+}

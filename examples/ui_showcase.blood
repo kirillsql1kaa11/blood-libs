@@ -4,7 +4,7 @@ enum StudioMsg {
     Route(u64), Name(str), TogglePicker, Skin(u64), Quiet, Density(u64), Radius(f32),
     Drawer, Modal, Close, Transfer, Material(u64),
     Search(str), Clear, Sort(bui.TableSort), Color(bui.RgbEdit), Date(bui.CalendarDate),
-    Palette, CommandQuery(str), Command(u64)
+    Palette, CommandQuery(str), Command(u64), Grid(bui.GridEdit), Edit(bui.EditorAction), WorkReset
 }
 
 struct Studio {
@@ -13,7 +13,10 @@ struct Studio {
     drawer: bool = false, modal: bool = false, transferred: bool = false,
     search: str = "", sort: bui.TableSort = bui.TableSort {},
     rgb: bui.RgbValue = bui.RgbValue {r:185,g:30,b:65}, date:bui.CalendarDate=bui.CalendarDate {year:2026,month:12,day:30},
-    palette: bool=false, command_query:str=""
+    palette: bool=false, command_query:str="",
+    cells:Vec<str>=["Report","Ready","Build","Queued","Review","Open","Archive","Done"],
+    order:Vec<u64>=[0u64,1u64,2u64,3u64],grid:bui.GridState=bui.GridState{page_size:4,visible:3},
+    editor:bui.EditorState=bui.EditorState.new("fn ready() -> bool {\n    true\n}")
 }
 
 priv fn studio_on(mut s: Studio, move msg: StudioMsg, move cmds: ui.Cmds<StudioMsg>) -> ui.Cmds<StudioMsg> {
@@ -38,6 +41,9 @@ priv fn studio_on(mut s: Studio, move msg: StudioMsg, move cmds: ui.Cmds<StudioM
         .Palette => { s.palette=true; s.command_query=""; cmds.focus(bui.command_query_id(ui.key("studio"),"commands")) }
         .CommandQuery(q) => s.command_query=move q
         .Command(i) => { s.route=i; s.palette=false }
+        .Grid(e) => { let reindex=e is .Query || e is .Cell; let _=bui.apply_grid(mut s.grid,mut s.cells,2,move e); if reindex {s.order=bui.grid_index(2,s.cells,s.grid.query)} }
+        .Edit(a) => s.editor.apply(move a)
+        .WorkReset => {s.editor=bui.EditorState.new("fn ready() -> bool {\n    true\n}") }
 
     }
     move cmds
@@ -116,6 +122,21 @@ priv fn studio_advanced(s:Studio,mut v:ui.View<StudioMsg>) {
     v.end(move host)
 }
 
+priv fn studio_workroom(s:Studio,mut v:ui.View<StudioMsg>) {
+    let host=v.open_col("workroom",ui.Box {w:.Fill,h:.Hug,gap:12.0})
+    let t=ui.Theme.dark()
+    v.text("caption","Editable records · Filter, select and edit rows",v.style(ui.Style{color:.Some(t.text)}))
+    bui.editable_table(mut v,"grid",["Task","State"],s.cells,s.order,s.grid,true,|move e| StudioMsg.Grid(move e))
+    v.text("code-caption","Code editor · Type, select, undo and redo",v.style(ui.Style{color:.Some(t.text)}))
+    bui.code_editor(mut v,"editor",s.editor,"blood",true,|move e| StudioMsg.Edit(move e))
+    v.row("actions",ui.Box{gap:8.0,h:.Hug},|mut v| {
+        bui.button_variant(mut v,"undo","Undo",.Outline,bui.ControlSet{density:.Compact},true,.Edit(.Undo))
+        bui.button_variant(mut v,"redo","Redo",.Quiet,bui.ControlSet{density:.Compact},true,.Edit(.Redo))
+        bui.button_variant(mut v,"reset","Reset",.Destructive,bui.ControlSet{},true,.WorkReset)
+    })
+    v.end(move host)
+}
+
 priv fn studio_draw(s: Studio, mut v: ui.View<StudioMsg>) {
     let t = ui.Theme.dark()
     let bg = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
@@ -125,7 +146,7 @@ priv fn studio_draw(s: Studio, mut v: ui.View<StudioMsg>) {
                 v.text("title", "BLOOD UI / STUDIO", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) }))
                 ui.kit.button(mut v, "sections", "Sections", ui.kit.ButtonStyle {}, .Dark, .Drawer)
             })
-            bui.tabs(mut v, "routes", ["Profile", "Transfer", "Materials", "Advanced"], s.route, .Underline, true, |i| StudioMsg.Route(i))
+            bui.tabs(mut v, "routes", ["Profile", "Transfer", "Materials", "Advanced", "Workbench"], s.route, .Underline, true, |i| StudioMsg.Route(i))
             v.scroll("scroll", ui.Box.fill(), |mut v| {
                 if s.route == 0 {
                     bui.page(mut v, "profile", s.quiet, |mut v| { studio_form(s, mut v) })
@@ -133,16 +154,18 @@ priv fn studio_draw(s: Studio, mut v: ui.View<StudioMsg>) {
                     bui.page(mut v, "transfer", s.quiet, |mut v| { studio_move(s, mut v) })
                 } else if s.route == 2 {
                     bui.page(mut v, "effects", s.quiet, |mut v| { studio_effects(s, mut v) })
-                } else {
+                } else if s.route == 3 {
                     bui.page(mut v, "advanced", s.quiet, |mut v| { studio_advanced(s,mut v) })
+                } else {
+                    bui.page(mut v, "workbench", s.quiet, |mut v| { studio_workroom(s,mut v) })
                 }
             })
         })
         if !s.drawer && !s.modal {
-            bui.command_palette(mut v,"commands",s.palette,s.command_query,["Profile","Transfer","Materials","Advanced"],true,
+            bui.command_palette(mut v,"commands",s.palette,s.command_query,["Profile","Transfer","Materials","Advanced","Workbench"],true,
                 .Palette,.Close,|move q| StudioMsg.CommandQuery(move q),|i| StudioMsg.Command(i))
         }
-        bui.side_nav(mut v, "drawer", s.drawer, "Studio sections", ["Profile", "Transfer", "Materials", "Advanced"], s.route,
+        bui.side_nav(mut v, "drawer", s.drawer, "Studio sections", ["Profile", "Transfer", "Materials", "Advanced", "Workbench"], s.route,
             .Left, true, .Close, |i| StudioMsg.Route(i))
         bui.modal(mut v, "dialog", s.modal, "Profile preview", .Center, true, .Close, |mut v| {
             let label = if s.name.is_empty() { "Untitled profile" } else { s.name.clone() }
@@ -158,7 +181,7 @@ pub fn showcase_main() -> u8 needs { ui.WindowHost } {
 
 pub fn showcase_test() -> u8 {
     let app = Studio {}
-    let scene = ui.Scene.open<StudioMsg>(280, 660.0, 720.0)
+    let scene = ui.Scene.open<StudioMsg>(768, 660.0, 720.0)
     scene.prefer(.Instant)
     let shell = ui.FakeShell {}
     let text = ui.OutlineText {}
@@ -241,9 +264,18 @@ pub fn showcase_test() -> u8 {
     let _=scene.step_with(app,mut shell,text,studio_draw)
     scene.input_with(mut app,.Key {key:.Enter},studio_draw,studio_on)
     if app.palette || app.route!=1 {return 32}
+    let _=scene.step_with(app,mut shell,text,studio_draw)
+    scene.input_with(mut app,.Activate {id:route.index(4).child("tab")},studio_draw,studio_on)
+    let _=scene.step_with(app,mut shell,text,studio_draw)
+    let work=scroll.child("workbench").child("workroom")
+    if app.route!=4 || scene.rect_of(work.child("grid").child("rows").index(0)).is_none() || scene.rect_of(work.child("editor")).is_none() {return 33}
+    let cell=work.child("grid").child("rows").index(0).index(1).child("cell")
+    let change=ui.FieldChange {operation:.Paste,text:"Done",selection:ui.FieldSelection {anchor:0,caret:5}}
+    scene.input_with(mut app,.Focus{id:cell},studio_draw,studio_on)
+    if !scene.edit_field_with(mut app,cell,change,studio_draw,studio_on) || app.cells[1]!="Done" {return 34}
     0
 }
 
-test "native component studio routes real input and draws all four pages" {
+test "native component studio routes real input and draws all five pages" {
     assert showcase_test() == 0
 }

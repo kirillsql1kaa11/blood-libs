@@ -1,0 +1,45 @@
+namespace capture
+test "capture frame copies caller pixels, crops rows without aliasing" {
+    let source:Vec<u8>=[1,2,3,255,4,5,6,127,7,8,9,90,10,11,12,0]
+    let f=from_rgba(2,2,source)?
+    source[4]=100
+    let cut=crop(f,Region{x:1,width:1,height:2})?
+    assert cut.width==1 && cut.height==2 && cut.rgba.view_of().eq([4u8,5,6,127,10,11,12,0])
+    assert f.rgba[4]==4
+}
+test "capture rejects zero dimensions, oversized images, short buffers and out-of-bounds crops" {
+    assert (try from_rgba(0,2,[])) is .Err(.Bounds)
+    assert (try from_rgba(4294967295,4294967295,[])) is .Err(.TooLarge)
+    assert (try from_rgba(2,2,[1u8])) is .Err(.InvalidPixels)
+    let f=from_rgba(1,1,[1u8,2,3,4])?
+    assert (try crop(f,Region{x:4294967295,width:1,height:1})) is .Err(.Bounds)
+    assert (try crop(f,Region{x:1,width:1,height:1})) is .Err(.Bounds)
+    assert (try png(Frame{width:3,height:2,rgba:[]})) is .Err(.InvalidPixels)
+}
+test "capture PNG header checksums and row bytes round trip" {
+    let f=from_rgba(2,1,[255u8,0,20,255,0,22,44,33])?
+    let encoded=png(f)?
+    let p=encoded.view_of()
+    assert p[0..8].eq(b"\x89PNG\r\n\x1a\n")
+    assert p[12..16].eq(b"IHDR") && p[16..24].eq([0u8,0,0,2,0,0,0,1])
+    assert p[24]==8 && p[25]==6 && p[37..41].eq(b"IDAT")
+    let at=8u64
+    let count=0u32
+    while at<p.len() {
+        let n=std.bytes.load_u32_be(p,at).to_u64()
+        let end=at+8+n
+        assert end+4<=p.len() && std.hash.crc32(p[at+4..end])==std.bytes.load_u32_be(p,end)
+        if p[at+4..at+8].eq(b"IDAT") {
+            let raw=std.compress.deflate.inflate_zlib(p[at+8..end],std.compress.deflate.Options{max_out:9})?
+            assert raw.view_of().eq([0u8,255,0,20,255,0,22,44,33])
+        }
+        count+=1; at=end+4
+    }
+    assert at==p.len() && count==3 && p[p.len()-8..p.len()-4].eq(b"IEND")
+}
+test "capture null handle never opens a prompt and Linux reports unsupported" {
+    provide {Host} {
+        if std.os.target()==.Windows {assert (try request_own_window(0,.None)) is .Err(.InvalidWindow)}
+        else {assert (try request_own_window(0,.None)) is .Err(.Unsupported)}
+    }
+}

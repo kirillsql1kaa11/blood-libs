@@ -1,0 +1,136 @@
+namespace shortcut
+
+/// Pure, portable MS-SHLLINK codec. Nothing opens or resolves link targets.
+pub enum Error { InvalidArgument, InvalidLink, Unsupported, TooLarge, Storage }
+pub struct Shortcut {
+ pub target:str, pub arguments:Vec<str> = [], pub description:str = "",
+ pub working_directory:str = "", pub icon:str = "", pub icon_index:i32 = 0, pub directory:bool = false
+}
+pub struct LinkInfo {
+ pub target:str, pub argument_line:str, pub description:str, pub working_directory:str,
+ pub icon:str, pub icon_index:i32, pub directory:bool
+}
+const LIMIT:u64 = 1048576
+const CLSID:[u8;16] = [1,20,2,0,0,0,0,0,192,0,0,0,0,0,0,70]
+fn p16(mut a:Vec<u8>,n:u16) { a.push((n & 255).to_u8()); a.push((n >> 8).to_u8()) }
+fn p32(mut a:Vec<u8>,n:u32) { p16(mut a,(n & 65535).to_u16()); p16(mut a,(n >> 16).to_u16()) }
+fn patch(mut a:Vec<u8>,pos:u64,n:u32) { for i in 0u64..4u64 { a[pos+i] = ((n >> (8*i.to_u32())) & 255).to_u8() } }
+fn u16le(a:[u8],p:u64)->u16 { a[p].to_u16() | (a[p+1].to_u16() << 8) }
+fn u32le(a:[u8],p:u64)->u32 { u16le(a,p).to_u32() | (u16le(a,p+2).to_u32() << 16) }
+fn clean(s:str)->bool {
+ if s.len > 32767 { return false }
+ let bytes:[u8] = s
+ for c in bytes { if c < 32 || c == 127 { return false } }; true
+}
+fn local(s:str)->bool {
+ if !clean(s) || s.len < 3 || !std.text.is_ascii_alpha(s.byte(0)) || s.byte(1) != 58 || s.byte(2) != 92 { return false }
+ for i in 2..s.len {
+  let c = s.byte(i); if c == 58 || c == 47 || c == 34 || c == 60 || c == 62 || c == 124 || c == 42 || c == 63 { return false }
+ }; true
+}
+fn wide(mut a:Vec<u8>,s:str,length:bool) fails { Error } {
+ let units = std.utf16.utf8_to_utf16(s)
+ if units.len() > 32767 { fail Error.TooLarge }
+ if length { p16(mut a,units.len().to_u16()) }
+ for u in units { p16(mut a,u) }; if !length { p16(mut a,0) }
+}
+// Windows C-runtime argument quoting, not escaping for cmd.exe or PowerShell.
+// Unambiguously encode empty args, quotes and trailing runs of backslashes.
+pub fn argument_line(args:[str])->str fails { Error } {
+ if args.len > 1024 { fail Error.TooLarge }
+ let result = std.bytes.Bytes.new()
+ for i in 0..args.len {
+  let s = args[i]; if !clean(s) { fail Error.InvalidArgument }
+  if i != 0 { result.push_byte(32) }; result.push_byte(34)
+  let slashes:u64 = 0; let input:[u8] = s
+  for c in input {
+   if c == 92 { slashes += 1; continue }
+   let n = if c == 34 { slashes*2+1 } else { slashes }
+   for j in 0..n { result.push_byte(92) }; slashes = 0
+   result.push_byte(c)
+  }
+  for j in 0..slashes*2 { result.push_byte(92) }; result.push_byte(34)
+  if result.len() > 32767 { fail Error.TooLarge }
+ }
+ std.text.from_utf8_slice(result) ?? fail Error.InvalidArgument
+}
+pub fn encode(s:Shortcut)->Vec<u8> fails { Error } {
+ if !local(s.target) || !clean(s.description) || (s.working_directory != "" && !local(s.working_directory)) || (s.icon != "" && !local(s.icon)) || (s.icon == "" && s.icon_index != 0) { fail Error.InvalidArgument }
+ let args = argument_line(s.arguments)?
+ let flags:u32 = 130
+ if s.description != "" { flags |= 4 }; if s.working_directory != "" { flags |= 16 }
+ if args != "" { flags |= 32 }; if s.icon != "" { flags |= 64 }
+ let out:Vec<u8> = []; p32(mut out,76); for b in CLSID { out.push(b) }
+ p32(mut out,flags); p32(mut out,if s.directory { 16u32 } else { 0u32 })
+ for i in 0..28 { out.push(0) }; p32(mut out,s.icon_index.to_u32()); p32(mut out,1)
+ for i in 0..12 { out.push(0) }
+ // LinkInfo incl. both the ANSI compatibility path and the authoritative
+ // Unicode path. Unknown volume serial/type: no filesystem probes are performed.
+ let info:Vec<u8> = Vec.filled<u8>(36,0); patch(mut info,4,36); patch(mut info,8,1); patch(mut info,12,36)
+ p32(mut info,17); p32(mut info,0); p32(mut info,0); p32(mut info,16); info.push(0)
+ patch(mut info,16,info.len().to_u32())
+ let units = std.utf16.utf8_to_utf16(s.target)
+ for u in units { info.push(if u <= 127 { u.to_u8() } else { 63u8 }) }; info.push(0)
+ patch(mut info,24,info.len().to_u32()); info.push(0)
+ if info.len()%2 != 0 { info.push(0) }; patch(mut info,28,info.len().to_u32()); wide(mut info,s.target,false)?
+ patch(mut info,32,info.len().to_u32()); p16(mut info,0); patch(mut info,0,info.len().to_u32())
+ for b in info { out.push(b) }
+ if s.description != "" { wide(mut out,s.description,true)? }
+ if s.working_directory != "" { wide(mut out,s.working_directory,true)? }
+ if args != "" { wide(mut out,args,true)? }
+ if s.icon != "" { wide(mut out,s.icon,true)? }
+ p32(mut out,0); out
+}
+fn utf(a:[u8],pos:u64,count:u64)->str fails { Error } {
+ let units:Vec<u16> = []; for i in 0..count { let u = u16le(a,pos+2*i); if u == 0 { fail Error.InvalidLink }; units.push(u) }
+ std.utf16.utf16_to_utf8_strict(units.view_of()) ?? fail Error.InvalidLink
+}
+fn field(a:[u8],off:u64,start:u64,wide:bool)->str fails { Error } {
+ if off < start || off >= a.len { fail Error.InvalidLink }; let end = off
+ if wide {
+  while end+1 < a.len { if u16le(a,end) == 0 { return utf(a,off,(end-off)/2)? }; end += 2 }
+ } else {
+  while end < a.len {
+   if a[end] == 0 { return std.text.from_utf8_slice(a[off..end]) ?? fail Error.InvalidLink }
+   if a[end] > 127 { fail Error.Unsupported }; end += 1
+  }
+ }; fail Error.InvalidLink
+}
+pub fn decode(bytes:[u8])->LinkInfo fails { Error } {
+ if bytes.len > LIMIT { fail Error.TooLarge }
+ if bytes.len < 80 || u32le(bytes,0) != 76 || !std.bytes.eq(bytes[4..20],CLSID) { fail Error.InvalidLink }
+ let flags = u32le(bytes,20); let attrib = u32le(bytes,24)
+ if (flags & 2) == 0 || (flags & 256) != 0 || (flags & 512) != 0 || (flags & 4096) != 0 { fail Error.Unsupported }
+ let at:u64 = 76
+ if (flags & 1) != 0 { if at+2 > bytes.len { fail Error.InvalidLink }; at += 2+u16le(bytes,at).to_u64() }
+ if at+28 > bytes.len { fail Error.InvalidLink }
+ let size = u32le(bytes,at).to_u64(); let start = u32le(bytes,at+4).to_u64()
+ if size < 28 || at+size > bytes.len || (start != 28 && start < 36) || start > size { fail Error.InvalidLink }
+ let li = bytes[at..at+size]; let mode = u32le(li,8)
+ if mode != 1 { fail Error.Unsupported }
+ let volume = u32le(li,12).to_u64()
+ if volume < start || volume+16 > size { fail Error.InvalidLink }
+ let vs = u32le(li,volume).to_u64(); if vs < 17 || volume+vs > size { fail Error.InvalidLink }
+ let localoff = u32le(li,16).to_u64(); let suffixoff = u32le(li,24).to_u64()
+ let unicode = start >= 36 && u32le(li,28) != 0 && u32le(li,32) != 0
+ let base = field(li,if unicode { u32le(li,28).to_u64() } else { localoff },start,unicode)?
+ let suffix = field(li,if unicode { u32le(li,32).to_u64() } else { suffixoff },start,unicode)?
+ let target = "$base$suffix"; if !local(target) { fail Error.Unsupported }
+ at += size; let wide = (flags & 128) != 0; let fields:Vec<str> = []
+ let masks:[u32;5] = [4,8,16,32,64]
+ for mask in masks {
+  if (flags & mask) == 0 { fields.push(""); continue }
+  if at+2 > bytes.len { fail Error.InvalidLink }; let units = u16le(bytes,at).to_u64(); at += 2
+  let length = if wide { units*2 } else { units }; if length > bytes.len-at { fail Error.InvalidLink }
+  if wide { fields.push(utf(bytes,at,units)?) } else {
+   for c in bytes[at..at+length] { if c == 0 { fail Error.InvalidLink }; if c >= 128 { fail Error.Unsupported } }
+   fields.push(std.text.from_utf8_slice(bytes[at..at+length]) ?? fail Error.InvalidLink)
+  }; at += length
+ }
+ loop {
+  if at+4 > bytes.len { fail Error.InvalidLink }; let n = u32le(bytes,at).to_u64()
+  if n == 0 { at += 4; break }; if n < 8 || n > bytes.len-at { fail Error.InvalidLink }; at += n
+ }
+ if at != bytes.len { fail Error.InvalidLink }
+ LinkInfo { target,argument_line:fields[3].clone(),description:fields[0].clone(),working_directory:fields[2].clone(),icon:fields[4].clone(),icon_index:u32le(bytes,56).to_i32(),directory:(attrib & 16) != 0 }
+}

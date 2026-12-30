@@ -1,0 +1,30 @@
+namespace shortcut.checks
+test "Unicode local shell link round trip with distinct argument, working directory and icon fields" {
+ let args:Vec<str> = ["--name","two words",""]
+ let spec = shortcut.Shortcut { target:"C:\\Город\\📂.exe",arguments:move args,working_directory:"C:\\Город",description:"Демо",icon:"C:\\Icons\\demo.ico",icon_index:-2 }
+ let bytes = shortcut.encode(spec)?
+ assert bytes.len() > 76 && bytes[0] == 76 && bytes[4] == 1 && bytes[5] == 20
+ let info = shortcut.decode(bytes)?
+ assert info.target == spec.target && info.description == spec.description && info.icon_index == -2 && info.icon == spec.icon
+ assert info.argument_line == "\"--name\" \"two words\" \"\"" && info.working_directory == spec.working_directory
+}
+test "CRT argument quoting preserves trailing slashes quotes and empty arguments" {
+ assert shortcut.argument_line(["","a b","a\\", "x\"y"]) ? == "\"\" \"a b\" \"a\\\\\" \"x\\\"y\""
+}
+test "unsupported target kinds are refused not resolved" {
+ for bad in ["..\\readme","https://example.test","\\\\server\\share\\a","C:relative","C:\\a\nb","C:\\name:stream"] {
+  assert try { let ignored = shortcut.encode(shortcut.Shortcut { target:bad.clone() })?; false } catch { _ => true }
+ }
+ let bytes = shortcut.encode(shortcut.Shortcut { target:"D:\\Data",directory:true })?
+ assert shortcut.decode(bytes)?.directory
+ bytes[20] = 128
+ assert try { let ignored = shortcut.decode(bytes)?; false } catch { shortcut.Error.Unsupported => true, _ => false }
+}
+test "truncated and broken offsets are rejected before indexing" {
+ let bytes = shortcut.encode(shortcut.Shortcut { target:"D:\\test.txt",description:"report" })?
+ for i in 0..bytes.len() {
+  assert try { let ignored = shortcut.decode(bytes.view_range(0,i))?; false } catch { _ => true }
+ }
+ bytes[76+28] = 255
+ assert try { let ignored = shortcut.decode(bytes)?; false } catch { _ => true }
+}

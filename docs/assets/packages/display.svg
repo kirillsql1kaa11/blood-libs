@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="title description">
+<title id="title">Blood Display</title><desc id="description">Two monitor outlines</desc>
+<path fill="#191318" stroke="#763247" stroke-width="2" d="M5 1h48l10 10v48l-4 4H11L1 53V5z"/>
+<rect x="6" y="16" width="31" height="23" rx="2" fill="#f3e5e3"/><rect x="10" y="20" width="23" height="15" fill="#bd2347"/><path stroke="#f3e5e3" stroke-width="3" d="M21 39v9m-8 0h16"/><rect x="34" y="8" width="24" height="31" rx="2" fill="#f3e5e3"/><rect x="38" y="12" width="16" height="23" fill="#bd2347"/><path stroke="#f3e5e3" stroke-width="3" d="M46 39v9m-7 0h14"/>
+</svg>

@@ -1,0 +1,93 @@
+namespace bui
+
+/// App-owned presets: regular controls for a dialog, compact ones for a tool pane,
+/// or roomier controls for touch. Geometry stays in logical points.
+@derive(Copy, Eq)
+pub enum ControlDensity { Compact, Regular, Roomy }
+@derive(Copy, Eq)
+pub enum ButtonTone { Solid, Outline, Quiet, Destructive }
+@derive(Copy, Eq)
+pub enum ToggleFace { Bare, Tile, Outline }
+@derive(Copy, Eq)
+pub enum ProgressFace { Track, Capsule, Meter }
+@derive(Copy)
+pub struct ControlSet {
+    pub density:bui.ControlDensity = .Regular
+    pub dark:bool = true
+    pub radius:f32 = 8.0
+}
+pub fn button_variant<Msg>(mut v:ui.View<Msg>,key:str,label:str,tone:bui.ButtonTone,set:bui.ControlSet,enabled:bool,move msg:Msg) {
+    let kind:ui.kit.ButtonKind = match tone { .Solid => .Primary, .Outline => .Secondary, .Quiet => .Ghost, .Destructive => .Danger }
+    let size:ui.kit.ButtonSize = match set.density { .Compact => .Sm, .Regular => .Md, .Roomy => .Lg }
+    let radius=if std.f32.is_finite(set.radius) {std.num.clamp<f32>(set.radius,0.0,64.0)} else {8.0}
+    ui.kit.button(mut v,key,label,ui.kit.ButtonStyle{kind,size,radius,disabled:!enabled},if set.dark {.Dark} else {.Light},move msg)
+}
+
+pub fn toggle_variant<Msg>(mut v:ui.View<Msg>,key:str,label:str,checked:bool,face:bui.ToggleFace,set:bui.ControlSet,move msg:Msg) {
+    let t=if set.dark {ui.Theme.dark()} else {ui.Theme.light()}
+    let pad:f32=match set.density {.Compact=>3.0,.Regular=>7.0,.Roomy=>11.0}
+    let radius=if std.f32.is_finite(set.radius) {std.num.clamp<f32>(set.radius,0.0,64.0)} else {8.0}
+    let base=ui.Style{radius,pad:ui.Insets.xy(pad*2.0,pad)}
+    let frame=match face {
+        .Bare=>ui.Style{pad:ui.Insets.xy(0.0,pad)}
+        .Tile=>ui.Style{bg:.Some(t.surface),..base}
+        .Outline=>ui.Style{border:.Some(t.subtle),border_w:1.0,..base}
+    }
+    v.row(key,ui.Box{style:v.style(frame),align:.Center},|mut v|{
+        let theme:ui.tokens.Theme=if set.dark {.Dark} else {.Light}
+        if set.density==.Compact {
+            ui.kit.switch_compact(mut v,"control",label,checked,move msg,theme)
+        } else {
+            ui.kit.switch(mut v,"control",label,checked,move msg,theme)
+        }
+    })
+}
+
+pub fn progress_variant<Msg>(mut v:ui.View<Msg>,key:str,value:f32,width:f32,face:bui.ProgressFace,set:bui.ControlSet) {
+    let t=if set.dark {ui.Theme.dark()} else {ui.Theme.light()}
+    let theme:ui.tokens.Theme=if set.dark {.Dark} else {.Light}
+    let frac=if std.f32.is_finite(value){std.num.clamp<f32>(value,0.0,1.0)}else{0.0}
+    let w=if std.f32.is_finite(width){std.num.clamp<f32>(width,0.0,65536.0)}else{0.0}
+    if face == .Meter {
+        ui.kit.meter(mut v,key,frac,0.70,0.90,w,theme)
+        return
+    }
+    let h:f32=match set.density {.Compact=>4.0,.Regular=>8.0,.Roomy=>14.0}
+    let r=if face==.Capsule {h*0.5} else {0.0}
+    let track=v.style(ui.Style{bg:.Some(t.border),radius:r,clip_children:true})
+    v.row(key,ui.Box{w:.Fixed(w),h:.Fixed(h),style:track},|mut v|{
+        let fill=v.style(ui.Style{bg:.Some(t.accent),radius:r})
+        v.rect("fill",ui.Box{w:.Fixed(w*frac),h:.Fill,style:fill})
+    })
+}
+
+/// The host's monitor backing scale and app window zoom are independent. Pass the
+/// returned effective scale only when converting a logical stroke/coordinate to pixels.
+/// Ordinary layout and text sizes stay in points.
+@derive(Copy)
+pub struct DisplayScale { pub backing:f32=1.0, pub zoom:f32=1.0 }
+priv fn valid_density(value:f32) -> f32 {
+    if std.f32.is_finite(value) && value>=0.25 && value<=16.0 {value} else {1.0}
+}
+pub fn display_scale(backing:f32,zoom:f32) -> bui.DisplayScale {
+    bui.DisplayScale {backing:valid_density(backing),zoom:valid_density(zoom)}
+}
+pub fn pixels_per_point(d:bui.DisplayScale) -> f32 { valid_density(d.backing)*valid_density(d.zoom) }
+pub fn hairline(d:bui.DisplayScale) -> f32 { 1.0/bui.pixels_per_point(d) }
+pub fn snap_point(pt:f32,d:bui.DisplayScale) -> f32 {
+    let density=bui.pixels_per_point(d)
+    if !std.f32.is_finite(pt) {return 0.0}
+    let px=pt*density
+    if !std.f32.is_finite(px) {return pt}
+    std.f32.round(px)/density
+}
+pub fn window_density(w:ui.Window) -> bui.DisplayScale needs {ui.WindowHost} {
+    let backing=match w.window_display(){.Some(m)=>m.scale,.None=>1.0}
+    bui.display_scale(backing,w.ui_scale())
+}
+/// Call on initial attachment and on host display/zoom changes, outside draw.
+pub fn sync_density<Msg>(mut scene:ui.Scene<Msg>,w:ui.Window) -> bui.DisplayScale needs {ui.WindowHost} {
+    let d=bui.window_density(w)
+    scene.set_pixel_scale(bui.pixels_per_point(d))
+    d
+}

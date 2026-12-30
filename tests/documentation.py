@@ -6,7 +6,7 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
-PACKAGES = ("docx", "notify", "bui", "xlsx", "tray", "clipboard", "gamepad", "updater")
+PACKAGES = ("docx", "notify", "bui", "xlsx", "tray", "clipboard", "gamepad", "updater", "sysinfo", "shortcut", "capture", "ipc", "display")
 
 
 class Quiet(SimpleHTTPRequestHandler):
@@ -51,7 +51,7 @@ def main():
                 browser.close()
         finally:
             server.shutdown()
-    print("Both documentation languages: eight package links, native examples, copy, responsive width.")
+    print("Both documentation languages: thirteen package links, native examples, copy, responsive width.")
 
 
 if __name__ == "__main__":

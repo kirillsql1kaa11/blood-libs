@@ -1,0 +1,102 @@
+namespace capture
+
+pub enum Error {Unsupported,InvalidWindow,Cancelled,Protected,Bounds,TooLarge,NotRendered,HostFailure,InvalidPixels}
+@derive(Copy,Eq,Show)
+pub struct Region {pub x:u32=0,pub y:u32=0,pub width:u32,pub height:u32}
+pub struct Frame {pub width:u32,pub height:u32,pub rgba:Vec<u8>}
+pub const MAX_PIXELS:u64=16777216
+
+@repr(C)
+priv struct Extent {pub width:u32=0,pub height:u32=0}
+pub extern service Host {
+    priv fn extent(hwnd:u64,mut out:Extent)->u32 = "blood_capture_extent"
+    priv fn shot(hwnd:u64,x:u32,y:u32,w:u32,h:u32,expect_w:u32,expect_h:u32,@ptr mut pixels:[u8],length:u64)->u32 = "blood_capture_once"
+}
+
+priv fn check(code:u32) fails {Error} {
+    match code {
+        0=>()
+        1=>fail Error.Unsupported
+        2=>fail Error.InvalidWindow
+        3=>fail Error.Cancelled
+        4=>fail Error.Protected
+        5=>fail Error.Bounds
+        6=>fail Error.TooLarge
+        7=>fail Error.NotRendered
+        _=>fail Error.HostFailure
+    }
+}
+priv fn length(w:u32,h:u32)->u64 fails {Error} {
+    if w==0 || h==0 {fail Error.Bounds}
+    let count=w.to_u64()*h.to_u64()
+    if count>MAX_PIXELS {fail Error.TooLarge}
+    count*4
+}
+priv fn bounds(w:u32,h:u32,r:Region) fails {Error} {
+    if r.x>w || r.y>h || r.width>w-r.x || r.height>h-r.y {fail Error.Bounds}
+    let _=length(r.width,r.height)?
+}
+
+/// One native confirmation per image; invoked on the owning UI thread in response to a user gesture.
+/// No system-wide screen capture, clipboard access, enumeration, recording or upload.
+pub fn request_own_window(hwnd:u64,area:Option<Region>)->Frame needs {Host} fails {Error} {
+    if std.os.target() != .Windows {fail Error.Unsupported}
+    if hwnd==0 {fail Error.InvalidWindow}
+    let size=Extent{}
+    check(Host.extent(hwnd,mut size))?
+    let r=area ?? Region{x:0,y:0,width:size.width,height:size.height}
+    bounds(size.width,size.height,r)?
+    let n=length(r.width,r.height)?
+    let bytes=Vec.filled<u8>(n,0)
+    check(Host.shot(hwnd,r.x,r.y,r.width,r.height,size.width,size.height,mut bytes,n))?
+    Frame{width:r.width,height:r.height,rgba:move bytes}
+}
+/// Copies an already-owned tightly packed top-down RGBA buffer. No desktop API is involved.
+pub fn from_rgba(w:u32,h:u32,pixels:[u8])->Frame fails {Error} {
+    let n=length(w,h)?
+    if pixels.len()!=n {fail Error.InvalidPixels}
+    let out=Vec.with_capacity_u8(n)
+    out.push_bytes(pixels)
+    Frame{width:w,height:h,rgba:move out}
+}
+pub fn crop(frame:Frame,r:Region)->Frame fails {Error} {
+    let expected=length(frame.width,frame.height)?
+    if frame.rgba.len()!=expected {fail Error.InvalidPixels}
+    bounds(frame.width,frame.height,r)?
+    let out=Vec.with_capacity_u8(length(r.width,r.height)?)
+    let bytes=frame.rgba.view_of()
+    for i in 0u32..r.height {
+        let start=((r.y+i).to_u64()*frame.width.to_u64()+r.x.to_u64())*4
+        out.push_bytes(bytes[start..start+r.width.to_u64()*4])
+    }
+    Frame{width:r.width,height:r.height,rgba:move out}
+}
+priv fn be(mut out:Vec<u8>,n:u32) {
+    out.push((n>>24).to_u8());out.push((n>>16).to_u8());out.push((n>>8).to_u8());out.push(n.to_u8())
+}
+priv fn block(mut out:Vec<u8>,kind:[u8],data:[u8]) {
+    be(mut out,data.len().to_u32())
+    let at=out.len()
+    out.push_bytes(kind);out.push_bytes(data)
+    let sum=std.hash.crc32(out.view_of()[at..out.len()])
+    be(mut out,sum)
+}
+/// PNG/RGBA8, non-interlaced, standard zlib stream. Returns bytes, never touches the file system.
+pub fn png(frame:Frame)->Vec<u8> fails {Error} {
+    let n=length(frame.width,frame.height)?
+    if frame.rgba.len()!=n {fail Error.InvalidPixels}
+    let raw=Vec.with_capacity_u8(n+frame.height.to_u64())
+    let stride=frame.width.to_u64()*4
+    let px=frame.rgba.view_of()
+    for y in 0u64..frame.height.to_u64() {
+        raw.push(0u8)
+        raw.push_bytes(px[y*stride..(y+1)*stride])
+    }
+    let head:Vec<u8>=[]
+    be(mut head,frame.width);be(mut head,frame.height);head.push_bytes([8u8,6,0,0,0])
+    let z=std.compress.deflate.deflate_zlib_level(raw.view_of(),3)
+    let out=Vec.with_capacity_u8(z.len()+57)
+    out.push_bytes(b"\x89PNG\r\n\x1a\n")
+    block(mut out,b"IHDR",head.view_of());block(mut out,b"IDAT",z.view_of());block(mut out,b"IEND",b"")
+    move out
+}

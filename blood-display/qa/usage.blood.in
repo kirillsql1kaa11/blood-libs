@@ -1,0 +1,15 @@
+namespace screenprobe
+
+pub fn main() fails {std.sys.IoError} {
+ provide {display.Host,std.sys.Host} {
+  let result=try display.monitors()
+  if result is .Ok(items) {
+   std.sys.Stdio.write_out("Active monitors: ${items.len()}\n")?
+   for m in items {
+    std.sys.Stdio.write_out("Desktop origin: ${m.bounds.left}, ${m.bounds.top}\n")?
+    if m.mode is .Some(mode) {std.sys.Stdio.write_out("Current mode: ${mode.width_px} x ${mode.height_px} pixels\n")?}
+    if m.scale_percent is .Some(scale) {std.sys.Stdio.write_out("UI scale: ${scale}%\n")?}
+   }
+  } else {std.sys.Stdio.write_out("Monitor enumeration unavailable in this session\n")?}
+ }
+}

@@ -1,0 +1,421 @@
+/// Native workbench surfaces. All state belongs to the calling application.
+namespace bui
+
+pub fn toast_region<Msg>(mut v:ui.View<Msg>, key:str, queue:ui.kit.ToastQueue, dark:bool, dismiss:|u64| -> Msg) {
+    ui.kit.toast_stack(mut v,key,queue.items(),if dark { .Dark } else { .Light },dismiss)
+}
+pub fn content_card<Msg>(mut v:ui.View<Msg>, key:str, title:str, subtitle:str, tone:ui.kit.CardTone,
+    dark:bool, body:|mut ui.View<Msg>| -> ()) {
+    ui.kit.card_titled(mut v,key,title,subtitle,tone,if dark { .Dark } else { .Light },body)
+}
+pub fn empty_state<Msg:std.Clone>(mut v:ui.View<Msg>, key:str, title:str, detail:str, action_label:str, dark:bool, move action:Msg) {
+    let t=if dark {ui.Theme.dark()} else {ui.Theme.light()}
+    let st=v.style(ui.Style {bg:.Some(t.surface),border:.Some(t.border),border_w:1.0,radius:8.0,pad:ui.Insets.all(16.0)})
+    let root=v.open_col(key,ui.Box {w:.Fill,h:.Hug,gap:6.0,style:st})
+    v.text("title",title,v.style(ui.Style {color:.Some(t.text),font:ui.Font.sized(16.0,ui.FACE_SEMIBOLD)}))
+    v.describe_heading()
+    v.text("detail",detail,v.style(ui.Style {color:.Some(t.muted)}))
+    if action_label!="" {ui.kit.button(mut v,"action",action_label,ui.kit.ButtonStyle {kind:.Secondary},if dark {.Dark} else {.Light},move action)}
+    else {let _=move action}
+    v.end(move root)
+}
+
+@derive(Copy,Eq,Show)
+pub enum SplitAxis { Across, Down }
+
+@derive(Copy,Eq,Show)
+pub enum DockPlacement { Start, End, Bottom, Floating }
+
+@derive(Copy,Eq,Show)
+pub struct DockPoint {pub x:f32=0.0,pub y:f32=0.0}
+
+@derive(Copy,Eq,Show)
+pub struct DockState {
+    pub place:DockPlacement = .Start, pub extent:f32=144.0
+    pub float_x:f32=12.0, pub float_y:f32=8.0
+    pub start:Option<f32> = .None
+    pub float_start:Option<DockPoint> = .None
+}
+
+@derive(Copy,Eq,Show)
+pub enum SplitAction { Begin(f32), Move(f32), Set(f32), Cancel }
+
+@derive(Copy,Eq,Show)
+pub struct SplitState { pub extent:f32=144.0, pub start:Option<f32> = .None }
+
+pub fn SplitState.apply(mut s:SplitState,a:SplitAction) {
+    match a {
+        .Begin(n) => s.start=.Some(n)
+        .Move(n) => s.extent=sane(n)
+        .Set(n) => {s.extent=sane(n); s.start=.None}
+        .Cancel => {if s.start is .Some(n) {s.extent=n};s.start=.None}
+    }
+}
+
+@derive(Copy,Eq,Show)
+pub enum DockAction {
+    Place(DockPlacement), Resize(f32), Split(SplitAction),
+    FloatBegin(DockPoint), FloatMove(DockPoint), FloatEnd(DockPoint), FloatCancel
+}
+
+pub fn DockState.apply(mut s:DockState, action:DockAction) {
+    match action {
+        .Place(p) => {s.place=p;s.start=.None;s.float_start=.None}
+        .Resize(n) => if std.f32.is_finite(n) {s.extent=sane(n)}
+        .Split(a) => {let track=SplitState {extent:s.extent,start:s.start};track.apply(a);s.extent=track.extent;s.start=track.start}
+        .FloatBegin(p) => s.float_start=.Some(p)
+        .FloatMove(p) => {s.float_x=sane(p.x);s.float_y=sane(p.y)}
+        .FloatEnd(p) => {s.float_x=sane(p.x);s.float_y=sane(p.y);s.float_start=.None}
+        .FloatCancel => {if s.float_start is .Some(p) {s.float_x=p.x;s.float_y=p.y};s.float_start=.None}
+    }
+}
+
+priv const DIVIDER:f32=10.0
+priv fn sane(n:f32) -> f32 { if std.f32.is_finite(n) && n>0.0 {n} else {0.0} }
+pub fn split_extent(total:f32, want:f32) -> f32 {
+    let extra=sane(total-DIVIDER)
+    let low=if extra>=96.0 {48.0} else {extra/2.0}
+    let high=extra-low
+    if !std.f32.is_finite(want) || want<low {low} else if want>high {high} else {want}
+}
+
+/// A stateless form which commits on release. Use live_split_view for continuous geometry.
+pub fn split_view<Msg>(mut v:ui.View<Msg>,key:str,axis:SplitAxis,total:f32,cross:f32,first:f32,dark:bool,
+    resize:|f32| -> Msg from {},left:|mut ui.View<Msg>| -> (),right:|mut ui.View<Msg>| -> ()) {
+    split_core(mut v,key,axis,total,cross,first,dark,false,.None,|_kind,n|resize(n),left,right)
+}
+priv fn split_action(kind:ui.DragKind,n:f32) -> SplitAction {
+    match kind {.Start=>.Begin(n),.Move=>.Move(n),.End=>.Set(n),.Cancel=>.Cancel}
+}
+pub fn live_split_view<Msg>(mut v:ui.View<Msg>,key:str,axis:SplitAxis,total:f32,cross:f32,s:SplitState,dark:bool,
+    resize:|SplitAction| -> Msg from {},left:|mut ui.View<Msg>| -> (),right:|mut ui.View<Msg>| -> ()) {
+    split_core(mut v,key,axis,total,cross,s.extent,dark,true,s.start,|kind,n|resize(split_action(kind,n)),left,right)
+}
+priv fn split_core<Msg>(mut v:ui.View<Msg>,key:str,axis:SplitAxis,total:f32,cross:f32,first:f32,dark:bool,live:bool,
+    origin:Option<f32>,resize:|ui.DragKind,f32| -> Msg from {},left:|mut ui.View<Msg>| -> (),right:|mut ui.View<Msg>| -> ()) {
+    let main=sane(total)
+    let other=sane(cross)
+    let n=split_extent(main,first)
+    let horizontal=axis is .Across
+    let rtl=horizontal && v.rtl()
+    let root=if horizontal {v.open_row(key,ui.Box.fixed(main,other))} else {v.open_col(key,ui.Box.fixed(other,main))}
+    let clipped=v.style(ui.Style {clip_children:true})
+    let a=if horizontal {ui.Box {w:.Fixed(n),h:.Fill,style:clipped}} else {ui.Box {w:.Fill,h:.Fixed(n),style:clipped}}
+    v.col("first",a,left)
+    let t=if dark {ui.Theme.dark()} else {ui.Theme.light()}
+    let id=v.scope_id().child("divider")
+    let st=v.style(ui.Style {bg:.Some(t.border),hover_bg:.Some(t.accent),pressed_bg:.Some(t.accent),focus_for:id})
+    let handle=if main<DIVIDER {main} else {DIVIDER}
+    v.button_box("divider","",if horizontal {.Fixed(handle)} else {.Fill},if horizontal {.Fill} else {.Fixed(handle)},st,resize(.End,n))
+    v.describe_click_label("Resize panes")
+    v.describe_range(n,0.0,main,true)
+    v.on_drag(|ev:ui.DragEvent| -> Option<Msg> {
+        if !live && !(ev.kind is .End) {return .None}
+        let delta=if horizontal {if rtl {-ev.dx} else {ev.dx}} else {ev.dy}
+        let from=match origin {.Some(value)=>value,.None=>n}
+        .Some(resize(ev.kind,split_extent(main,if ev.kind is .Start {n} else {from+delta})))
+    })
+    let step:f32=if rtl {-12.0} else {12.0}
+    v.on_key(if horizontal {.Left} else {.Up},ui.Mods {},resize(.End,split_extent(main,n-step)))
+    v.on_key(if horizontal {.Right} else {.Down},ui.Mods {},resize(.End,split_extent(main,n+step)))
+    let b=ui.Box {w:.Fill,h:.Fill,style:clipped}
+    v.col("second",b,right)
+    v.end(move root)
+}
+
+priv fn docked<Msg>(mut v:ui.View<Msg>,s:DockState,w:f32,h:f32,dark:bool,send:|DockAction| -> Msg from {},
+    first:|mut ui.View<Msg>| -> (),second:|mut ui.View<Msg>| -> ()) {
+    let bottom=s.place is .Bottom; let rev=!(s.place is .Start)
+    let main=if bottom {h} else {w}; let cross=if bottom {w} else {h}
+    let n=if rev {main-DIVIDER-s.extent} else {s.extent}
+    let start:Option<f32> = match s.start {.Some(orig)=>.Some(if rev {main-DIVIDER-orig} else {orig}),.None=>.None}
+    split_core(mut v,"surface",if bottom {.Down} else {.Across},main,cross,n,dark,true,start,
+        |kind,size|send(.Split(split_action(kind,if rev {main-DIVIDER-size} else {size}))),first,second)
+}
+priv fn within(n:f32,limit:f32) -> f32 {let hi=sane(limit);if sane(n)>hi {hi} else {sane(n)}}
+pub fn dock_workspace<Msg>(mut v:ui.View<Msg>,key:str,s:DockState,width:f32,height:f32,dark:bool,
+    send:|DockAction| -> Msg from {},panel:|mut ui.View<Msg>| -> (),body:|mut ui.View<Msg>| -> ()) {
+    let w=sane(width)
+    let h=sane(height)
+    let root=v.open_col(key,ui.Box {w:.Fixed(w),h:.Hug,gap:4.0})
+    let tools=v.open_row("positions",ui.Box {w:.Fill,h:.Hug,gap:2.0})
+    let choices:[DockPlacement]=[.Start,.End,.Bottom,.Floating]
+    let labels=["◧","◨","⬒","▣"]
+    let names=["Dock at start","Dock at end","Dock below","Float panel in this window"]
+    for i in 0..4 {
+        let c=v.open_col_ix(i,ui.Box.hug())
+        ui.kit.button(mut v,"place",labels[i],ui.kit.ButtonStyle {kind:if choices[i]==s.place {.Primary} else {.Ghost},size:.Sm},
+            if dark {.Dark} else {.Light},send(.Place(choices[i])))
+        v.describe_click_label(names[i])
+        v.end(move c)
+    }
+    v.end(move tools)
+    match s.place {
+        .Start => docked(mut v,s,w,h,dark,send,panel,body)
+        .End => docked(mut v,s,w,h,dark,send,body,panel)
+        .Bottom => docked(mut v,s,w,h,dark,send,body,panel)
+        .Floating => {
+            let frame=v.open_stack("surface",ui.Box.fixed(w,h))
+            v.col("main",ui.Box.fill(),body)
+            let t=if dark {ui.Theme.dark()} else {ui.Theme.light()}
+            let st=v.style(ui.Style {bg:.Some(t.surface),border:.Some(t.border),border_w:1.0,shadow_blur:10.0,
+                shadow_alpha:0.22,overlay:true,blocks_input:true,clip_children:true,pad:ui.Insets.all(6.0)})
+            let panel_w=if w<DIVIDER {w} else {split_extent(w,s.extent)}
+            let ph=h*0.75
+            let fx=within(s.float_x,w-panel_w);let fy=within(s.float_y,h-ph)
+            let anchor=v.open_col("anchor",ui.Box.fill())
+            v.spacer("dy",.Fixed(0.0),.Fixed(fy))
+            let hbox=v.open_row("row",ui.Box {w:.Fill,h:.Fill})
+            v.spacer("dx",.Fixed(fx),.Fixed(0.0))
+            let floating=v.open_col("floating",ui.Box {w:.Fixed(panel_w),h:.Fixed(ph),style:st})
+            let title=v.style(ui.Style {bg:.Some(t.border),color:.Some(t.text),font:ui.Font.aligned(12.0,ui.FACE_MEDIUM,.Center)})
+            v.button_box("move","⠿",.Fill,.Fixed(18.0),title,send(.FloatEnd(DockPoint {x:fx,y:fy})))
+            v.describe_click_label("Move floating panel")
+            let rtl=v.rtl()
+            v.on_drag(|ev:ui.DragEvent| -> Option<Msg> {
+                let origin=match s.float_start {.Some(pt)=>pt,.None=>DockPoint {x:fx,y:fy}}
+                let point=DockPoint {x:within(origin.x+if rtl {-ev.dx} else {ev.dx},w-panel_w),y:within(origin.y+ev.dy,h-ph)}
+                .Some(send(match ev.kind {.Start=>DockAction.FloatBegin(DockPoint {x:fx,y:fy}),.Move=>.FloatMove(point),.End=>.FloatEnd(point),.Cancel=>.FloatCancel}))
+            })
+            let xs:f32=if rtl {-12.0} else {12.0}
+            v.on_key(.Left,ui.Mods {},send(.FloatEnd(DockPoint {x:within(fx-xs,w-panel_w),y:fy})))
+            v.on_key(.Right,ui.Mods {},send(.FloatEnd(DockPoint {x:within(fx+xs,w-panel_w),y:fy})))
+            v.on_key(.Up,ui.Mods {},send(.FloatEnd(DockPoint {x:fx,y:within(fy-12.0,h-ph)})))
+            v.on_key(.Down,ui.Mods {},send(.FloatEnd(DockPoint {x:fx,y:within(fy+12.0,h-ph)})))
+            v.col("body",ui.Box.fill(),panel)
+            v.button_box("resize","↔",.Fill,.Fixed(16.0),title,send(.Resize(panel_w)))
+            v.describe_click_label("Resize floating panel")
+            v.on_drag(|ev:ui.DragEvent| -> Option<Msg> {
+                let origin=match s.start {.Some(size)=>size,.None=>panel_w}
+                let delta=if rtl {-ev.dx} else {ev.dx}
+                let size=if ev.kind is .Start {panel_w} else {split_extent(w,origin+delta)}
+                .Some(send(.Split(split_action(ev.kind,size))))
+            })
+            v.on_key(.Left,ui.Mods {},send(.Resize(split_extent(w,panel_w-xs))))
+            v.on_key(.Right,ui.Mods {},send(.Resize(split_extent(w,panel_w+xs))))
+            v.end(move floating);v.end(move hbox);v.end(move anchor)
+            v.end(move frame)
+        }
+    }
+    v.end(move root)
+}
+
+/// Bounded-history UTF-8 editor with real tokenized native text nodes (no browser).
+/// Coordinates are byte offsets, snapped to extended grapheme cluster boundaries.
+pub struct EditorState {
+    pub document:ui.doc.Document
+    pub selection:ui.doc.Selection = ui.doc.Selection {}
+    priv first_line:u64=0
+    priv first_col:u64=0
+    priv dragging:bool=false
+    priv focused:bool=false
+}
+pub enum EditorAction {
+    Select(ui.doc.Selection), Insert(str), Undo, Redo, All,
+    Move {unit:ui.CaretUnit,right:bool,extend:bool}, Vertical {down:bool,extend:bool},
+    Delete {unit:ui.CaretUnit,right:bool}, Down {at:u64,extend:bool}, Drag(u64), Up,
+    Focus(bool), Scroll(bool)
+}
+pub fn EditorState.new(move value:str) -> EditorState {
+    EditorState {document:ui.doc.Document.new(move value,ui.doc.HistoryLimit {})}
+}
+priv const EDIT_ROWS:u64=10
+priv const EDIT_COLS:u64=80
+priv const LINE_H:f32=20.0
+
+priv fn line_end(s:str,start:u64) -> u64 { let p=start; while p<s.len() && s.byte(p)!=10u8 {p+=1}; p }
+priv fn line_begin(s:str,pos:u64) -> u64 { let p=pos; while p>0 && s.byte(p-1)!=10u8 {p-=1}; p }
+priv fn next_line(s:str,start:u64,n:u64) -> u64 {
+    let p=start
+    for _i in 0..n {let q=line_end(s,p); if q==s.len() {return q}; p=q+1}
+    p
+}
+priv fn advance_cols(s:str,start:u64,end:u64,n:u64) -> u64 {
+    let p=start
+    for _i in 0..n { if p>=end {break}; p=ui.next_utf8_cluster(s,p,end) }
+    p
+}
+priv fn col_count(s:str,start:u64,end:u64) -> u64 {
+    let p=start; let count=0u64
+    while p<end {p=ui.next_utf8_cluster(s,p,end); count+=1}
+    count
+}
+priv fn ed_select(mut e:EditorState,to:u64,extend:bool) {
+    let p=ui.doc.boundary(e.document.text(),to,.Before)
+    e.selection=ui.doc.Selection {anchor:if extend {e.selection.anchor} else {p},caret:p}
+}
+priv fn reveal(mut e:EditorState) {
+    let text=e.document.text(); let p=e.selection.caret
+    let row=std.bytes.count_byte(text[0..p],10u8)
+    let col=col_count(text,line_begin(text,p),p)
+    if row<e.first_line {e.first_line=row} else if row-e.first_line>=EDIT_ROWS {e.first_line=row-(EDIT_ROWS-1)}
+    if col<e.first_col {e.first_col=col} else if col-e.first_col>=EDIT_COLS {e.first_col=col-(EDIT_COLS-1)}
+}
+priv fn ed_edit(mut e:EditorState,move op:ui.doc.Edit) {
+    let rev=e.document.rev()
+    if e.document.apply(rev,op) is .Some(d) {
+        let next=ui.doc.boundary(e.document.text(),d.at+d.inserted_len,.After)
+        e.selection=ui.doc.Selection {anchor:next,caret:next}
+    }
+}
+priv fn ed_step(s:str,p:u64,right:bool,unit:ui.CaretUnit) -> u64 {
+    if unit is .Line {return if right {line_end(s,p)} else {line_begin(s,p)}}
+    ui.edit_step(s,0,s.len(),p,right,unit)
+}
+pub fn EditorState.apply(mut e:EditorState,move action:EditorAction) {
+    let pos=e.selection.caret
+    match move action {
+        .Select(range) => {
+            e.selection=ui.doc.Selection {anchor:ui.doc.boundary(e.document.text(),range.anchor,.Before),caret:ui.doc.boundary(e.document.text(),range.caret,.Before)}
+        }
+        .All => {e.selection=ui.doc.Selection {anchor:0,caret:e.document.len()}}
+        .Insert(value) => {let range=e.selection; ed_edit(mut e,.Replace {selection:range,text:move value})}
+        .Undo => ed_edit(mut e,.Undo)
+        .Redo => ed_edit(mut e,.Redo)
+        .Delete {unit,right} => {
+            let at=if e.selection.anchor==pos {ed_step(e.document.text(),pos,right,unit)} else {e.selection.anchor}
+            ed_edit(mut e,.Replace {selection:ui.doc.Selection {anchor:at,caret:pos},text:""})
+        }
+        .Move {unit,right,extend} => {
+            let p=if !extend && e.selection.anchor!=pos && unit is .Grapheme {
+                if (e.selection.anchor>pos)==right {e.selection.anchor} else {pos}
+            } else {ed_step(e.document.text(),pos,right,unit)}
+            ed_select(mut e,p,extend)
+        }
+        .Vertical {down,extend} => {
+            let text=e.document.text()
+            let a=line_begin(text,pos); let b=line_end(text,pos)
+            let col=col_count(text,a,pos)
+            let x=if down {if b<text.len() {b+1} else {a}} else {if a>0 {line_begin(text,a-1)} else {a}}
+            let to=advance_cols(text,x,line_end(text,x),col)
+            ed_select(mut e,to,extend)
+        }
+        .Down {at,extend} => {e.dragging=true; ed_select(mut e,at,extend)}
+        .Drag(at) => {if !e.dragging {return}; ed_select(mut e,at,true)}
+        .Up => {e.dragging=false; return}
+        .Focus(f) => {e.focused=f; if !f {e.dragging=false}; return}
+        .Scroll(down) => {
+            let last=e.document.line_count()-1
+            if down {e.first_line=if last-e.first_line>3 {e.first_line+3} else {last}}
+            else {e.first_line=if e.first_line>3 {e.first_line-3} else {0}}
+            return
+        }
+    }
+    reveal(mut e)
+}
+
+priv fn editor_key(key:ui.KeyIn,mods:ui.Mods) -> Option<EditorAction> {
+    if key is .Up || key is .Down {return .Some(.Vertical {down:key is .Down,extend:mods.shift})}
+    if !mods.cmd && !mods.ctrl && !mods.opt {
+        if key is .Enter {return .Some(.Insert("\n"))}
+        if key is .Space {return .Some(.Insert(" "))}
+    }
+    match ui.edit_key(key,mods) {
+        .Undo => .Some(.Undo)
+        .Redo => .Some(.Redo)
+        .SelectAll => .Some(.All)
+        .Move {unit,right,extend} => .Some(.Move {unit,right,extend})
+        .Delete {unit,right} => .Some(.Delete {unit,right})
+        _ => .None
+    }
+}
+priv fn code_ink(t:syntax.Tone,dark:bool) -> ui.Color {
+    if t is .Keyword || t is .Type {return if dark {ui.Color.srgb(216u8,169u8,255u8,1.0)} else {ui.Color.srgb(101u8,48u8,151u8,1.0)}}
+    if t is .StringLit || t is .Addition {return if dark {ui.Color.srgb(146u8,222u8,187u8,1.0)} else {ui.Color.srgb(29u8,107u8,73u8,1.0)}}
+    if t is .Number || t is .Constant {return if dark {ui.Color.srgb(255u8,190u8,131u8,1.0)} else {ui.Color.srgb(133u8,71u8,0u8,1.0)}}
+    if t is .Comment {return if dark {ui.Color.srgb(166u8,175u8,170u8,1.0)} else {ui.Color.srgb(82u8,99u8,92u8,1.0)}}
+    if t is .Function || t is .Property || t is .Info {return if dark {ui.Color.srgb(145u8,206u8,255u8,1.0)} else {ui.Color.srgb(24u8,88u8,138u8,1.0)}}
+    if t is .Deletion {return if dark {ui.Color.srgb(255u8,150u8,150u8,1.0)} else {ui.Color.srgb(146u8,43u8,53u8,1.0)}}
+    if dark {ui.Theme.dark().text} else {ui.Theme.light().text}
+}
+
+priv struct CodeStop { at:u64, x:f32 }
+priv struct CodeRow { stops:Vec<CodeStop> }
+priv fn hit_code(rows:[CodeRow],x:f32,y:f32) -> u64 {
+    if rows.len()==0 {return 0}
+    let r=0u64; while r+1<rows.len() && y>=(r+1).to_f32()*LINE_H {r+=1}
+    let stops=rows[r].stops.view_of()
+    for i in 1..stops.len() {if x<(stops[i-1].x+stops[i].x)/2.0 {return stops[i-1].at}}
+    stops[stops.len()-1].at
+}
+priv fn edit_pointer<Msg>(e:EditorState, rows:[CodeRow],move event:ui.InputEvent,
+    send:|move EditorAction| -> Msg from {}) -> ui.Reply<Msg> {
+    match move event.kind {
+        .Down {button,..} => if button is .Left {.Send(send(.Down {at:hit_code(rows,event.x,event.y),extend:event.mods.shift}))} else {.Pass}
+        .Move => if e.dragging {.Send(send(.Drag(hit_code(rows,event.x,event.y))))} else {.Pass}
+        .Up {..} => if e.dragging {.Send(send(.Up))} else {.Pass}
+        .Cancel => if e.dragging {.Send(send(.Up))} else {.Pass}
+        .Focus => .Send(send(.Focus(true)))
+        .Blur => .Send(send(.Focus(false)))
+        .Text {text} => .Send(send(.Insert(move text)))
+        .Key {key,..} => match editor_key(key,event.mods) { .Some(a) => .Send(send(move a)), .None => .Pass }
+        .Wheel {dy,..} => if dy==0.0 {.Pass} else {.Send(send(.Scroll(dy>0.0)))}
+        _ => .Pass
+    }
+}
+priv fn draw_code_row<Msg>(mut v:ui.View<Msg>,source:str,base:u64,line:u64,start:u64,stop:u64,
+    spans:[syntax.Span],e:EditorState,dark:bool) -> CodeRow {
+    let rr=v.open_row_ix(line,ui.Box {w:.Fill,h:.Fixed(LINE_H),align:.Center})
+    let theme=if dark {ui.Theme.dark()} else {ui.Theme.light()}
+    let mono=ui.Font.sized(14.0,ui.FACE_MONO)
+    let caret_style=v.style(ui.Style {bg:.Some(theme.text)})
+    let a=e.selection.anchor; let c=e.selection.caret
+    let low=if a<c {a} else {c}; let high=if a>c {a} else {c}
+    let p=start; let i=0u64; let x=0.0; let marks:Vec<CodeStop>=[]
+    marks.push(CodeStop {at:p,x})
+    while p<stop {
+        while i<spans.len() && base+spans[i].end<=p {i+=1}
+        let tone:syntax.Tone=if i<spans.len() {spans[i].tone} else {.Plain}
+        let selected=p>=low && p<high
+        let paint=v.style(ui.Style {font:mono,color:.Some(code_ink(tone,dark)),bg:if selected {.Some(theme.accent.with_alpha(0.42))} else {.None}})
+        if e.focused && p==c {
+            v.rect("caret",ui.Box {w:.Fixed(1.0),h:.Fixed(16.0),style:caret_style}); x+=1.0
+        }
+        let limit=if i<spans.len() && base+spans[i].end<stop {base+spans[i].end} else {stop}
+        let q=p
+        let first_x=x
+        // Every native fragment has the width of the exact graphemes we use for pointer hits.
+        // Tabs occupy four spaces; UTF-8 byte ranges in the document remain unchanged.
+        let tab=source.byte(p)==9u8
+        while q<limit {
+            if q>p && (q==low || q==high || q==c || source.byte(q)==9u8 || tab) {break}
+            let next=ui.next_utf8_cluster(source,q,stop)
+            x+=if source.byte(q)==9u8 {v.measure_text("    ",mono)} else {v.measure_text(source[q..next],mono)}
+            marks.push(CodeStop {at:next,x})
+            q=next
+        }
+        let label=if tab {"    "} else {source[p..q]}
+        v.text_box("t$p",label,.Fixed(x-first_x),.Fixed(LINE_H),paint)
+        p=q
+    }
+    if e.focused && p==c {v.rect("caret",ui.Box {w:.Fixed(1.0),h:.Fixed(16.0),style:caret_style})}
+    v.end(move rr)
+    CodeRow {stops:move marks}
+}
+pub fn code_editor<Msg>(mut v:ui.View<Msg>,key:str,e:EditorState,lang:str,dark:bool,
+    send:|move EditorAction| -> Msg from {}) {
+    let theme=if dark {ui.Theme.dark()} else {ui.Theme.light()}
+    let st=v.style(ui.Style {bg:.Some(theme.bg),border:.Some(if e.focused {theme.accent} else {theme.border}),
+        border_w:1.0,clip_children:true,focus_for:v.scope_id().child(key)})
+    let root=v.open_col(key,ui.Box {w:.Fill,h:.Fixed(LINE_H*EDIT_ROWS.to_f32()),style:st})
+    let source=e.document.text()
+    let lexer=syntax.start(lang)
+    let spans:Vec<syntax.Span>=[]
+    let hits:Vec<CodeRow>=[]
+    let row=0u64; let base=0u64
+    while row<e.first_line+EDIT_ROWS {
+        let end=line_end(source,base)
+        spans.clear()
+        syntax.lex_line(mut lexer,source[base..end],mut spans)
+        if row>=e.first_line {
+            let from=advance_cols(source,base,end,e.first_col)
+            let to=advance_cols(source,from,end,EDIT_COLS)
+            hits.push(draw_code_row(mut v,source,base,row,from,to,spans.view_of(),e,dark))
+        }
+        if end==source.len() {break}
+        row+=1; base=end+1
+    }
+    v.end(move root)
+    v.describe_pane_title("Code editor")
+    v.on_input(|move ev| edit_pointer(e,hits.view_of(),move ev,send))
+}

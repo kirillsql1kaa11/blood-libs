@@ -215,3 +215,26 @@
 .g-stage[data-reduce=true] :is(.g-rail i,.g-track>div){transition:none;}
 @media (prefers-reduced-motion:reduce) { .ga-sk-placeholder i {animation:none;}.ga-motion-hit{transition:none;transform:none;} }
 @media (max-width:380px){.ga-tools{gap:1px;}.ga-tool{padding:6px 4px;}.ga-results{gap:3px;}}
+
+/* Workspace / 0.4: native examples, narrow split panes and dense datasets. */
+.gw-demo {width:min(100%,36rem);min-width:0;color:var(--copy);display:grid;gap:12px}
+.gw-content {display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.gw-content :is(input,textarea){min-width:0;max-width:100%;font:inherit;color:var(--copy);background:var(--surface);border:1px solid var(--edge);border-radius:4px;padding:.42rem}
+.gw-content label{display:grid;gap:4px;min-width:0}.gw-button,.gw-divider{color:var(--copy);background:var(--surface);border:1px solid var(--edge);border-radius:5px;padding:5px 9px;min-height:30px;font:inherit;cursor:pointer}
+.gw-button:focus-visible,.gw-divider:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.gw-button:disabled{opacity:.5;cursor:default}
+.gw-status{font-size:.77rem;line-height:1.5;color:var(--weak);font-variant-numeric:tabular-nums}
+.gw-content table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.8rem}.gw-content th,.gw-content td{text-align:left;padding:2px}.gw-content th:first-child{width:38px}.gw-content td input{width:100%;box-sizing:border-box}
+.gw-content [aria-pressed=true],.gw-content [aria-checked=true]{box-shadow:inset 0 -2px var(--accent)}.gw-content>input[type=range]{width:100%}
+.gw-tree{width:100%;display:flex;gap:4px}.gw-child{padding-left:25px}.gw-clock{min-width:100%;font-size:2rem;font-variant-numeric:tabular-nums}
+.gw-notices,.gw-card{width:100%;min-width:0}.gw-card{box-sizing:border-box;padding:.8rem;border:1px solid var(--edge);background:var(--surface);border-radius:8px}.gw-card[data-tone=Elevated]{box-shadow:0 6px 12px #0003}.gw-card[data-tone=Subtle]{opacity:.85}.gw-card[data-tone=Outlined]{background:transparent}
+.gw-notices .gw-card{display:flex;justify-content:space-between;margin-top:3px}.gw-content [aria-invalid=true]{border-color:#cf5766}
+.gw-panes{position:relative;display:flex;width:100%;height:160px;min-width:0;overflow:hidden;border:1px solid var(--edge);border-radius:6px;align-items:stretch}
+.gw-pane,.gw-work{overflow:hidden;padding:.45rem;min-height:0;min-width:0;box-sizing:border-box}.gw-pane{flex:0 0 var(--extent);background:var(--surface)}.gw-work{flex:1}
+.gw-divider{flex:0 0 11px;min-height:0;padding:0;overflow:hidden;touch-action:none;cursor:col-resize;color:var(--weak)}
+.gw-panes[data-place=End]{flex-direction:row-reverse}.gw-panes[data-place=Bottom]{flex-direction:column-reverse}.gw-panes[data-place=Down]{flex-direction:column}
+.gw-panes:is([data-place=Bottom],[data-place=Down]) .gw-divider{cursor:row-resize}.gw-panes[data-place=Floating] .gw-pane{position:absolute;right:9px;bottom:9px;width:55%;box-shadow:0 4px 8px #0005;border:1px solid var(--edge)}
+#gw-editor,.gw-syntax{box-sizing:border-box;width:100%;min-height:74px;font:13px/1.5 monospace!important;white-space:pre-wrap;overflow-wrap:anywhere}.gw-syntax{margin:0;padding:.6rem;background:var(--surface);border-radius:5px}.gw-syntax .kw,.gw-syntax .num{color:var(--accent)}.gw-syntax .str,.gw-comment{color:var(--weak)}
+.gw-content[data-density=Compact] .gw-button{padding:3px 6px;min-height:26px}.gw-content[data-density=Roomy] .gw-button{padding:9px 16px;min-height:40px}
+.gw-button[data-tone=Solid]{background:var(--accent);color:white}.gw-button[data-tone=Destructive]{color:#cc435b;border-color:#cc435b}.gw-button:is([data-tone=Quiet],[data-tone=Bare]){border-color:transparent;background:transparent}.gw-button[data-tone=Outline]{background:transparent}.gw-button[role=switch]:before{content:'○ ';}.gw-button[role=switch][aria-checked=true]:before{content:'● ';}
+.gw-meter{width:100%;height:8px;overflow:hidden;background:var(--edge)}.gw-meter i{display:block;width:75%;height:100%;background:var(--accent)}.gw-meter[data-face=Capsule]{border-radius:99px}.gw-meter[data-face=Meter] i{background:#db9630}
+.gw-content canvas{display:block;width:100%;height:auto}.gw-content textarea{resize:vertical}

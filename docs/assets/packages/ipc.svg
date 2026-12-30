@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="title description">
+<title id="title">Blood IPC</title><desc id="description">Two connected local applications</desc>
+<path fill="#191318" stroke="#763247" stroke-width="2" d="M5 1h48l10 10v48l-4 4H11L1 53V5z"/>
+<rect x="8" y="17" width="19" height="30" rx="2" fill="#f3e5e3"/><rect x="37" y="17" width="19" height="30" rx="2" fill="#f3e5e3"/><path stroke="#bd2347" stroke-width="4" d="M21 26h22m-22 12h22"/><path fill="#bd2347" d="m43 20 8 6-8 6zm-22 12-8 6 8 6z"/>
+</svg>

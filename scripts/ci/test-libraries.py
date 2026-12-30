@@ -8,7 +8,13 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKAGES = ("blood-notify", "blood-docx", "blood-xlsx", "blood-tray", "blood-clipboard", "blood-gamepad", "blood-updater")
+WIN_C_TESTS = {
+    "blood-sysinfo": ("unknown readings", "typed snapshot", "CPU usage"),
+    "blood-display": ("hardware modes", "edge ownership", "malformed snapshots"),
+    "blood-capture": ("copies caller", "rejects zero dimensions", "PNG header"),
+    "blood-ipc": (),
+}
+PACKAGES = ("blood-notify", "blood-docx", "blood-xlsx", "blood-tray", "blood-clipboard", "blood-gamepad", "blood-updater", "blood-sysinfo", "blood-shortcut", "blood-capture", "blood-ipc", "blood-display")
 
 
 def run(cwd, *args):
@@ -43,11 +49,21 @@ def main():
                 if reviewed.get(name) != identity:
                     raise RuntimeError(f"Dependency {name} differs from the reviewed workspace lock")
             run(dest, "check", "--frozen")
-            run(dest, "test", "--frozen", "--engine", "native")
-    print(f"{len(selected)} standalone package test suites passed.", flush=True)
+            if os.name == "nt" and name in WIN_C_TESTS:
+                selected_filters = [part for key in WIN_C_TESTS[name] for part in ("-k", key)]
+                run(dest, "test", "--frozen", "--engine", "vm", *selected_filters)
+                print(f"[{name}] pure Windows VM checks passed; explicit native probe below (Blood C driver limitation).", flush=True)
+            else:
+                run(dest, "test", "--frozen", "--engine", "native")
+    print(f"{len(selected)} standalone package checks passed.", flush=True)
     if not args.packages:
+        subprocess.run([sys.executable, str(ROOT / "scripts/ci/check-new-examples.py")], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, str(ROOT / "blood-ipc/qa/check_transport.py")], cwd=ROOT, check=True)
         if os.name == "nt":
             subprocess.run(["pwsh", "-NoProfile", "-File", str(ROOT / "mini-apps" / "build.ps1"), "-Test"], cwd=ROOT, check=True)
+            subprocess.run([sys.executable, str(ROOT / "blood-display/qa/check_windows.py")], cwd=ROOT, check=True)
+            subprocess.run([sys.executable, str(ROOT / "blood-shortcut/qa/interop.py")], cwd=ROOT, check=True)
+            subprocess.run([sys.executable, str(ROOT / "blood-capture/qa/check_windows.py")], cwd=ROOT, check=True)
         else:
             with tempfile.TemporaryDirectory(prefix="blood-mini-apps-") as temp:
                 exe = Path(temp) / "ReportKit"
@@ -55,6 +71,7 @@ def main():
                 subprocess.run([sys.executable, str(ROOT / "mini-apps/test_apps.py"), "--report-kit", str(exe)], cwd=ROOT, check=True)
                 run(ROOT, "test", "--frozen", "-k", "inputlab.", "--engine", "native")
                 subprocess.run([sys.executable, str(ROOT / "blood-ui/host/test_linux_appearance.py")], cwd=ROOT, check=True)
+                subprocess.run([sys.executable, str(ROOT / "blood-sysinfo/qa/test_linux.py")], cwd=ROOT, check=True)
             available = (shutil.which("gdbus") and shutil.which("dbus-run-session") and
                          subprocess.run(["/usr/bin/python3", "-c", "import gi"], capture_output=True).returncode == 0)
             if available:

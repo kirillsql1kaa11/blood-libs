@@ -1,0 +1,37 @@
+# Blood Capture 0.1.0 / Снимок окна приложения
+
+<img src="../docs/assets/packages/capture.svg" width="48" height="48" alt="">
+
+`capture` creates a **single, user-approved image of the calling Windows application's own visible client area**. From an “Export window” action, pass the app's foreground top-level HWND and, optionally, the client-coordinate rectangle the user selected. A native dialog asks for confirmation on every request, with **No** selected by default. Cancelling returns `Error.Cancelled`; nothing is written, copied or uploaded.
+
+Это экспорт содержимого **своего активного окна с подтверждением**, а не снимок рабочего стола. Пользователь выбирает область в интерфейсе вашего приложения и отдельно разрешает один снимок. Файл автоматически не создаётся. Если нужны данные без окна, приложение может передать свою готовую RGBA-поверхность в `from_rgba` на любой ОС.
+
+```blood
+namespace demo
+pub fn export_selection(hwnd:u64) -> Vec<u8> needs {capture.Host} fails {capture.Error} {
+    let area=capture.Region{x:0,y:0,width:320,height:180}
+    let frame=capture.request_own_window(hwnd,.Some(area))?
+    capture.png(frame)?
+}
+```
+
+Use `.None` instead of `.Some(area)` for the whole client area. The package uses its own native host FFI; allow it in the application manifest: `Dep{name:"capture",allow_ffi:true}`. Call from the window's UI thread after a user action, using `provide {capture.Host}`. Handle cancel separately from unsupported/policy/render errors. To save, explicitly pass the output bytes to your app's file-saving flow.
+
+| API | Contract |
+|---|---|
+| `request_own_window(hwnd,area)?` | Windows only. Requires the foreground, visible, non-minimized top-level HWND on the calling thread, owned by the calling process. Scope, client bounds and window display affinity are rechecked after the dialog. |
+| `from_rgba(width,height,bytes)?` | Any platform. Copies caller-supplied top-down tight RGBA8 rows. Rejects short/long buffers, zero dimensions and images above 16,777,216 pixels. |
+| `crop(frame,region)?` | Copies an in-bounds client/image rectangle to independently owned RGBA bytes. No implicit clipping. |
+| `png(frame)?` | Encodes top-down RGBA8 PNG in memory; no filesystem, clipboard or network access. |
+
+**Windows rendering boundary.** Your window must implement [WM_PRINTCLIENT](https://learn.microsoft.com/en-us/windows/win32/gdi/wm-printclient) and draw its client into the supplied memory DC. We do not request children, other top-level windows, screen pixels, invisible/minimized windows, continuous capture, audio or cursor. GPU surfaces that do not render this message, and partially unpainted selections, can return `NotRendered`: export the application's own framebuffer with `from_rgba` in that case. The library never falls back to copying the desktop. GDI snapshots are opaque; alpha from an explicitly provided RGBA buffer is preserved. If the [window display affinity](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowdisplayaffinity) is protected or cannot be read, capture returns `Protected`.
+
+**Ограничения.** Linux/macOS поддерживают работу с готовыми пикселями и PNG, но не системный захват. Системный выбор чужого окна или монитора не реализован. На Windows недоступны свёрнутые и фоновые окна, области вне клиентской части и окна с неизвестной/защищённой политикой отображения. Для GPU-окна без обработки WM_PRINTCLIENT используйте готовый буфер своего приложения. Само приложение может предложить выбор области; библиотека не предоставляет overlay для выбора прямоугольника. В RGBA для кадра GDI альфа равна 255.
+
+## Verification / Проверка
+
+```sh
+blood test --frozen --engine native -k capture
+```
+
+Tests validate PNG chunks/CRC/decompressed rows, alpha, crop bounds, owned copies and a null handle without capturing any user's screen. On a Windows test worker with LLVM-MinGW and Blood 0.0.25, run `python blood-capture/qa/check_windows.py` from the repository root. The script compiles an actual Blood consumer and a hidden synthetic window fixture, checks both invalid-handle paths, validates the generated PNG using Python’s independent zlib decoder, and exercises the private paint path using only the fixture’s own solid colors. The public gate must reject that hidden HWND without a prompt. On Linux, pass `--cc /path/to/x86_64-w64-mingw32-clang` to cross-link both probes without executing them. Desktop consent prompts should be manually exercised only by a user who intends to export their own window.

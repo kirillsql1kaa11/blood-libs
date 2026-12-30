@@ -1,0 +1,46 @@
+namespace ipc
+
+/// One private endpoint; a fixed deadline covers discovery, connect, transfer and receipt.
+/// No automatic execution/deserialization: callers decide how to use received data.
+@derive(Copy,Eq,Show)
+pub enum Error { InvalidName, InvalidTimeout, TooLarge, Malformed, Timeout, Busy, Denied, Transport }
+@derive(Eq,Show)
+pub enum Message { Text { value:str }, Binary { bytes:Vec<u8> } }
+const MAX_PAYLOAD:u64=65536
+
+pub extern service LocalHost {
+ fn send_frame(@ptr name:[u8],name_len:u32,@ptr frame:[u8],frame_len:u32,timeout_ms:u32)->i32="bipc_send"
+ fn receive_frame(@ptr name:[u8],name_len:u32,@ptr mut frame:[u8],capacity:u32,timeout_ms:u32)->i32="bipc_receive"
+}
+
+pub fn valid_name(name:str)->bool {
+ if name.len()==0 || name.len()>40 { return false }
+ for i in 0..name.len() { let b=name.byte(i); if b!='_' && b!='-' && !(b>='a' && b<='z') && !(b>='A' && b<='Z') && !(b>='0' && b<='9') { return false } }
+ true
+}
+fn options(name:str,timeout_ms:u32) fails { Error } {
+ if !valid_name(name) { fail Error.InvalidName }; if timeout_ms==0 || timeout_ms>60000 { fail Error.InvalidTimeout }
+}
+/// Wire: B I 1, type (1 UTF-8/2 binary), uint32 big-endian byte length, payload.
+pub fn encode(message:Message)->Vec<u8> fails { Error } {
+ let len=match message { .Text { value }=>value.len(), .Binary { bytes }=>bytes.len() }
+ if len>MAX_PAYLOAD { fail Error.TooLarge }
+ let tag:u8=if message is .Text { 1 } else { 2 }
+ let out:Vec<u8>=[66,73,1,tag,0,(len/65536).to_u8(),((len/256)%256).to_u8(),(len%256).to_u8()]
+ match message { .Text { value }=>{ for i in 0..len { out.push(value.byte(i)) } }, .Binary { bytes }=>{ for b in bytes { out.push(b) } } }
+ out
+}
+pub fn decode(frame:[u8])->Message fails { Error } {
+ if frame.len()<8 || frame[0]!=66 || frame[1]!=73 || frame[2]!=1 { fail Error.Malformed }
+ let len=frame[4].to_u64()*16777216+frame[5].to_u64()*65536+frame[6].to_u64()*256+frame[7].to_u64()
+ if len>MAX_PAYLOAD { fail Error.TooLarge }; if len+8!=frame.len() { fail Error.Malformed }
+ if frame[3]==1 { return .Text { value:std.text.from_utf8_slice(frame[8..frame.len()]) ?? fail Error.Malformed } }
+ if frame[3]!=2 { fail Error.Malformed }; let b:Vec<u8>=[]; for i in 8..frame.len() { b.push(frame[i]) }; .Binary { bytes:move b }
+}
+fn host_result(result:i32)->u64 fails { Error } { if result>=0 { return result.to_u64() }; if result== -2 { fail Error.Timeout }; if result== -3 { fail Error.Busy }; if result== -4 { fail Error.Denied }; if result== -5 { fail Error.Malformed }; fail Error.Transport }
+pub fn send(name:str,message:Message,timeout_ms:u32) needs { LocalHost } fails { Error } {
+ options(name,timeout_ms)?; let bytes=encode(message)?; let _=host_result(LocalHost.send_frame(name,name.len().to_u32(),bytes,bytes.len().to_u32(),timeout_ms))?
+}
+pub fn receive_once(name:str,timeout_ms:u32)->Message needs { LocalHost } fails { Error } {
+ options(name,timeout_ms)?; let data=Vec.filled<u8>(MAX_PAYLOAD+8,0); let n=host_result(LocalHost.receive_frame(name,name.len().to_u32(),mut data,65544u32,timeout_ms))?; if n>data.len() { fail Error.Malformed }; decode(data.view_range(0,n))?
+}

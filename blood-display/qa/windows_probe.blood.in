@@ -1,0 +1,15 @@
+namespace desktopprobe
+
+pub fn main()->u8 {
+ provide {sysinfo.Host,display.Host} {
+  let s=sysinfo.snapshot();let .Some(n)=s.cpu.logical_threads else {return 1};if n==0 {return 2}
+  let .Some(m)=s.memory else {return 3};if m.total_bytes==0 || m.available_bytes>m.total_bytes {return 4}
+  let .Some(v)=sysinfo.volume(".") else {return 5};if v.total_bytes==0 || v.available_bytes>v.total_bytes {return 6}
+  let result=try display.monitors();if result is .Ok(items) {
+   for mon in items {if mon.bounds.width()<=0 || mon.bounds.height()<=0 {return 7}}
+   return 0
+  }
+  if result is .Err(.QueryFailed) {return 8}
+  9
+ }
+}

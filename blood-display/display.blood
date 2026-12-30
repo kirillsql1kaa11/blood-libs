@@ -1,0 +1,80 @@
+namespace display
+
+pub enum Error { UnsupportedPlatform, QueryFailed, TooManyMonitors, InvalidSnapshot }
+
+/// Desktop coordinates are signed; right and bottom edges are exclusive.
+@derive(Copy, Eq)
+pub struct Rect { pub left:i32, pub top:i32, pub right:i32, pub bottom:i32 }
+
+pub fn Rect.width(r:Rect)->i64 { r.right.to_i64()-r.left.to_i64() }
+pub fn Rect.height(r:Rect)->i64 { r.bottom.to_i64()-r.top.to_i64() }
+pub fn Rect.contains(r:Rect,x:i32,y:i32)->bool { x>=r.left && x<r.right && y>=r.top && y<r.bottom }
+
+@derive(Copy, Eq)
+pub enum Rotation { Deg0, Deg90, Deg180, Deg270 }
+
+@derive(Copy, Eq)
+pub struct Mode { pub width_px:u32, pub height_px:u32, pub refresh_hz:Option<u32>, pub orientation:Option<Rotation>, pub bits_per_pixel:Option<u32> }
+
+@derive(Copy, Eq)
+pub struct Monitor {
+ pub bounds:Rect, pub work_area:Rect, pub primary:bool,
+ pub mode:Option<Mode>, pub scale_percent:Option<u32>
+}
+
+/// Logical DPI corresponding to the OS-reported UI scale. Not a physical pixel-density measurement.
+pub fn Monitor.ui_dpi(m:Monitor)->Option<f64> {
+ if m.scale_percent is .Some(scale) {return .Some(96.0*scale.to_f64()/100.0)}
+ .None
+}
+
+pub extern service Host {priv fn read(@ptr mut out:[i32],words:u32)->i32="blood_display_read"}
+priv const STRIDE:u64=16
+priv const LIMIT:u64=256
+
+priv fn positive(v:i32)->Option<u32> {if v>0 {.Some(v.to_u32())} else {.None}}
+priv fn record(words:[i32],at:u64)->Monitor fails {Error} {
+ let r=Rect {left:words[at],top:words[at+1],right:words[at+2],bottom:words[at+3]}
+ let w=Rect {left:words[at+4],top:words[at+5],right:words[at+6],bottom:words[at+7]}
+ if r.width()<=0 || r.height()<=0 || w.width()<0 || w.height()<0 {fail Error.InvalidSnapshot}
+ let rotation:Option<Rotation>=match words[at+12] {0=>.Some(.Deg0),90=>.Some(.Deg90),180=>.Some(.Deg180),270=>.Some(.Deg270),_=>.None}
+ let mode:Option<Mode>=if words[at+9]>0 && words[at+10]>0 {
+  .Some(Mode{width_px:words[at+9].to_u32(),height_px:words[at+10].to_u32(),refresh_hz:if words[at+11]>1 {positive(words[at+11])} else {.None},orientation:rotation,bits_per_pixel:positive(words[at+13])})
+ } else { .None }
+ Monitor{bounds:r,work_area:w,primary:words[at+8]!=0,mode,scale_percent:positive(words[at+14])}
+}
+
+priv fn decode(words:[i32],count:i32)->Vec<Monitor> fails {Error} {
+ if count == -1 {fail Error.UnsupportedPlatform};if count == -3 {fail Error.TooManyMonitors};if count<0 {fail Error.QueryFailed}
+ if count.to_u64()>LIMIT || count.to_u64()>words.len()/STRIDE {fail Error.InvalidSnapshot}
+ let out=Vec.with_capacity<Monitor>(count.to_u64())
+ for i in 0u64..count.to_u64() {out.push(record(words,i*STRIDE)?)}
+ out
+}
+
+/// Read an immutable snapshot. The list is deliberately not a collection of persistent device IDs.
+pub fn monitors()->Vec<Monitor> needs {Host} fails {Error} {
+ let buf=Vec.filled<i32>(STRIDE*LIMIT,0);let n=Host.read(mut buf,(STRIDE*LIMIT).to_u32())
+ decode(buf.view_of(),n)?
+}
+
+pub fn primary(items:[Monitor])->Option<Monitor> {for m in items {if m.primary {return .Some(m)}};.None}
+pub fn at_point(items:[Monitor],x:i32,y:i32)->Option<Monitor> {for m in items {if m.bounds.contains(x,y) {return .Some(m)}};.None}
+
+/// Bounding rectangle, not necessarily a filled desktop: staggered displays can leave gaps.
+pub fn desktop_bounds(items:[Monitor])->Option<Rect> {
+ if items.len()==0 {return .None};let area=items[0].bounds
+ for i in 1u64..items.len() {let r=items[i].bounds;area.left=std.num.min(area.left,r.left);area.top=std.num.min(area.top,r.top);area.right=std.num.max(area.right,r.right);area.bottom=std.num.max(area.bottom,r.bottom)}
+ .Some(area)
+}
+
+priv fn axis_delta(v:i32,lo:i32,hi:i32)->f64 {
+ if v<lo {return (lo.to_i64()-v.to_i64()).to_f64()};if v>=hi {return (v.to_i64()-hi.to_i64()+1).to_f64()};0.0
+}
+/// Nearest addressable pixel. Prefer the primary on equal distances, then original enumeration order.
+pub fn nearest(items:[Monitor],x:i32,y:i32)->Option<Monitor> {
+ if items.len()==0 {return .None};let best=items[0];let distance:f64=-1.0
+ for m in items {let dx=axis_delta(x,m.bounds.left,m.bounds.right);let dy=axis_delta(y,m.bounds.top,m.bounds.bottom);let d=dx*dx+dy*dy
+  if distance<0.0 || d<distance || (d==distance && m.primary && !best.primary) {best=m;distance=d}
+ };.Some(best)
+}

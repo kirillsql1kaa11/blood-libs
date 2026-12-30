@@ -1,0 +1,48 @@
+namespace uiprofile
+
+/// Times Blood's real headless scene/CPU layout; no GPU/monitor FPS is inferred.
+struct Model { cells:Vec<str> = [], rows:Vec<u64> = [], offset:u64=0, active:bool=false }
+enum Msg { Grid(bui.GridEdit), Idle }
+priv fn draw(s:Model,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    let gs=bui.GridState {page_size:10000,visible:12,offset:s.offset}
+    bui.editable_table(mut v,"grid",["Name","State"],s.cells.view_of(),s.rows.view_of(),gs,true,|move e| Msg.Grid(move e))
+    let skin=bui.resolve_appearance(bui.Appearance {mode:.Dark},bui.SystemAppearance{})
+    let width=bui.spring_value(mut v,"animation",if s.active {160.0} else {30.0},skin)
+    v.rect("bar",ui.Box {w:.Fixed(width),h:.Fixed(8.0)})
+    v.end(move root)
+}
+priv fn on(mut _s:Model,move _m:Msg,move commands:ui.Cmds<Msg>)->ui.Cmds<Msg>{move commands}
+pub fn main()->u8 {
+    provide {std.sys.SystemStdio} {
+        let s=Model{}
+        for i in 0u64..10000u64 {s.cells.push("Row ${i}");s.cells.push(if i%4==0 {"open"} else {"done"})}
+        let scene=ui.Scene.open<Msg>(512,720.0,720.0)
+        let host=ui.Window.headless(.Dark)
+        let started=std.perf.now_ns()
+        s.rows=bui.grid_index(2,s.cells.view_of(),"")
+        let indexed=std.perf.now_ns()-started
+        if s.rows.len()!=10000 {return 1}
+        let _=scene.step_with(s,mut host,ui.OutlineText{},draw)
+        let _=try std.sys.Stdio.write_out("index_ns,10000,${indexed}\n")
+        // Warm both routing and retained-scene caches, then measure each independent frame.
+        let moving_samples=0u64
+        for frame in 0u64..132u64 {
+            s.offset=(frame*47)%9988
+            s.active=(frame/15)%2==1
+            let t=std.perf.now_ns()
+            scene.input_with(mut s,.Tick{now_ns:(frame+1)*16666667},draw,on)
+            scene.invalidate()
+            let _=scene.step_with(s,mut host,ui.OutlineText{},draw)
+            let ns=std.perf.now_ns()-t
+            let nodes=scene.node_count()
+            let target=ui.key("root").child("grid").child("rows").index(s.offset).child("select")
+            if nodes==0 || nodes>300 || !(scene.rect_of(target) is .Some) || ns==0 {return 1}
+            let .Some(box)=scene.rect_of(ui.key("root").child("bar")) else {return 1}
+            if frame>=12 && box.w>31.0 && box.w<159.0 {moving_samples+=1}
+            if frame>=12 { let _=try std.sys.Stdio.write_out("frame_ns,${nodes},${ns}\n") }
+        }
+        if moving_samples<5 {return 1}
+        0
+    }
+}

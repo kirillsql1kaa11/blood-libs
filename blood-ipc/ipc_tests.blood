@@ -1,0 +1,12 @@
+namespace ipc.wire_tests
+
+test "both message variants roundtrip incl Unicode empty text and embedded NUL" {
+ for value in ["","Hello • мир","A\0B"] { let m=ipc.Message.Text {value:value.clone()}; assert ipc.decode(ipc.encode(m)?)?==m }
+ let m=ipc.Message.Binary {bytes:[0,255,1,0]}; assert ipc.decode(ipc.encode(m)?)?==m
+}
+test "malformed frames cannot be decoded and oversized messages fail" {
+ let bad:Vec<Vec<u8>>=[[66u8,73,1,1,0,0,0,1,255],[66u8,73,1,0,0,0,0,0],[66u8,73,1,1,0,0,0,1],[66u8,73,1,2,0,2,0,0]]; for bytes in bad { assert !(try { let _=ipc.decode(bytes)?; true } catch { _=>false }) }
+ let limit=ipc.Message.Binary { bytes:Vec.filled<u8>(65536,1) }; assert ipc.decode(ipc.encode(limit)?)?==limit
+ assert !(try { let _=ipc.encode(ipc.Message.Binary { bytes:Vec.filled<u8>(65537,1) })?; true } catch { _=>false })
+}
+test "endpoint names cannot include paths separators or remote hosts" { assert ipc.valid_name("report-kit_42"); for name in ["","a/b","../x","\\\\host\\pipe","bad.name","hello world","x\0y"] { assert !ipc.valid_name(name) } }

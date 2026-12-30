@@ -1,0 +1,53 @@
+namespace bui.variants_tests
+
+struct App { count:u64=0,checked:bool=false }
+enum Msg { Tap, Flip }
+priv fn draw(s:App,mut v:ui.View<Msg>){
+    let root=v.open_col("root",ui.Box.fill())
+    let d=bui.ControlSet{}
+    bui.button_variant(mut v,"ok","Submit",.Solid,d,true,.Tap)
+    bui.button_variant(mut v,"no","Disabled",.Destructive,d,false,.Tap)
+    bui.button_variant(mut v,"tiny","Tool",.Quiet,bui.ControlSet{density:.Compact,..d},true,.Tap)
+    bui.button_variant(mut v,"big","Action",.Outline,bui.ControlSet{density:.Roomy,..d},true,.Tap)
+    bui.toggle_variant(mut v,"switch","Track",s.checked,.Tile,d,.Flip)
+    bui.progress_variant(mut v,"bar",1.3,180.0,.Track,d)
+    bui.progress_variant(mut v,"pill",-3.0,180.0,.Capsule,d)
+    bui.progress_variant(mut v,"signal",0.9,180.0,.Meter,d)
+    v.end(move root)
+}
+priv fn on(mut s:App,move m:Msg,move cmd:ui.Cmds<Msg>)->ui.Cmds<Msg>{
+    match m {.Tap=>s.count+=1,.Flip=>s.checked=!s.checked}
+    move cmd
+}
+test "bui.variants dispatch labeled controls and honor disabled, density, fill clamps" {
+    let s=App{}
+    let scene=ui.Scene.open<Msg>(128,600.0,420.0)
+    let w=ui.Window.headless(.Dark)
+    let _=scene.step_with(s,mut w,ui.OutlineText{},draw)
+    let root=ui.key("root")
+    scene.input_with(mut s,.Activate{id:root.child("ok")},draw,on)
+    scene.input_with(mut s,.Activate{id:root.child("no")},draw,on)
+    let sw=root.child("switch").child("control").child("action")
+    assert scene.a11y.speak(sw).contains("Track")
+    scene.input_with(mut s,.Activate{id:sw},draw,on)
+    assert s.checked && s.count==1
+    let .Some(small)=scene.rect_of(root.child("tiny")) else {assert false;return}
+    let .Some(big)=scene.rect_of(root.child("big")) else {assert false;return}
+    assert small.h<big.h
+    let .Some(bar)=scene.rect_of(root.child("bar").child("fill")) else {assert false;return}
+    let .Some(pill)=scene.rect_of(root.child("pill").child("fill")) else {assert false;return}
+    assert bar.w==180.0 && pill.w==0.0
+}
+test "bui.dpi honors separate display and user scale, fractional hairlines, headless" {
+    let d=bui.display_scale(1.25,1.2)
+    assert std.f32.abs(bui.pixels_per_point(d)-1.5)<0.0001
+    assert std.f32.abs(bui.hairline(d)*1.5-1.0)<0.0001
+    assert bui.snap_point(2.1,d)==2.0 && bui.snap_point(-2.1,d)== -2.0
+    assert bui.pixels_per_point(bui.display_scale(0.0,-4.0))==1.0
+    provide { ui.WindowHost } {
+        let w=ui.Window.headless(.Light)
+        let scene=ui.Scene.open<Msg>(32,400.0,300.0)
+        let found=bui.sync_density(mut scene,w)
+        assert found.backing==1.0 && found.zoom==1.0
+    }
+}

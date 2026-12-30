@@ -1,0 +1,3 @@
+Package {name:"uiprofile",entry:"uiprofile.main",caps:[.Stdio],deps:[
+    Dep{name:"bui",allow_ffi:true},Dep{name:"ui",source:.Blood,allow_ffi:true,allow_callbacks:["blood_ui_live_relayout_cb"]}
+]}

@@ -1,0 +1,9 @@
+Package {
+ name:"capture",version:"0.1.0"
+ ffi:Ffi {
+  symbols:["blood_capture_extent","blood_capture_once"]
+  windows:Link{c_sources:["host/capture.c"],libs:["user32","gdi32"]}
+  linux:Link{c_sources:["host/capture.c"]}
+  macos:Link{c_sources:["host/capture.c"]}
+ }
+}

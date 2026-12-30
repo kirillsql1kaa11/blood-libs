@@ -16,14 +16,19 @@
 
 | Package | Namespace | Version | What it does |
 | --- | --- | --- | --- |
-| <img src="docs/assets/packages/docx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-docx](blood-docx) | `docx` | 0.2.0 | Rich DOCX documents, tables, media, formatting, templates and Markdown |
+| <img src="docs/assets/packages/docx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-docx](blood-docx) | `docx` | 0.3.0 | Rich DOCX documents, tables, media, formatting, templates and Markdown |
 | <img src="docs/assets/packages/notify.svg" alt="" width="24" height="24" align="absmiddle"> [blood-notify](blood-notify) | `notify` | 0.2.0 | Desktop notification delivery; Windows Toasts, Linux notifications and macOS basics |
-| <img src="docs/assets/packages/ui.svg" alt="" width="24" height="24" align="absmiddle"> [blood-ui](blood-ui) | `bui` | 0.3.0 | Forms, navigation, advanced native controls, appearance and motion |
-| <img src="docs/assets/packages/xlsx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-xlsx](blood-xlsx) | `xlsx` | 0.1.0 | Create and edit Excel workbooks and typed cells |
+| <img src="docs/assets/packages/ui.svg" alt="" width="24" height="24" align="absmiddle"> [blood-ui](blood-ui) | `bui` | 0.4.0 | Native data grids, editor, docking, forms, variants and motion |
+| <img src="docs/assets/packages/xlsx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-xlsx](blood-xlsx) | `xlsx` | 0.2.0 | Styled Excel workbooks, ranges, charts, PNG and CSV |
 | <img src="docs/assets/packages/tray.svg" alt="" width="24" height="24" align="absmiddle"> [blood-tray](blood-tray) | `tray` | 0.1.0 | Native Windows notification-area icons and popup menus |
 | <img src="docs/assets/packages/clipboard.svg" alt="" width="24" height="24" align="absmiddle"> [blood-clipboard](blood-clipboard) | `clipboard` | 0.1.0 | Windows clipboard text, image and file-list formats |
 | <img src="docs/assets/packages/gamepad.svg" alt="" width="24" height="24" align="absmiddle"> [blood-gamepad](blood-gamepad) | `gamepad` | 0.1.0 | Xbox controller input and vibration via XInput |
 | <img src="docs/assets/packages/updater.svg" alt="" width="24" height="24" align="absmiddle"> [blood-updater](blood-updater) | `updater` | 0.1.0 | GitHub Releases update checking, verification, staging and recovery |
+| <img src="docs/assets/packages/sysinfo.svg" alt="" width="24" height="24" align="absmiddle"> [blood-sysinfo](blood-sysinfo) | `sysinfo` | 0.1.0 | CPU utilization, memory, filesystem capacity and power |
+| <img src="docs/assets/packages/shortcut.svg" alt="" width="24" height="24" align="absmiddle"> [blood-shortcut](blood-shortcut) | `shortcut` | 0.1.0 | Create and read .lnk shortcuts without running the target. |
+| <img src="docs/assets/packages/capture.svg" alt="" width="24" height="24" align="absmiddle"> [blood-capture](blood-capture) | `capture` | 0.1.0 | One user-confirmed shot of the caller’s own visible Windows window, with a portable PNG encoder. |
+| <img src="docs/assets/packages/ipc.svg" alt="" width="24" height="24" align="absmiddle"> [blood-ipc](blood-ipc) | `ipc` | 0.1.0 | Exchange bounded messages between same-user local apps using named pipes or Unix sockets. |
+| <img src="docs/assets/packages/display.svg" alt="" width="24" height="24" align="absmiddle"> [blood-display](blood-display) | `display` | 0.1.0 | Read Windows monitor resolution, work areas, orientation and UI scale. |
 
 ## Try the original desktop demo
 
@@ -109,6 +114,8 @@ fn panel(mut v: ui.View<Msg>, dark: bool) {
 - **[Blood Gamepad](blood-gamepad)**: four XInput slots, button edges, sticks, triggers, dead zones, and explicit vibration.
 - **[Blood Updater](blood-updater)**: check GitHub Releases and stage a verified asset using an independently trusted SHA-256 pin; apply only when the target is no longer running, with recovery support.
 
+- **[Blood SysInfo](blood-sysinfo)**: read CPU usage, memory, volumes and optional battery status with native read-only queries.
+
 ## Using a package
 
 ### Unified installer (CLI)
@@ -134,13 +141,13 @@ Dep {
     name: "docx"
     source: .Git {
         url: "https://github.com/kirillsql1kaa11/blood-libs.git"
-        tag: "blood-docx-v0.2.0"
+        tag: "blood-docx-v0.3.0"
         path: "blood-docx"
     }
 }
 ```
 
-For Windows integration packages use the namespace and path in the table, with `allow_ffi: true`. For Notify 0.2.0, grant `caps: [.Process]`. For Updater, grant `caps: [.Fs,.Process]` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.3.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). Application APIs are written in Blood. Native platform integrations and the official UI backend require FFI; system appearance detection uses small host-native sources.
+For Windows integration packages use the namespace and path in the table, with `allow_ffi: true`. For Notify 0.2.0, grant `caps: [.Process]`. For Updater, grant `caps: [.Fs,.Process]` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.4.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). Application APIs are written in Blood. Native platform integrations and the official UI backend require FFI; system appearance detection uses small host-native sources.
 
 ## Build and test
 

@@ -1,0 +1,9 @@
+Package {
+ name:"display", version:"0.1.0",
+ ffi:Ffi {
+  symbols:["blood_display_read"]
+  windows:Link { c_sources:["host/display.c"], libs:["user32","shcore"] }
+  linux:Link { c_sources:["host/display.c"] }
+  macos:Link { c_sources:["host/display.c"] }
+ }
+}

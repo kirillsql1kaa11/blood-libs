@@ -22,6 +22,8 @@
   const model = { key: 'card', dark: true, preset: 0, checked: false, enabled: true, value: 75, width: 280, count: 0 };
   const extra = window.BloodGallery;
   const advanced = window.BloodGalleryAdvanced;
+  const workspace = window.BloodGalleryWorkspace;
+  function providerFor(k) { return workspace.has(k) ? workspace : advanced.has(k) ? advanced : extra; }
   let lifecycle = new AbortController();
   const links = [...document.querySelectorAll("[data-select]")];
   const keys = links.map(a => a.dataset.select);
@@ -97,7 +99,7 @@
     lifecycle.abort(); lifecycle = new AbortController();
     controls.replaceChildren(); preview.replaceChildren(); refreshExtra = null;
     const note = $('g-extra-note'); note.hidden = true; note.textContent = '';
-    const provider = advanced.has(key) ? advanced : extra;
+    const provider = providerFor(key);
     if (provider.has(key)) {
       refreshExtra = provider.render(key,{ preview, controls, field, el, note, code:$('snippet'), theme:()=>model.dark, signal:lifecycle.signal });
       refreshExtra(); return;
@@ -145,9 +147,9 @@
       if(a.dataset.select === model.key) a.setAttribute('aria-current','true'); else a.removeAttribute('aria-current');
     });
     $('g-index').textContent = String(keys.indexOf(model.key)+1).padStart(2,'0')+' / '+keys.length;
-    [$('g-title').textContent,$('g-desc').textContent] = text[model.key] || [$(model.key).querySelector('strong').textContent,(advanced.has(model.key)?advanced:extra).details(model.key)];
+    [$('g-title').textContent,$('g-desc').textContent] = text[model.key] || [$(model.key).querySelector('strong').textContent,providerFor(model.key).details(model.key)];
     const keyPart = model.key;
-    const guide = ['input','select','checkbox','radio','slider'].includes(keyPart) ? 'forms'
+    const guide = workspace.has(keyPart) ? workspace.guide(keyPart) : ['input','select','checkbox','radio','slider'].includes(keyPart) ? 'forms'
       : ['modal','tabs','sidebar','drag','page'].includes(keyPart) ? 'navigation'
       : ['loader','surface','appearance'].includes(keyPart) ? 'effects' : advanced.has(keyPart) ? 'advanced' : 'README';
     $('g-reference').href = 'https://github.com/kirillsql1kaa11/blood-libs/blob/main/blood-ui/'+guide+'.md';

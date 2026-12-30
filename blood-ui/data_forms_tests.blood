@@ -1,0 +1,191 @@
+namespace bui.data_forms_tests
+enum Msg {Grid(bui.GridEdit),Tree(bui.TreeEdit),Range(bui.RangeEdit),Time(bui.ClockTime),Mail(str),Pin(str)}
+struct App {
+    cells:Vec<str>=[], order:Vec<u64>=[], grid:bui.GridState=bui.GridState{page_size:8,visible:2},
+    nodes:Vec<bui.TreeNode>=[], selected:Option<u64> = .None,
+    range:bui.DateRange=bui.DateRange{start:bui.CalendarDate{year:2024,month:2,day:28},end:bui.CalendarDate{year:2024,month:2,day:29}},
+    time:bui.ClockTime=bui.ClockTime{hour:23,minute:58}, mail:str="",pin:str=""
+}
+priv fn apply(mut s:App,move msg:Msg,move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Grid(e) => {
+            let reindex=e is .Query || e is .Cell
+            let _=bui.apply_grid(mut s.grid,mut s.cells,2,move e)
+            if reindex {s.order=bui.grid_index(2,s.cells,s.grid.query)}
+        }
+        .Tree(e) => match e {
+            .Select(i)=>{s.selected=.Some(i); cmds.focus(bui.tree_item_id(ui.key("form"),"tree",i))}
+            .Expand{row,open}=>s.nodes[row].expanded=open
+        }
+        .Range(e)=>s.range=bui.apply_range(s.range,e)
+        .Time(t)=>s.time=t
+        .Mail(x)=>s.mail=move x
+        .Pin(x)=>s.pin=move x
+    }
+    move cmds
+}
+priv fn draw_grid(s:App,mut v:ui.View<Msg>) {
+    bui.editable_table(mut v,"grid",["Name","Value"],s.cells,s.order,s.grid,true,|move e| Msg.Grid(move e))
+}
+priv fn draw_forms(s:App,mut v:ui.View<Msg>) {
+    let host=v.open_col("form",ui.Box.fill())
+    bui.tree_view(mut v,"tree",s.nodes,s.selected,true,|e| Msg.Tree(e))
+    bui.time_picker(mut v,"clock",s.time,5,true,|t| Msg.Time(t))
+    bui.validated_input(mut v,"mail","Email",s.mail,bui.FieldRules{required:true,kind:.Email},true,bui.FormStyle{},|move x| Msg.Mail(move x))
+    bui.masked_input(mut v,"pin","PIN",s.pin,.Pin4,bui.FormStyle{},|move x| Msg.Pin(move x))
+    v.end(move host)
+}
+priv fn draw_range(s:App,mut v:ui.View<Msg>) {
+    bui.date_range_picker(mut v,"range",s.range,true,|e| Msg.Range(e))
+}
+test "bui data_forms virtual window stays bounded for a 10000-row editable native scene" {
+    let app=App{}
+    for i in 0u64..10000u64 {app.cells.push("row $i"); app.cells.push("v$i")}
+    app.order=bui.grid_index(2,app.cells,"")
+    app.grid.page_size=10000; app.grid.visible=8
+    let win=bui.grid_window(app.order.len(),app.grid)
+    assert win.end-win.first==8 && win.count==10000
+    let w=ui.Scene.open<Msg>(220,640.0,720.0)
+    w.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    let g=ui.key("grid")
+    let rows=g.child("rows")
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw_grid)
+    assert w.rect_of(rows.index(0)) is .Some && w.rect_of(rows.index(8)) is .None
+    assert w.rect_of(rows.index(9999)) is .None
+    let first=rows.index(0).child("select")
+    w.input_with(mut app,.Focus{id:first},draw_grid,apply)
+    w.input_with(mut app,.Key{key:.PageDown},draw_grid,apply)
+    assert app.grid.offset==8
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw_grid)
+    assert w.rect_of(rows.index(0)) is .None && w.rect_of(rows.index(8)) is .Some
+    let .Some(box)=w.rect_of(rows.index(8).child("select")) else {assert false; return}
+    w.input_with(mut app,.Wheel{x:box.x+2.0,y:box.y+2.0,dy:96.0},draw_grid,apply)
+    assert app.grid.offset==11
+    // Keep scene capacity constant; jump to the last virtual window without touching 9992 row nodes.
+    app.grid.offset=100000
+    w.invalidate()
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw_grid)
+    assert w.rect_of(rows.index(9991)) is .None && w.rect_of(rows.index(9999)) is .Some
+    w.input_with(mut app,.Activate{id:rows.index(9999).child("select")},draw_grid,apply)
+    assert app.grid.selected==.Some(9999)
+}
+test "bui data_forms filtering pagination and edits keep source-row identity" {
+    let app=App{}
+    app.cells=["Oak","11","Pine","22","oak leaf","33","oak log","44","Birch","55"]
+    app.grid.page_size=2
+    app.order=bui.grid_index(2,app.cells,"")
+    let w=ui.Scene.open<Msg>(160,600.0,420.0)
+    let sh=ui.Window.headless(.Light)
+    let g=ui.key("grid")
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw_grid)
+    let change=ui.FieldChange{operation:.Paste,text:"oak",selection:ui.FieldSelection{anchor:0,caret:0}}
+    w.input_with(mut app,.Focus{id:g.child("filter")},draw_grid,apply)
+    assert w.edit_field_with(mut app,g.child("filter"),change,draw_grid,apply)
+    assert app.order.len()==3 && app.order[1]==2 && app.grid.page==0
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw_grid)
+    w.input_with(mut app,.Activate{id:g.child("pages").child("next")},draw_grid,apply)
+    assert app.grid.page==1
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw_grid)
+    let row=g.child("rows").index(3)
+    let cell=row.index(1).child("cell")
+    w.input_with(mut app,.Activate{id:row.child("select")},draw_grid,apply)
+    let edit=ui.FieldChange{operation:.Paste,text:"Ж",selection:ui.FieldSelection{anchor:0,caret:2}}
+    w.input_with(mut app,.Focus{id:cell},draw_grid,apply)
+    assert w.edit_field_with(mut app,cell,edit,draw_grid,apply)
+    assert app.grid.selected==.Some(3) && app.cells[7]=="Ж" && app.cells[3]=="22" && app.cells[5]=="33"
+    assert !bui.apply_grid(mut app.grid,mut app.cells,2,.Cell{row:999,column:1,value:"bad"})
+    assert !bui.apply_grid(mut app.grid,mut app.cells,2,.Cell{row:0,column:2,value:"bad"})
+    let empty=bui.grid_window(0,bui.GridState{page:99,page_size:0,visible:0})
+    assert empty.count==0 && empty.pages==0 && empty.end==0
+}
+test "bui data_forms real tree keyboard, time rollover, error visibility and pasted mask" {
+    let app=App{}
+    app.nodes=[bui.TreeNode{label:"Docs"},bui.TreeNode{label:"Guide",depth:1},bui.TreeNode{label:"API",depth:2},bui.TreeNode{label:"News"}]
+    let w=ui.Scene.open<Msg>(160,480.0,580.0)
+    let sh=ui.Window.headless(.Light)
+    let root=ui.key("form")
+    let tree=root.child("tree")
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw_forms)
+    assert w.rect_of(tree.index(1)) is .None && w.rect_of(tree.index(3)) is .Some
+    w.input_with(mut app,.Focus{id:tree.index(0).child("item")},draw_forms,apply)
+    w.input_with(mut app,.Key{key:.Right},draw_forms,apply)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw_forms)
+    assert app.nodes[0].expanded && w.rect_of(tree.index(1)) is .Some && w.rect_of(tree.index(2)) is .None
+    w.input_with(mut app,.Activate{id:tree.index(1).child("item")},draw_forms,apply)
+    assert app.selected==.Some(1)
+    w.input_with(mut app,.Key{key:.Down},draw_forms,apply)
+    assert app.selected==.Some(3)
+    w.input_with(mut app,.Key{key:.Home},draw_forms,apply)
+    assert app.selected==.Some(0)
+    w.input_with(mut app,.Key{key:.Left},draw_forms,apply)
+    assert !app.nodes[0].expanded
+    w.input_with(mut app,.Activate{id:root.child("clock").child("minute-up")},draw_forms,apply)
+    assert app.time==bui.ClockTime{hour:0,minute:3}
+    let mail=root.child("mail")
+    assert w.rect_of(mail.child("error")) is .Some
+    let edit=ui.FieldChange{operation:.Paste,text:"reader@example.org",selection:ui.FieldSelection{anchor:0,caret:0}}
+    w.input_with(mut app,.Focus{id:mail.child("input").child("control")},draw_forms,apply)
+    assert w.edit_field_with(mut app,mail.child("input").child("control"),edit,draw_forms,apply)
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw_forms)
+    assert app.mail=="reader@example.org" && w.rect_of(mail.child("error")) is .None
+    let paste=ui.FieldChange{operation:.Paste,text:"a12 3456",selection:ui.FieldSelection{anchor:0,caret:0}}
+    w.input_with(mut app,.Focus{id:root.child("pin").child("control")},draw_forms,apply)
+    assert w.edit_field_with(mut app,root.child("pin").child("control"),paste,draw_forms,apply)
+    assert app.pin=="1234"
+}
+test "bui data_forms two native calendars enforce inclusive ordered range" {
+    let app=App{}
+    let w=ui.Scene.open<Msg>(350,600.0,900.0)
+    let sh=ui.Window.headless(.Dark)
+    let range=ui.key("range")
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw_range)
+    w.input_with(mut app,.Activate{id:range.child("start").child("header").child("next")},draw_range,apply)
+    assert app.range.start==bui.CalendarDate{year:2024,month:3,day:28} && app.range.end==app.range.start
+    let _=w.step_with(app,mut sh,ui.OutlineText{},draw_range)
+    w.input_with(mut app,.Activate{id:range.child("end").child("header").child("prev")},draw_range,apply)
+    assert app.range.end==bui.CalendarDate{year:2024,month:2,day:28} && app.range.start==app.range.end
+}
+test "bui data_forms scalar lengths basic validation and paste masks" {
+    assert bui.validate_field(" ёж ",bui.FieldRules{min_chars:2,max_chars:2}) is .Ok
+    assert bui.validate_field("  ",bui.FieldRules{required:true}) is .Required
+    assert bui.validate_field("ab",bui.FieldRules{min_chars:3}) is .Short
+    assert bui.validate_field("яяб",bui.FieldRules{max_chars:2}) is .Long
+    assert bui.validate_field("1e2",bui.FieldRules{kind:.Digits}) is .Digits
+    assert bui.validate_field("user@localhost",bui.FieldRules{kind:.Email}) is .Email
+    assert bui.mask_value("2024 / 02 / 29",.IsoDate)=="2024-02-29"
+    assert bui.mask_value("2024-",.IsoDate)=="2024"
+    assert bui.mask_value("(214) 555-1234 ext.9",.Phone10)=="214-555-1234"
+    assert bui.shift_time(bui.ClockTime{},-1)==bui.ClockTime{hour:23,minute:59}
+}
+
+// CPU fixture: 100k real rows, cached filter index, 5 warmup draws, 40 deterministic viewport jumps.
+// Excludes setup, indexing, the full dataset clone, rendering/GPU, OS compositing and wall FPS.
+test "bui data_forms profile 100k rows and 40 headless viewport changes" {
+    let app=App{}
+    for r in 0u64..100000u64 {app.cells.push("row $r"); app.cells.push(if r%2==0 {"active"} else {"paused"})}
+    app.grid.page_size=100000; app.grid.visible=12; app.grid.query="active"
+    let start=std.perf.now_ns()
+    app.order=bui.grid_index(2,app.cells,app.grid.query)
+    let index_ns=std.perf.now_ns()-start
+    assert app.order.len()==50000
+    let w=ui.Scene.open<Msg>(220,640.0,700.0)
+    w.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark)
+    let samples:Vec<u64>=[]
+    let list=ui.key("grid").child("rows")
+    for n in 0u64..45u64 {
+        app.grid.offset=(n*911)%49988
+        let tick=std.perf.now_ns()
+        w.invalidate()
+        let _=w.step_with(app,mut sh,ui.OutlineText{},draw_grid)
+        let dt=std.perf.now_ns()-tick
+        if n>=5 {samples.push(dt)}
+        let source=(app.grid.offset+11)*2
+        assert w.rect_of(list.index(source)) is .Some && w.rect_of(list.index(source+2)) is .None
+    }
+    samples.sort_by(|a,b| std.Ord.cmp(a,b))
+    provide {std.sys.SystemStdio} {
+        std.sys.Stdio.eprintln("grid profile: 100000 rows, 2 cols, 50000 filtered, 12 realized; filter_ns=$index_ns; redraw_median_ns=${samples[19]}, p95_ns=${samples[37]} (40 samples)")
+    }
+}

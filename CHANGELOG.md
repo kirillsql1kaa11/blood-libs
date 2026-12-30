@@ -19,6 +19,58 @@ Notable changes to the Blood Libs workspace are listed here.
 
 - Restyled the documentation site with a dark, red-accented, monospaced visual language inspired by Blood.
 
+## [blood-ui-v0.4.0] - 2026-12-30
+
+### Added
+
+- Native editable grids with virtual rows, tree navigation, date ranges, time picker, input masks and validation.
+- In-app toasts, cards, empty states, adjustable and dockable panels, and native syntax editor with selection and undo/redo.
+- Variants of buttons, toggles and progress, density and DPI helpers, 41 bilingual interactive gallery sections and a reproducible headless profile.
+
+## [blood-docx-v0.3.0] - 2026-12-30
+
+### Added
+
+- Table and cell styles, column widths, page and section breaks, and positioned floating images.
+- Optional real DOCX to PDF conversion with LibreOffice and a separate Blood host adapter.
+
+## [blood-xlsx-v0.2.0] - 2026-12-30
+
+### Added
+
+- Reusable cell styles, merged ranges, row heights, column widths, freeze panes, auto-filter and stable row sorting.
+- CSV import/export, column and line charts and embedded PNG images in actual OOXML workbooks.
+
+## [blood-sysinfo-v0.1.0] - 2026-12-30
+
+### Added
+
+- Read-only native CPU sampling, RAM, filesystem capacity and optional battery data, with platform-aware unavailable values.
+
+## [blood-shortcut-v0.1.0] - 2026-12-30
+
+### Added
+
+- Pure Blood codec and no-overwrite file helpers for local Windows .lnk shortcuts; no target execution.
+
+## [blood-capture-v0.1.0] - 2026-12-30
+
+### Added
+
+- One-shot user-confirmed capture of the caller-owned active Windows client window; portable RGBA, crop and PNG.
+
+## [blood-ipc-v0.1.0] - 2026-12-30
+
+### Added
+
+- Bounded local text and binary messages over same-user Unix sockets and Windows named pipes, deadlines and delivery receipt.
+
+## [blood-display-v0.1.0] - 2026-12-30
+
+### Added
+
+- Read-only Windows monitor bounds, work area, modes, rotation and UI scale, with point and nearest monitor helpers.
+
 ## [blood-ui-v0.3.0] - 2026-12-30
 
 ### Added
@@ -101,6 +153,14 @@ Notable changes to the Blood Libs workspace are listed here.
 - PowerShell scripts to build the workspace and test DOCX output, overwrite protection, and (optionally) Windows notification registration.
 
 [Unreleased]: https://github.com/kirillsql1kaa11/blood-libs/compare/v0.1.0...HEAD
+[blood-ui-v0.4.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.4.0
+[blood-docx-v0.3.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-docx-v0.3.0
+[blood-xlsx-v0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-xlsx-v0.2.0
+[blood-sysinfo-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-sysinfo-v0.1.0
+[blood-shortcut-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-shortcut-v0.1.0
+[blood-capture-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-capture-v0.1.0
+[blood-ipc-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ipc-v0.1.0
+[blood-display-v0.1.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-display-v0.1.0
 [blood-ui-v0.3.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.3.0
 [blood-notify-v0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-notify-v0.2.0
 [blood-docx-v0.2.0]: https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-docx-v0.2.0

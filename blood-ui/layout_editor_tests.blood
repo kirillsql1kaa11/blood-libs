@@ -1,0 +1,123 @@
+namespace bui.layout_editor_tests
+
+priv enum Msg { Dismiss(u64), New, Resize(f32), Dock(bui.DockAction), Edit(bui.EditorAction) }
+priv struct App {
+    notice:ui.kit.ToastQueue, editor:bui.EditorState, dock:bui.DockState=bui.DockState {}, size:f32=120.0, created:bool=false
+}
+priv fn init() -> App {App {notice:ui.kit.ToastQueue.new(),editor:bui.EditorState.new("fn main() {\n    true\n}")}}
+priv fn on(mut s:App,move msg:Msg,move cmds:ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Dismiss(id) => {let _=s.notice.dismiss(id)}
+        .New => s.created=true
+        .Resize(n) => s.size=n
+        .Dock(a) => s.dock.apply(a)
+        .Edit(a) => s.editor.apply(move a)
+    }
+    move cmds
+}
+priv fn workspace(s:App,mut v:ui.View<Msg>) {
+    let root=v.open_col("root",ui.Box.fill())
+    bui.split_view(mut v,"panes",.Across,420.0,80.0,s.size,true,|n| Msg.Resize(n),|mut v| {v.label("A")},|mut v| {v.label("B")})
+    bui.dock_workspace(mut v,"work",s.dock,420.0,140.0,true,|a| Msg.Dock(a),|mut v| {v.label("Inspector")},|mut v| {v.label("Editor")})
+    bui.code_editor(mut v,"code",s.editor,"blood",true,|move a| Msg.Edit(move a))
+    v.end(move root)
+}
+priv fn feedback(s:App,mut v:ui.View<Msg>) {
+    let root=v.open_stack("root",ui.Box.fill())
+    let main=v.open_col("main",ui.Box.fill())
+    bui.content_card(mut v,"card","Documents","Recent",.Elevated,false,|mut v| {v.label("Details")})
+    bui.empty_state(mut v,"empty","Nothing here","Create a file to begin","New file",false,.New)
+    v.end(move main)
+    bui.toast_region(mut v,"toasts",s.notice,false,|i| Msg.Dismiss(i))
+    v.end(move root)
+}
+test "bui layout feedback queue expiry and real close/create actions" {
+    let s=init()
+    let a=s.notice.push(.Info,"First","",10u32,true)
+    let b=s.notice.push(.Success,"Saved","Report.xlsx",0u32,true)
+    assert a!=b && s.notice.tick(10u32)==1
+    let w=ui.Scene.open<Msg>(831,480.0,620.0)
+    w.prefer(.Instant)
+    let sh=ui.Window.headless(.Light)
+    let root=ui.key("root")
+    let _=w.step_with(s,mut sh,ui.OutlineText {},feedback)
+    assert w.rect_of(root.child("main").child("card").child("header").child("title")) is .Some(_)
+    w.input_with(mut s,.Activate {id:root.child("toasts").index(b).child("dismiss")},feedback,on)
+    assert s.notice.is_empty()
+    let _=w.step_with(s,mut sh,ui.OutlineText {},feedback)
+    w.input_with(mut s,.Activate {id:root.child("main").child("empty").child("action")},feedback,on)
+    assert s.created
+}
+test "bui layout resize by pointer and keyboard; dock and undock one shared panel" {
+    assert bui.split_extent(200.0,500.0)==142.0
+    assert bui.split_extent(42.0,999.0)==16.0
+    assert bui.split_extent(0.0,48.0)==0.0
+    let s=init();let w=ui.Scene.open<Msg>(832,480.0,620.0); w.prefer(.Instant);let sh=ui.Window.headless(.Dark)
+    let root=ui.key("root");let split=root.child("panes");let handle=split.child("divider")
+    let _=w.step_with(s,mut sh,ui.OutlineText {},workspace)
+    let .Some(h)=w.rect_of(handle) else {assert false;return}
+    let x=h.x+h.w/2.0;let y=h.y+h.h/2.0
+    w.input_with(mut s,.Down {x,y},workspace,on)
+    w.input_with(mut s,.Move {x:x+35.0,y},workspace,on)
+    w.input_with(mut s,.Up {x:x+35.0,y},workspace,on)
+    assert s.size==155.0
+    let _=w.step_with(s,mut sh,ui.OutlineText {},workspace)
+    w.input_with(mut s,.Focus {id:handle},workspace,on)
+    w.input_with(mut s,.Key {key:.Left},workspace,on)
+    assert s.size==143.0
+    let work=root.child("work"); let choices=work.child("positions")
+    w.input_with(mut s,.Activate {id:choices.index(3).child("place")},workspace,on)
+    assert s.dock.place is .Floating
+    let _=w.step_with(s,mut sh,ui.OutlineText {},workspace)
+    let floating=work.child("surface").child("anchor").child("row").child("floating")
+    let .Some(grip)=w.rect_of(floating.child("move")) else {assert false;return}
+    let gx=grip.x+grip.w/2.0;let gy=grip.y+grip.h/2.0
+    w.input_with(mut s,.Down {x:gx,y:gy},workspace,on)
+    w.input_with(mut s,.Move {x:gx+22.0,y:gy+3.0},workspace,on)
+    assert s.dock.float_x==34.0 && s.dock.float_y==11.0
+    w.input_with(mut s,.Up {x:gx+22.0,y:gy+3.0},workspace,on)
+    let _=w.step_with(s,mut sh,ui.OutlineText {},workspace)
+    assert w.rect_of(floating) is .Some(_)
+    w.input_with(mut s,.Activate {id:choices.index(2).child("place")},workspace,on)
+    assert s.dock.place is .Bottom
+    let _=w.step_with(s,mut sh,ui.OutlineText {},workspace)
+    let .Some(d)=w.rect_of(work.child("surface").child("divider")) else {assert false;return}
+    assert d.w>d.h
+    let mx=d.x+d.w/2.0;let my=d.y+d.h/2.0
+    w.input_with(mut s,.Down {x:mx,y:my},workspace,on)
+    w.input_with(mut s,.Move {x:mx,y:my+6.0},workspace,on)
+    let after=s.dock.extent
+    w.input_with(mut s,.Move {x:mx,y:my+9.0},workspace,on)
+    assert after-s.dock.extent==3.0
+    w.input_with(mut s,.Cancel,workspace,on)
+    assert s.dock.start is .None && s.dock.extent==82.0
+}
+test "bui layout editor selection respects graphemes and bounded native document history" {
+    let e=bui.EditorState.new("a👩‍💻é\nnext")
+    e.apply(.Select(ui.doc.Selection {anchor:12,caret:1})); e.apply(.Insert("я"))
+    assert e.document.text()=="aяé\nnext" && e.selection.caret==3
+    e.apply(.Undo); assert e.document.text()=="a👩‍💻é\nnext";e.apply(.Redo);assert e.document.text()=="aяé\nnext"
+    e.apply(.Move {unit:.Grapheme,right:true,extend:true})
+    assert e.selection.caret==6
+    e.apply(.Insert("!"));e.apply(.Vertical {down:true,extend:false})
+    assert e.selection.caret==8
+    e.apply(.All);e.apply(.Delete {unit:.Grapheme,right:false})
+    assert e.document.len()==0
+}
+test "bui layout editor native click, UTF8 commit, shifted selection, undo, redo and syntax node" {
+    let s=init();let w=ui.Scene.open<Msg>(833,480.0,620.0); w.prefer(.Instant);let sh=ui.Window.headless(.Dark)
+    let key=ui.key("root").child("code")
+    let _=w.step_with(s,mut sh,ui.OutlineText {},workspace)
+    assert w.rect_of(key.index(0).child("t0")) is .Some(_) && w.rect_of(key.index(0).child("t2")) is .Some(_)
+    let .Some(r)=w.rect_of(key) else {assert false;return}
+    w.input_with(mut s,.Down {x:r.x+1.0,y:r.y+4.0},workspace,on)
+    w.input_with(mut s,.Up {x:r.x+1.0,y:r.y+4.0},workspace,on)
+    w.input_with(mut s,.Key {key:.Right,mods:ui.Mods {shift:true}},workspace,on)
+    assert s.editor.selection==ui.doc.Selection {anchor:0,caret:1}
+    w.input_with(mut s,.Commit {text:"Ж"},workspace,on)
+    assert s.editor.document.text()=="Жn main() {\n    true\n}"
+    w.input_with(mut s,.Key {key:.Char {ch:'z'},mods:ui.Mods {cmd:true}},workspace,on)
+    assert s.editor.document.text()=="fn main() {\n    true\n}"
+    w.input_with(mut s,.Key {key:.Char {ch:'z'},mods:ui.Mods {cmd:true,shift:true}},workspace,on)
+    assert s.editor.document.text()=="Жn main() {\n    true\n}"
+}
