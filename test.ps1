@@ -53,9 +53,11 @@ function Read-ArchivePart($file, $entryName) {
     } finally { $archive.Dispose() }
 }
 [xml]$word = Read-ArchivePart $wbDoc 'word/document.xml'
-if (!$word.InnerText.Contains('Edited and verified') -or !$word.InnerText.Contains('13 completed')) { throw 'Workbench DOCX edit missing' }
+$wordText = ($word.SelectNodes("//*[local-name()='t']") | ForEach-Object { $_.PSBase.InnerText }) -join ' '
+if (!$wordText.Contains('Edited and verified') -or !$wordText.Contains('13 completed')) { throw 'Workbench DOCX edit missing' }
 [xml]$sheet = Read-ArchivePart $wbBook 'xl/worksheets/sheet1.xml'
-if ($sheet.GetElementsByTagName('f').InnerText -notcontains 'SUM(B4:B6)') { throw 'Workbench XLSX formula missing' }
+$formulas = @($sheet.SelectNodes("//*[local-name()='f']") | ForEach-Object { $_.PSBase.InnerText })
+if ($formulas -notcontains 'SUM(B4:B6)') { throw 'Workbench XLSX formula missing' }
 Write-Output 'Workbench Word + Excel export, edit, formula and no-clobber PASS'
 $previousWarp = $env:BLOOD_UI_FORCE_WARP
 try {
