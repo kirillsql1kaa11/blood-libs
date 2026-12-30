@@ -1,6 +1,14 @@
-# Blood Libs
-
-Three small libraries for [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), maintained in a single workspace.
+<div align="center">
+  <img src="assets/logo.svg" width="104" height="104" alt="Blood Libs logo">
+  <h1>Blood Libs</h1>
+  <p>Create Word documents, send Windows notifications and build desktop interfaces in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
+  <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/latest/download/Demo.exe"><img src="https://img.shields.io/badge/Download_demo-Windows_x64-e32948?style=for-the-badge" alt="Download the Windows x64 demo"></a>
+  <p>
+    <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-24242e" alt="Release v0.1.0"></a>
+    <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="https://img.shields.io/badge/Blood-0.0.25-e32948" alt="Tested with Blood 0.0.25"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-18745b" alt="MIT license"></a>
+  </p>
+</div>
 
 | Package | Namespace | What it does |
 | --- | --- | --- |
@@ -8,9 +16,76 @@ Three small libraries for [Blood 0.0.25](https://github.com/anomalyco/blood/rele
 | [blood-notify](blood-notify) | `notify` | Show and remove Windows x64 notification area icons with balloon messages |
 | [blood-ui](blood-ui) | `bui` | Cards, buttons, switches and animated progress bars for Blood UI |
 
-## Quick start
+## Try all three in one app
 
-Clone this repository and use [examples/main.blood](examples/main.blood) as a working example. The demo creates `blood-report.docx` in the working directory without overwriting an existing file. It can notify you through the Windows shell.
+<p align="center">
+  <img src="assets/themes.gif" width="442" alt="The Blood Libs demo switching between dark and light themes">
+</p>
+<p align="center"><a href="assets/dark.jpg">Dark screenshot</a> · <a href="assets/light.jpg">Light screenshot</a> · <a href="examples/main.blood">Demo source</a></p>
+
+[Download Demo.exe](https://github.com/kirillsql1kaa11/blood-libs/releases/latest/download/Demo.exe) to a writable folder on Windows x64 with Direct3D 12. The demo runs locally without Word or a Blood installation. Its interface is in Russian.
+
+1. Switch the theme with **Тёмная тема** and turn Windows notifications on or off with **Уведомления Windows**.
+2. Click **Создать DOCX** to create `blood-report.docx` in the working directory.
+3. Open the file to see the heading and edited text. To run the demo again, rename the file first. The demo never overwrites it.
+
+## Examples
+
+### Create and edit a DOCX in memory
+
+```blood
+fn report() -> Vec<u8> fails { docx.Error } {
+    let doc = docx.Document.new()?
+    doc.heading("Project notes", 1)?
+    doc.paragraph("Status: draft")
+    let changed = doc.replace("draft", "ready")
+    doc.bytes()?
+}
+```
+
+[Document API and limits](blood-docx) · Text replacement operates inside individual Word text elements.
+
+### Notify a Windows user
+
+```blood
+fn saved(hwnd: u64) needs { notify.Shell } fails { notify.Error } {
+    notify.show(hwnd, 707, "Export", "Report saved", .Info)?
+}
+```
+
+Provide `notify.Shell` at the application root. Keep the window alive and call `notify.remove(hwnd, 707)` before closing it. [Notification lifecycle](blood-notify)
+
+### Add a progress bar and action button
+
+```blood
+@derive(Copy, Eq) enum Msg { Export }
+
+fn panel(mut v: ui.View<Msg>, dark: bool) {
+    bui.progress(mut v, "progress", 0.75, 280.0, dark)
+    bui.primary(mut v, "export", "Export", dark, true, .Export)
+}
+```
+
+[Component reference](blood-ui) · Progress uses a spring transition when the value changes.
+
+## Using a package
+
+For a standalone project, add the dependency to `deps` in `package.blood`, then run `blood pkg lock` and commit the lockfile. Pick the subfolder with `path`. Use a commit hash in `rev` instead of `tag` for a fixed revision.
+
+```blood
+Dep {
+    name: "docx"
+    source: .Git {
+        url: "https://github.com/kirillsql1kaa11/blood-libs.git"
+        tag: "v0.1.0"
+        path: "blood-docx"
+    }
+}
+```
+
+For the Windows package use `name: "notify"`, `path: "blood-notify"` and `allow_ffi: true`. For the components use `name: "bui"`, `path: "blood-ui"` and include the official `ui` dependency as in the [demo manifest](examples/package.blood). All application and library source is Blood. Native Windows calls and the official UI backend require FFI.
+
+## Build and test
 
 On Windows x64 install PowerShell 7, Git, Blood 0.0.25 and LLVM-MinGW with Clang 22 on PATH. The first build fetches the locked Blood packages. The desktop demo uses Direct3D 12.
 
@@ -24,22 +99,16 @@ pwsh -File test.ps1
 
 Use `pwsh -File test.ps1 -Notify` in an interactive Windows session to also check shell registration and removal. Windows can suppress banners.
 
-## Using a package
+## Roadmap
 
-For a standalone project, add the dependency to `deps` in `package.blood`, then run `blood pkg lock` and commit the lockfile. Pick the subfolder with `path`. Use a commit hash in `rev` instead of `branch` for a fixed revision.
+Planned work, open to feedback:
 
-```blood
-Dep {
-    name: "docx"
-    source: .Git {
-        url: "https://github.com/kirillsql1kaa11/blood-libs.git"
-        branch: "main"
-        path: "blood-docx"
-    }
-}
-```
+- **DOCX** — tables, images and replacement across adjacent text runs.
+- **Notify** — a reusable notification owner for command-line programs.
+- **UI** — text inputs, dialogs and a component gallery.
+- **Tooling** — Windows CI and compatibility checks for newer Blood releases.
 
-For the Windows package use `name: "notify"`, `path: "blood-notify"` and `allow_ffi: true`. For the components use `name: "bui"`, `path: "blood-ui"` and include the official `ui` dependency as in the [demo manifest](examples/package.blood). All application and library source is Blood. Native Windows calls and the official UI backend require FFI.
+[Request a feature or report an issue](https://github.com/kirillsql1kaa11/blood-libs/issues). Include your Blood version, OS and a minimal example.
 
 ## License
 
