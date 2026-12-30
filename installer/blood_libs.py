@@ -40,8 +40,8 @@ class Release(NamedTuple):
 COMMON_RELEASE = Release("0.1.0", "v0.1.0", "7bc1ea39987a12aef37782d932227e7e9d1d7f34")
 RELEASES = {
     "docx": (COMMON_RELEASE, Release("0.2.0", "blood-docx-v0.2.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593")),
-    "notify": (COMMON_RELEASE,),
-    "bui": (COMMON_RELEASE, Release("0.2.0", "blood-ui-v0.2.0", "866803f024ba3e89658de3b15fd9d285aa167860")),
+    "notify": (COMMON_RELEASE, Release("0.2.0", "blood-notify-v0.2.0", "6bdbb59d39cbdb483268d1ab0db795eb6c01b93a")),
+    "bui": (COMMON_RELEASE, Release("0.2.0", "blood-ui-v0.2.0", "866803f024ba3e89658de3b15fd9d285aa167860"), Release("0.3.0", "blood-ui-v0.3.0", "6bdbb59d39cbdb483268d1ab0db795eb6c01b93a")),
     "xlsx": (Release("0.1.0", "blood-xlsx-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
     "tray": (Release("0.1.0", "blood-tray-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
     "clipboard": (Release("0.1.0", "blood-clipboard-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
