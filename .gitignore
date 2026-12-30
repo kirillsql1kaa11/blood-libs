@@ -2,3 +2,6 @@ out/
 *.exe
 *.obj
 *.o
+
+__pycache__/
+*.py[cod]

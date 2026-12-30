@@ -37,6 +37,11 @@ jobs:
       - name: Verify DOCX, no-overwrite and notification validation without a desktop
         run: ./test.ps1
 
+      - name: Exercise installer against real Blood package manager
+        env:
+          BLOOD_LIBS_INTEGRATION: '1'
+        run: python -m unittest discover -s installer/tests -v
+
       - name: Measure native DOCX workloads
         if: github.event_name != 'pull_request'
         run: ./benchmark.ps1 -Warmup 2 -Samples 7 -OutputPath out/benchmark-results.json
@@ -62,6 +67,9 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
+
+      - name: Test installer command planning and safe failure
+        run: python3 -m unittest discover -s installer/tests -v
 
       - name: Install browser test dependencies
         run: |

@@ -1,0 +1,38 @@
+name: Feature request
+description: Suggest an improvement to a library or its tooling.
+title: "Feature: "
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      multiple: true
+      options:
+        - blood-docx
+        - blood-notify
+        - blood-ui
+        - Installer (CLI)
+        - Documentation or UI gallery
+        - Demo, tests, or benchmarks
+        - Other or unsure
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What are you trying to do?
+      description: Describe a use case and what makes it difficult today.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a good result look like?
+      description: A small example helps. You do not need to design the API.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds or constraints (optional)
+      description: Note what you tried or any relevant platform requirements.

@@ -72,6 +72,22 @@ fn panel(mut v: ui.View<Msg>, dark: bool) {
 
 ## Using a package
 
+### Unified installer (CLI)
+
+Clone Blood Libs and run its installer with Python 3.8+ and Blood 0.0.25 available on PATH. The target must already be a standalone Blood project with a `package.blood` manifest.
+
+```shell
+git clone https://github.com/kirillsql1kaa11/blood-libs.git
+cd blood-libs
+python installer/blood_libs.py list
+python installer/blood_libs.py install blood-docx blood-notify --project ../my-app
+python installer/blood_libs.py install all --project ../my-app --dry-run
+```
+
+Use `docx`, `notify`, `bui` or their full package names. The installer uses Blood's package manager and the current published tag `v0.1.0`; UI also installs the official `ui` dependency with the necessary capabilities. `--dry-run` previews an installation without applying it. The installer keeps existing dependency pins, refuses conflicting versions and only writes the manifest and lockfile after successful resolution. Workspace-root installation is not supported. Use `--blood PATH` to select the compiler and `--offline` to use an already populated cache.
+
+### Manual installation
+
 For a standalone project, add the dependency to `deps` in `package.blood`, then run `blood pkg lock` and commit the lockfile. Pick the subfolder with `path`. Use a commit hash in `rev` instead of `tag` for a fixed revision.
 
 ```blood

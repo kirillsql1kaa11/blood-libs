@@ -11,6 +11,8 @@ Notable changes to the Blood Libs workspace are listed here.
 - An interactive RU/EN gallery for the four existing blood-ui components, with adjustable parameters and copyable Blood calls.
 - GitHub Actions for the Windows x64 build and headless checks, with benchmark JSON artifacts.
 - Reproducible native DOCX benchmarks for document creation, opening, replacement, and serialization.
+- GitHub issue forms for bug reports and feature requests, with a pull request testing checklist.
+- A unified CLI installer with package selection, pinned versions, dry-run, and transactional manifest/lockfile updates.
 
 ### Changed
 

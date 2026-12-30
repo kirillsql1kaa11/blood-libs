@@ -1,0 +1,55 @@
+name: Bug report
+description: Report something that does not work as documented.
+title: "Bug: "
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      multiple: true
+      options:
+        - blood-docx
+        - blood-notify
+        - blood-ui
+        - Installer (CLI)
+        - Documentation or UI gallery
+        - Demo, tests, or benchmarks
+        - Other or unsure
+    validations:
+      required: true
+  - type: input
+    id: revision
+    attributes:
+      label: Library version or commit
+      description: For a website issue, you can give the page URL instead.
+      placeholder: "e.g. blood-docx at v0.1.0, or a commit SHA"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include your OS, architecture, and Blood compiler version if applicable. For the gallery, include your browser instead.
+      placeholder: "e.g. Windows 11 x64, Blood 0.0.25"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce this?
+      description: Give the shortest steps or code sample that shows the problem. Use sample data and remove secrets from logs.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Include any relevant error message.
+    validations:
+      required: true

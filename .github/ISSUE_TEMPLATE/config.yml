@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation (English)
+    url: https://kirillsql1kaa11.github.io/blood-libs/en/
+    about: Installation, supported platforms, and examples for each library.
+  - name: Документация на русском
+    url: https://kirillsql1kaa11.github.io/blood-libs/
+    about: Установка, поддерживаемые платформы и примеры для каждой библиотеки.
