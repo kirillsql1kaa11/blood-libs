@@ -40,9 +40,6 @@ jobs:
       - name: Verify DOCX, no-overwrite and notification validation without a desktop
         run: ./test.ps1
 
-      - name: Run native Blood UI component tests
-        run: blood test --frozen -k 'bui.' --engine native
-
       - name: Exercise installer against real Blood package manager
         env:
           BLOOD_LIBS_INTEGRATION: '1'
@@ -69,6 +66,49 @@ jobs:
           path: out/benchmark-results.json
           if-no-files-found: error
           retention-days: 30
+
+  components:
+    name: Linux x64 / Blood native component tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Install verified Blood and compatible Clang
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/blood-linux"
+          mkdir -p "$tools"
+          archive="$tools/blood-0.0.25-linux-x86_64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o "$archive"
+          echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$tools"
+          if ! command -v clang-19 >/dev/null || ! command -v ld.lld-19 >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang-19 lld-19
+          fi
+          clang_bin="$(dirname "$(readlink -f "$(command -v clang-19)")")"
+          echo "$tools" >> "$GITHUB_PATH"
+          echo "$clang_bin" >> "$GITHUB_PATH"
+          echo "BLOOD_CC=$clang_bin/clang" >> "$GITHUB_ENV"
+          echo "BLOOD_CACHE_DIR=$RUNNER_TEMP/blood-libs-cache" >> "$GITHUB_ENV"
+          "$tools/blood" --version
+          "$clang_bin/clang" --version
+
+      - name: Fetch locked dependencies
+        run: blood pkg fetch --frozen
+
+      - name: Test native forms, visual effects and navigation
+        run: blood test --frozen -k 'bui.' --engine native
+
+      - name: Test native component studio
+        run: blood test --frozen -k 'native component studio' --engine native
 
   gallery:
     name: Gallery / Chromium
