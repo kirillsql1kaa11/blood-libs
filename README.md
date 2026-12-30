@@ -137,7 +137,7 @@ Use `pwsh -File test.ps1 -Notify` in an interactive Windows session to also chec
 
 ## Automated checks and benchmarks
 
-[GitHub Actions](https://github.com/kirillsql1kaa11/blood-libs/actions/workflows/ci.yml) builds the native demo on Windows x64 with Blood 0.0.25 and LLVM-MinGW, including a non-interactive native UI showcase test. Linux runs the full native component unit suite and studio interaction test; Windows and Linux test the six independent packages in clean standalone checkouts. Chromium checks both web galleries and documentation. Direct notification delivery remains an optional interactive test (`-Notify`).
+[GitHub Actions](https://github.com/kirillsql1kaa11/blood-libs/actions/workflows/ci.yml) builds the native demo on Windows x64 with Blood 0.0.25 and LLVM-MinGW, including a non-interactive native UI showcase test. Linux runs the full native component unit suite and studio interaction test; Windows and Linux test the six independent packages in clean standalone checkouts. Chromium checks both web galleries and documentation. Direct notification delivery remains an optional interactive test (`-Notify`). The unauthenticated live GitHub Releases probe is opt-in (`workflow_dispatch` or `python blood-updater/smoke/github_release.py`); normal CI still runs all deterministic updater integrity, transport parsing, staging and rollback tests even when the external service is unavailable.
 
 Run the native DOCX performance suite with PowerShell 7 from the repository root:
 

@@ -120,7 +120,8 @@ jobs:
       - name: Verify the independent native packages
         run: python3 scripts/ci/test-libraries.py
 
-      - name: Query public GitHub release metadata without downloading
+      - name: Opt-in live GitHub release metadata probe (no download)
+        if: github.event_name == 'workflow_dispatch'
         run: python3 blood-updater/smoke/github_release.py
 
       - name: Exercise clipboard FFI against the native host fixture
