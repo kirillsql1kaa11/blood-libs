@@ -1,0 +1,71 @@
+namespace tray
+
+test "x64 shell record sizes and tooltip layout" {
+    assert std.mem.size_of<WinData>() == 976
+    assert std.mem.size_of<WinIdentifier>() == 40
+    assert std.mem.size_of<WinRect>() == 16 && std.mem.size_of<Point>() == 8
+    let key = Icon { hwnd: 0x1234567887654321, id: 63001 }
+    let data = display_data(key, 0x123000005u64, "Привет 🌲")?
+    assert data.size == 976 && data.hwnd == key.hwnd && data.id == 63001
+    assert data.flags == 0x87 && data.message == CALLBACK && data.icon == 0x123000005u64
+    assert data.tip[0] == 0x41F && data.tip[7] == 0xD83C && data.tip[8] == 0xDF32 && data.tip[9] == 0
+}
+
+test "tooltip limits count UTF16 units and reject invalid keys" {
+    let key = Icon { hwnd: 1, id: 0 }
+    let text: str = ""
+    for _ in 0u64..63u64 { text.push("🌲") }
+    text.push("a")
+    let data = display_data(key, 1, text)?
+    assert data.tip[126] == 97 && data.tip[127] == 0
+    text.push("b")
+    assert (try display_data(key, 1, text)) is .Err(.InvalidTooltip)
+    assert (try display_data(key, 1, "ab\0c")) is .Err(.InvalidTooltip)
+    assert (try display_data(key, 0, "x")) is .Err(.InvalidIcon)
+    assert (try key_data(Icon { hwnd: 0, id: 1 })) is .Err(.InvalidWindow)
+    assert (try key_data(Icon { hwnd: 1, id: 1, message: 0x7fff })) is .Err(.InvalidMessage)
+    assert (try key_data(Icon { hwnd: 1, id: 1, message: 0xc000 })) is .Err(.InvalidMessage)
+}
+
+test "v4 dispatch respects the icon, callback, context and keyboard" {
+    let key = Icon { hwnd: 1, id: 65535 }
+    assert event(key, CALLBACK, 0xffff007b) is .Some(.ContextMenu)
+    assert event(key, CALLBACK, 0xffff0400) is .Some(.Activate)
+    assert event(key, CALLBACK, 0xffff0401) is .Some(.Activate)
+    assert event(key, CALLBACK, 0xfffe007b) is .None
+    assert event(key, CALLBACK + 1, 0xffff007b) is .None
+    assert event(key, CALLBACK, 0xffff0200) is .None
+}
+
+test "menu validation rejects ambiguous commands and accepts Unicode, options and separators" {
+    let valid: [MenuItem; 3] = [item(1, "Открыть", true, false), .Separator, item(65535, "Маяк 🌲", false, true)]
+    validate_menu(valid)?
+    let duplicates = [item(1, "One", true, false), item(1, "Other", false, false)]
+    assert (try validate_menu(duplicates)) is .Err(.InvalidMenu)
+    assert (try validate_menu([item(0, "Zero", true, false)])) is .Err(.InvalidMenu)
+    assert (try validate_menu([item(2, "zero\0here", true, false)])) is .Err(.InvalidMenu)
+    let empty: [MenuItem; 0] = []
+    assert (try validate_menu(empty)) is .Err(.InvalidMenu)
+    let separators: [MenuItem; 1] = [.Separator]
+    assert (try validate_menu(separators)) is .Err(.InvalidMenu)
+}
+
+test "platform guard or real Windows shared icon and popup handle lifecycle" {
+    provide { Win32 } {
+        if std.os.target_os() != 2 {
+            assert (try default_icon()) is .Err(.Unsupported)
+            assert (try add(Icon { hwnd: 0, id: 1 }, 0, "")) is .Err(.Unsupported)
+            return
+        }
+        let cached = default_icon()?
+        assert cached != 0
+        assert taskbar_created()? >= 0xC000
+        assert (try add(Icon { hwnd: 0, id: 1 }, cached, "")) is .Err(.InvalidWindow)
+        let handle = Win32.new_menu()
+        assert handle != 0
+        defer { let _ = Win32.destroy_menu(handle) }
+        let entries: [MenuItem; 3] = [item(101, "Открыть", true, false), .Separator, item(102, "Notify", false, true)]
+        validate_menu(entries)?
+        populate(handle, entries)?
+    }
+}

@@ -1,0 +1,40 @@
+namespace clipboard
+
+extern service Fixture {
+ fn mode(mode:u32) = "clip_fixture_mode"
+ fn stat(key:u32)->u32 = "clip_fixture_state"
+}
+
+fn exercise() needs { Win, Fixture } fails { Error } {
+ write_text(7,"Привет 🚗")?
+ assert available(.Text) && !available(.Files)
+ assert read_text(0)? == "Привет 🚗"
+ assert Fixture.stat(0) == 1 && Fixture.stat(1) == 0 && Fixture.stat(2) == 0 && Fixture.stat(3) == 0
+ write_files(7,["C:\\a","C:\\界"] )?
+ let files = read_files(7)?
+ assert files.len() == 2 && files[1] == "C:\\界"
+ assert !available(.Text)
+ write_image(7,Image { width:1,height:1,rgba:[77,11,99,255] })?
+ let image = read_image(0)?
+ assert std.slice.eq(image.rgba.view_of(),[77u8,11,99,255])
+ let missing = try { let _ = read_files(0)?; false } catch { Error.FormatMissing => true, _ => false }
+ assert missing
+ let before = Fixture.stat(4)
+ let no_owner = try { write_text(0,"no")?; false } catch { Error.InvalidWindow => true, _ => false }
+ assert no_owner && Fixture.stat(4) == before
+ Fixture.mode(1)
+ let busy = try { write_text(7,"copy")?; false } catch { Error.OpenFailed => true, _ => false }
+ assert busy && Fixture.stat(0) == 1 && available(.Image)
+ Fixture.mode(2)
+ let rejected = try { write_text(7,"copy")?; false } catch { Error.SetFailed => true, _ => false }
+ assert rejected && Fixture.stat(0) == 0 && !available(.Image)
+ assert Fixture.stat(1) == 0 && Fixture.stat(2) == 0 && Fixture.stat(3) == 0
+ assert Fixture.stat(4) == Fixture.stat(5)+1
+}
+
+pub fn main()->u8 {
+ provide { Win,Fixture } {
+  let ok = try { exercise()?; true } catch { _ => false }
+  if ok { 0 } else { 1 }
+ }
+}

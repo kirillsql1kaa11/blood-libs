@@ -1,0 +1,76 @@
+namespace clipboard
+
+test "text little endian non BMP, terminator and storage padding" {
+ let b = encode_text("Я🚗")?
+ assert std.slice.eq(b.view_of(),[47u8,4,61,216,151,222,0,0])
+ assert decode_text([47u8,4,61,216,151,222,0,0,7])? == "Я🚗"
+ assert decode_text(encode_text("")?.view_of())? == ""
+}
+
+test "text rejects embedded NUL, truncated UTF16 and lone surrogate" {
+ assert try { let _ = encode_text("a\0b")?; false } catch { Error.InvalidData => true, _ => false }
+ assert try { let _ = decode_text([97u8,0])?; false } catch { Error.InvalidData => true, _ => false }
+ assert try { let _ = decode_text([0u8,216,0,0])?; false } catch { Error.InvalidData => true, _ => false }
+}
+
+test "DROPFILES header and double terminator, non ASCII paths" {
+ let paths:Vec<str> = ["C:\\А.txt","\\\\server\\share\\🚗.png"]
+ let b = encode_files(paths.view_of())?
+ assert b[0] == 20 && b[16] == 1
+ assert b[b.len()-4] == 0 && b[b.len()-1] == 0
+ let reopened = decode_files(b.view_of())?
+ assert reopened.len() == 2 && reopened[0] == paths[0] && reopened[1] == paths[1]
+}
+
+test "reject truncated/ANSI HDROP and bad input" {
+ let b = encode_files(["C:\\x"] )?
+ assert try { let _ = decode_files(b.view_range(0,b.len()-2))?; false } catch { Error.InvalidData => true, _ => false }
+ b[16] = 0
+ assert try { let _ = decode_files(b.view_of())?; false } catch { Error.Unsupported => true, _ => false }
+ b[16] = 1
+ b[0] = 3
+ assert try { let _ = decode_files(b.view_of())?; false } catch { Error.InvalidData => true, _ => false }
+ assert try { let _ = encode_files([""])?; false } catch { Error.InvalidData => true, _ => false }
+}
+
+test "DIB bottom up padded 24bit rows roundtrip RGB" {
+ let i = Image { width:1,height:2,rgba:[255,0,0,255,0,128,255,7] }
+ let b = encode_image(i)?
+ assert b.len() == 48 && b[14] == 24
+ assert std.slice.eq(b.view_range(40,48),[255u8,128,0,0,0,0,255,0])
+ let got = decode_image(b.view_of())?
+ assert got.width == 1 && got.height == 2
+ assert std.slice.eq(got.rgba.view_of(),[255u8,0,0,255,0,128,255,255])
+}
+
+test "DIB top down 32bit reserved alpha ignored" {
+ let b = Vec.filled<u8>(48,0)
+ b[0] = 40; b[4] = 1
+ put32(mut b,8,4294967294u32)
+ b[12] = 1; b[14] = 32
+ b[40] = 5; b[41] = 6; b[42] = 7; b[43] = 0
+ b[44] = 10; b[45] = 11; b[46] = 12; b[47] = 55
+ let got = decode_image(b.view_of())?
+ assert std.slice.eq(got.rgba.view_of(),[7u8,6,5,255,12,11,10,255])
+}
+
+test "DIB validates sizes and refuses unsupported compression" {
+ let b = encode_image(Image { width:1,height:1,rgba:[1,2,3,255] })?
+ assert try { let _ = decode_image(b.view_range(0,43))?; false } catch { Error.InvalidData => true, _ => false }
+ b[16] = 1
+ assert try { let _ = decode_image(b.view_of())?; false } catch { Error.Unsupported => true, _ => false }
+ b[16] = 0; put32(mut b,4,4294967295u32)
+ assert try { let _ = decode_image(b.view_of())?; false } catch { Error.TooLarge => true, _ => false }
+ assert try { let _ = encode_image(Image { width:2,height:2,rgba:[0] })?; false } catch { Error.InvalidData => true, _ => false }
+}
+
+test "normalizes mixed newlines to Windows CRLF without doubling pairs" {
+ let b = encode_text("a\rb\nc\r\nd")?
+ assert decode_text(b.view_of())? == "a\r\nb\r\nc\r\nd"
+}
+
+test "file lists neither resolve relative paths nor accept device names" {
+ assert try { let _ = encode_files(["..\\x"])?; false } catch { Error.InvalidData => true, _ => false }
+ assert try { let _ = encode_files(["C:relative"])?; false } catch { Error.InvalidData => true, _ => false }
+ assert try { let _ = encode_files(["\\\\.\\COM1"])?; false } catch { Error.InvalidData => true, _ => false }
+}

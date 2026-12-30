@@ -1,0 +1,8 @@
+Package {
+ name:"updater", version:"0.1.0", caps:[.Fs,.Process],
+ deps:[Dep { name:"semver", source:.Blood, caps:[] }],
+ ffi:Ffi {
+  symbols:["BCryptOpenAlgorithmProvider","BCryptHash","BCryptCloseAlgorithmProvider","SHA256","CC_SHA256"],
+  windows:Link { libs:["bcrypt"] }, linux:Link { libs:["crypto"] }
+ }
+}

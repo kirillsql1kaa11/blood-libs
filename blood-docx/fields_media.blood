@@ -1,0 +1,121 @@
+namespace docx
+
+fn field(p:u64,code:str,fallback:str,mut t:Tree) {
+ let r = element(p,"w:r",mut t); let begin = element(r,"w:fldChar",mut t); set(begin,"fldCharType","begin",mut t); set(begin,"dirty","true",mut t)
+ let ir = element(p,"w:r",mut t); let it = element(ir,"w:instrText",mut t); attribute(it,"xml:space","preserve",mut t); replaceText(it,code,mut t)
+ let sr = element(p,"w:r",mut t); let sep = element(sr,"w:fldChar",mut t); set(sep,"fldCharType","separate",mut t)
+ rich_run(p,fallback,RunStyle {},mut t)
+ let er = element(p,"w:r",mut t); let end = element(er,"w:fldChar",mut t); set(end,"fldCharType","end",mut t)
+}
+fn update_fields(mut d:Document) fails { Error } {
+ let path = standard_part(mut d,"settings","settings","${MIME}settings+xml")?
+ let t = getpart(d.archive,path,"w:settings",WNS,false)?
+ let root = child(1,"w:settings",t); let u = ensure(root,"w:updateFields",mut t); set(u,"val","true",mut t)
+ let compat = child(root,"w:compat",t); if compat != 0 { place(root,0,compat,u,mut t) }
+ savepart(mut d.archive,path,t)?
+}
+struct TocTrack { levels:u64, result:u64 }
+fn render_toc_cache(mut d:Document) {
+ let titles:Vec<str> = []; let levels:Vec<u64> = []
+ let c = d.tree.nodes[d.body].first
+ while c != 0 {
+  if tag(c,d.tree) == "w:p" {
+   let pp = child(c,"w:pPr",d.tree)
+   let outline = attr(child(pp,"w:outlineLvl",d.tree),"w:val",d.tree)
+   let sty = attr(child(pp,"w:pStyle",d.tree),"w:val",d.tree)
+   let level:u64 = 10
+   if outline != "" { let n = outline.parse_u64() ?? 9; if n < 9 { level = n+1 } }
+   else if sty.starts_with("Heading") && sty.len() == 8 { level = subtext(sty,7,8).parse_u64() ?? 10 }
+   if level > 0 && level <= 9 { let title = ""; readText(c,d.tree,mut title); titles.push(title.trim()); levels.push(level) }
+  }; c = d.tree.nodes[c].next
+ }
+ for cache in d.toc_cache {
+  let r = cache.result
+  while d.tree.nodes[r].first != 0 { detach(d.tree.nodes[r].first,mut d.tree) }
+  let first = true
+  for i in 0..titles.len() {
+   if levels[i] <= cache.levels {
+    if !first { let br = element(r,"w:br",mut d.tree) }; textnode(r,titles[i],mut d.tree); first = false
+   }
+  }
+  if first { textnode(r,"",mut d.tree) }
+ }
+}
+pub fn Document.table_of_contents(mut d:Document,levels:u64) fails { Error } {
+ if levels < 1 || levels > 9 { fail Error.InvalidArgument }
+ update_fields(mut d)?
+ let p = block(mut d,"w:p")
+ field(p," TOC \\o \"1-$levels\" \\h \\u ","",mut d.tree)
+ let result = d.tree.nodes[d.tree.nodes[p].last].prev; d.toc_cache.push(TocTrack { levels,result })
+}
+fn story_path(mut d:Document,is_header:bool)->str fails { Error } {
+ let kind = if is_header { "header" } else { "footer" }
+ let refname = "w:${kind}Reference"
+ let sec = ensure(d.body,"w:sectPr",mut d.tree); let n = d.tree.nodes[sec].first
+ while n != 0 {
+  if tag(n,d.tree) == refname && attr(n,"w:type",d.tree) == "default" {
+   let id = attr(n,"r:id",d.tree); let rels = getpart(d.archive,DOCRELS,"Relationships",PKGNS,true)?
+   let rel = rel_by_id(rels,id); let v = attr(rel,"Target",rels)
+   if rel == 0 || attr(rel,"Type",rels) != "$RNS/$kind" || attr(rel,"TargetMode",rels) == "External" || !local_target(v) || d.archive.find("word/$v") is .None { fail Error.InvalidXml }
+   return "word/$v"
+  }; n = d.tree.nodes[n].next
+ }
+ let v = unused(d.archive,kind,"xml"); let id = add_rel(mut d,kind,v,false)?
+ override_type(mut d.archive,"word/$v","${MIME}$kind+xml")?
+ let ref = section_prop(mut d,refname,false); set(ref,"type","default",mut d.tree); attribute(ref,"xmlns:r",RNS,mut d.tree); attribute(ref,"r:id",id,mut d.tree)
+ "word/$v"
+}
+fn story(mut d:Document,head:bool,value:str,pages:bool) fails { Error } {
+ let path = story_path(mut d,head)?; let name = if head { "w:hdr" } else { "w:ftr" }
+ let t = getpart(d.archive,path,name,WNS,false)?; let p = element(child(1,name,t),"w:p",mut t)
+ rich_run(p,value,RunStyle {},mut t)
+ if pages { field(p," PAGE ","1",mut t); update_fields(mut d)? }
+ savepart(mut d.archive,path,t)?
+}
+pub fn Document.header(mut d:Document,text:str) fails { Error } { story(mut d,true,text,false)? }
+pub fn Document.footer(mut d:Document,text:str,page_number:bool) fails { Error } { story(mut d,false,text,page_number)? }
+
+const WATER_XML:str = r##"<w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><v:shapetype id="bmMarkType@ID@" coordsize="21600,21600" o:spt="136" adj="10800" path="m0,0l21600,0,21600,21600,0,21600xe"><v:path textpathok="t"/><v:textpath on="t" fitshape="t"/></v:shapetype><v:shape id="bmMark@ID@" type="#bmMarkType@ID@" style="position:absolute;width:420pt;height:70pt;rotation:315;z-index:-251654144;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin" filled="t" fillcolor="#bfbfbf" stroked="f"><v:fill opacity="0.5"/><v:textpath style="font-family:Calibri;font-size:1pt" string=""/></v:shape></w:pict>"##
+pub fn Document.watermark(mut d:Document,text:str) fails { Error } {
+ if text == "" { fail Error.InvalidArgument }; let path = story_path(mut d,true)?
+ let t = getpart(d.archive,path,"w:hdr",WNS,false)?
+ let fragment = Tree {}; let serial = t.nodes.len()
+ if !parse(WATER_XML.replace("@ID@","$serial"),mut fragment) { fail Error.InvalidXml }
+ let p = element(child(1,"w:hdr",t),"w:p",mut t); let r = element(p,"w:r",mut t)
+ let pict = clone_tree(child(1,"w:pict",fragment),fragment,r,mut t); let shape = child(pict,"v:shape",t)
+ attribute(child(shape,"v:textpath",t),"string",text,mut t); savepart(mut d.archive,path,t)?
+}
+
+pub enum ImageKind { Png, Jpeg }
+pub struct EmbeddedImage { pub path:str, pub bytes:Vec<u8> }
+const DRAW_XML:str = r#"<w:drawing xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="@X@" cy="@Y@"/><wp:docPr id="@N@" name="Picture @N@"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="@N@" name="Picture @N@"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="@REL@"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="@X@" cy="@Y@"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"#
+fn next_drawing(t:Tree)->u64 {
+ let id = t.nodes.len()+1; loop {
+  let found = false; for n in 2..t.nodes.len() { if tag(n,t) == "wp:docPr" && attr(n,"id",t) == "$id" { found = true; break } }
+  if !found { return id }; id += 1
+ }
+}
+pub fn Document.image(mut d:Document,kind:ImageKind,bytes:[u8],width_px:u64,height_px:u64,description:str) fails { Error } {
+ if width_px < 1 || height_px < 1 || width_px > 100000 || height_px > 100000 || bytes.len > 33554432 { fail Error.InvalidArgument }
+ if kind is .Png {
+  if bytes.len < 8 || !std.bytes.eq(bytes[0..8],b"\x89PNG\r\n\x1a\n") { fail Error.InvalidArgument }
+ } else if bytes.len < 3 || bytes[0] != 255 || bytes[1] != 216 || bytes[2] != 255 { fail Error.InvalidArgument }
+ let key = unused(d.archive,"media/image",if kind is .Png { "png" } else { "jpg" })
+ let full = "word/$key"; let ok = try { d.archive.put(full,bytes,.Stored)?; true } catch { _ => false }; if !ok { fail Error.Archive }
+ override_type(mut d.archive,full,if kind is .Png { "image/png" } else { "image/jpeg" })?
+ let id = add_rel(mut d,"image",key,false)?; let number = next_drawing(d.tree)
+ let s = DRAW_XML.replace("@X@","${width_px*9525}").replace("@Y@","${height_px*9525}").replace("@N@","$number").replace("@REL@",id)
+ let f = Tree {}; if !parse(s,mut f) { fail Error.InvalidXml }
+ let p = block(mut d,"w:p"); let r = element(p,"w:r",mut d.tree)
+ let img = clone_tree(child(1,"w:drawing",f),f,r,mut d.tree); let prop = child(child(img,"wp:inline",d.tree),"wp:docPr",d.tree)
+ attribute(prop,"descr",description,mut d.tree)
+}
+pub fn Document.images(d:Document)->Vec<EmbeddedImage> fails { Error } {
+ let out:Vec<EmbeddedImage> = []
+ for e in d.archive.entries() {
+  if e.path.starts_with("word/media/") && local_target(e.path) && !e.path.ends_with("/") {
+   let data = d.archive.bytes(e.path,zip.Options.default()) ?? fail Error.Archive
+   out.push(EmbeddedImage { path:e.path.clone(),bytes:move data })
+  }
+ }; out
+}

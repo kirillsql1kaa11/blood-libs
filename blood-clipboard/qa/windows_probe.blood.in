@@ -1,0 +1,30 @@
+namespace probe
+
+extern service ProbeWindow {
+ fn create(ex:u32,cls:std.ffi.CStr,title:std.ffi.CStr,flags:u32,x:i32,y:i32,w:i32,h:i32,parent:u64,menu:u64,inst:u64,param:u64)->u64 = "CreateWindowExA"
+ fn destroy(hwnd:u64)->i32 = "DestroyWindow"
+}
+
+fn interactive(hwnd:u64)->bool needs { clipboard.Win } fails { clipboard.Error } {
+ clipboard.write_text(hwnd,"Blood Clipboard — пример")?
+ if !clipboard.available(.Text) || clipboard.read_text(hwnd)? != "Blood Clipboard — пример" { return false }
+ clipboard.write_files(hwnd,["C:\\BloodClipboardFixture.txt"])?
+ let paths = clipboard.read_files(hwnd)?
+ if paths.len() != 1 || paths[0] != "C:\\BloodClipboardFixture.txt" { return false }
+ clipboard.write_image(hwnd,clipboard.Image { width:1,height:1,rgba:[77,11,99,255] })?
+ let image = clipboard.read_image(hwnd)?
+ image.width == 1 && image.height == 1 && std.slice.eq(image.rgba.view_of(),[77u8,11,99,255])
+}
+
+pub fn main()->u8 {
+ provide { clipboard.Win,ProbeWindow,std.sys.Host } {
+  let args = std.os.args()
+  if args.len() == 0 { return 0 }
+  if args.len() != 1 || args[0] != "--replace-my-clipboard-with-test-data" { return 2 }
+  let hwnd = ProbeWindow.create(0,c"STATIC",c"Clipboard manual smoke",0,0,0,0,0,0,0,0,0)
+  if hwnd == 0 { return 3 }
+  defer { let _ = ProbeWindow.destroy(hwnd) }
+  let ok = interactive(hwnd) ?? false
+  if ok { 0 } else { 4 }
+ }
+}

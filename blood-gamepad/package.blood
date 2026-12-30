@@ -1,0 +1,8 @@
+Package {
+    name: "gamepad"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["XInputGetState", "XInputSetState"]
+        windows: Link { libs: ["xinput9_1_0"] }
+    }
+}

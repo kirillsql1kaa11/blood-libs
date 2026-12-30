@@ -1,0 +1,32 @@
+namespace updater
+
+pub extern service Digest {
+ @target(os:"windows") fn open(@ptr mut out:[u64],@ptr name:[u16],impl_name:u64,flags:u32)->i32 = "BCryptOpenAlgorithmProvider"
+ @target(os:"windows") fn hash(h:u64,secret:u64,secret_len:u32,@ptr bytes:[u8],len:u32,@ptr mut out:[u8],cap:u32)->i32 = "BCryptHash"
+ @target(os:"windows") fn close(h:u64,flags:u32)->i32 = "BCryptCloseAlgorithmProvider"
+ @target(os:"linux") fn linux256(@ptr bytes:[u8],len:u64,@ptr mut out:[u8])->u64 = "SHA256"
+ @target(os:"macos") fn mac256(@ptr bytes:[u8],len:u32,@ptr mut out:[u8])->u64 = "CC_SHA256"
+}
+
+pub fn checksum(bytes:[u8])->str needs { Digest } fails { Error } {
+ if bytes.len == 0 || bytes.len > MAX_ASSET { fail Error.InvalidArgument }
+ let out = Vec.filled<u8>(32,0)
+ if std.os.target() is .Windows {
+  let name:[u16;7] = [83,72,65,50,53,54,0]
+  let handle = Vec.filled<u64>(1,0)
+  if Digest.open(mut handle,name,0,0) != 0 { fail Error.Integrity }
+  let rc = Digest.hash(handle[0],0,0,bytes,bytes.len.to_u32(),mut out,32)
+  let done = Digest.close(handle[0],0)
+  if rc != 0 || done != 0 { fail Error.Integrity }
+ } else if std.os.target() is .Linux {
+  if Digest.linux256(bytes,bytes.len,mut out) == 0 { fail Error.Integrity }
+ } else if std.os.target() is .MacOs {
+  if Digest.mac256(bytes,bytes.len.to_u32(),mut out) == 0 { fail Error.Integrity }
+ } else { fail Error.Platform }
+ std.enc.hex_str(out)
+}
+
+pub fn verify(candidate:Candidate, pin:Pin, bytes:[u8]) needs { Digest } fails { Error } {
+ if !valid_pin(pin) || candidate.name != pin.name || candidate.tag != pin.tag || bytes.len != candidate.size { fail Error.Integrity }
+ if checksum(bytes)? != pin.sha256 { fail Error.Integrity }
+}

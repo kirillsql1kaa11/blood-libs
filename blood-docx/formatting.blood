@@ -1,0 +1,207 @@
+namespace docx
+
+pub struct RunStyle {
+ pub font:str = "", pub half_points:u64 = 0, pub color:str = "",
+ pub bold:bool = false, pub italic:bool = false, pub underline:bool = false, pub strike:bool = false
+}
+pub struct Run { pub text:str, pub style:RunStyle = RunStyle {} }
+pub struct PageLayout {
+ pub width:u64 = 11906, pub height:u64 = 16838, pub landscape:bool = false,
+ pub top:u64 = 1134, pub right:u64 = 850, pub bottom:u64 = 1134, pub left:u64 = 1134,
+ pub header:u64 = 708, pub footer:u64 = 708
+}
+pub struct CellMerge { pub row:u64, pub column:u64, pub rows:u64 = 1, pub columns:u64 = 1 }
+
+fn attr(n:u64,k:str,t:Tree)->str {
+ for a in t.nodes[n].attrs { if a.key == k { return a.value.clone() } }
+ ""
+}
+fn attribute(n:u64,k:str,v:str,mut t:Tree) {
+ for i in 0..t.nodes[n].attrs.len() {
+  if t.nodes[n].attrs[i].key == k { t.nodes[n].attrs[i].value = v.clone(); return }
+ }
+ t.nodes[n].attrs.push(Attribute { key:k.clone(),value:v.clone() })
+}
+fn ensure(p:u64,k:str,mut t:Tree)->u64 {
+ let n = child(p,k,t)
+ if n != 0 { return n }
+ element(p,k,mut t)
+}
+fn block(mut d:Document,key:str)->u64 {
+ let sec = child(d.body,"w:sectPr",d.tree)
+ let n = element(0,key,mut d.tree)
+ place(d.body,if sec == 0 { 1 } else { 0 },sec,n,mut d.tree)
+ n
+}
+fn textnode(p:u64,s:str,mut t:Tree) {
+ let n = element(p,"w:t",mut t)
+ attribute(n,"xml:space","preserve",mut t)
+ replaceText(n,s,mut t)
+}
+fn six_hex(s:str)->bool {
+ if s.len() != 6 { return false }
+ let bytes:[u8] = s
+ for c in bytes {
+  if !((c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)) { return false }
+ }
+ true
+}
+fn valid_style(s:RunStyle)->bool {
+ (s.color == "" || six_hex(s.color)) && (s.half_points == 0 || (s.half_points >= 2 && s.half_points <= 1638))
+}
+fn valnode(p:u64,k:str,v:str,mut t:Tree)->u64 {
+ let n = element(p,k,mut t)
+ set(n,"val",v,mut t)
+ n
+}
+fn rich_run(p:u64,value:str,s:RunStyle,mut t:Tree) {
+ let r = element(p,"w:r",mut t)
+ if s.font != "" || s.half_points != 0 || s.color != "" || s.bold || s.italic || s.underline || s.strike {
+  let pr = element(r,"w:rPr",mut t)
+  if s.font != "" {
+   let f = element(pr,"w:rFonts",mut t)
+   set(f,"ascii",s.font,mut t); set(f,"hAnsi",s.font,mut t); set(f,"eastAsia",s.font,mut t); set(f,"cs",s.font,mut t)
+  }
+  if s.bold { let n = element(pr,"w:b",mut t) }
+  if s.italic { let n = element(pr,"w:i",mut t) }
+  if s.strike { let n = element(pr,"w:strike",mut t) }
+  if s.color != "" { let n = valnode(pr,"w:color",s.color,mut t) }
+  if s.half_points > 0 { let n = valnode(pr,"w:sz","${s.half_points}",mut t) }
+  if s.underline { let n = valnode(pr,"w:u","single",mut t) }
+ }
+ textnode(r,value,mut t)
+}
+pub fn Document.rich_paragraph(mut d:Document,runs:[Run]) fails { Error } {
+ for r in runs { if !valid_style(r.style) { fail Error.InvalidArgument } }
+ let p = block(mut d,"w:p")
+ for r in runs { rich_run(p,r.text,r.style,mut d.tree) }
+}
+fn section_rank(k:str)->u64 {
+ if k == "w:headerReference" || k == "w:footerReference" { return 1 }
+ if k == "w:footnotePr" { return 2 }; if k == "w:endnotePr" { return 3 }; if k == "w:type" { return 4 }
+ if k == "w:pgSz" { return 5 }; if k == "w:pgMar" { return 6 }
+ 7
+}
+fn section_prop(mut d:Document,key:str,existing:bool)->u64 {
+ let s = ensure(d.body,"w:sectPr",mut d.tree)
+ if existing { let old = child(s,key,d.tree); if old != 0 { return old } }
+ let n = element(0,key,mut d.tree)
+ let c = d.tree.nodes[s].first
+ while c != 0 && section_rank(tag(c,d.tree)) <= section_rank(key) { c = d.tree.nodes[c].next }
+ place(s,if c == 0 { 1 } else { 0 },c,n,mut d.tree)
+ n
+}
+pub fn Document.page_layout(mut d:Document,layout:PageLayout) fails { Error } {
+ if layout.width == 0 || layout.height == 0 || layout.width > 31680 || layout.height > 31680 ||
+ layout.top > 31680 || layout.right > 31680 || layout.bottom > 31680 || layout.left > 31680 ||
+ layout.header > 31680 || layout.footer > 31680 { fail Error.InvalidArgument }
+ let lo = if layout.width < layout.height { layout.width } else { layout.height }
+ let hi = if layout.width > layout.height { layout.width } else { layout.height }
+ let w = if layout.landscape { hi } else { lo }; let h = if layout.landscape { lo } else { hi }
+ if layout.left+layout.right >= w || layout.top+layout.bottom >= h { fail Error.InvalidArgument }
+ let sz = section_prop(mut d,"w:pgSz",true)
+ set(sz,"w","$w",mut d.tree); set(sz,"h","$h",mut d.tree)
+ set(sz,"orient",if layout.landscape { "landscape" } else { "portrait" },mut d.tree)
+ let m = section_prop(mut d,"w:pgMar",true)
+ set(m,"top","${layout.top}",mut d.tree); set(m,"right","${layout.right}",mut d.tree)
+ set(m,"bottom","${layout.bottom}",mut d.tree); set(m,"left","${layout.left}",mut d.tree)
+ set(m,"header","${layout.header}",mut d.tree); set(m,"footer","${layout.footer}",mut d.tree)
+ if attr(m,"w:gutter",d.tree) == "" { set(m,"gutter","0",mut d.tree) }
+}
+pub fn Document.table(mut d:Document,rows:u64,columns:u64,cells:[str],merges:[CellMerge]) fails { Error } {
+ if rows == 0 || columns == 0 || rows > 4096 || columns > 63 || rows*columns != cells.len || cells.len > 65536 { fail Error.InvalidArgument }
+ let owners:Vec<u64> = []
+ for i in 0..cells.len { owners.push(0) }
+ for i in 0..merges.len {
+  let m = merges[i]
+  if m.row >= rows || m.column >= columns || m.rows == 0 || m.columns == 0 ||
+   m.rows > rows-m.row || m.columns > columns-m.column { fail Error.InvalidArgument }
+  for r in m.row..m.row+m.rows { for c in m.column..m.column+m.columns {
+   if owners[r*columns+c] != 0 { fail Error.InvalidArgument }; owners[r*columns+c] = i+1
+  } }
+ }
+ let tb = block(mut d,"w:tbl")
+ let pr = element(tb,"w:tblPr",mut d.tree)
+ let wid = element(pr,"w:tblW",mut d.tree); set(wid,"w","0",mut d.tree); set(wid,"type","auto",mut d.tree)
+ let grid = element(tb,"w:tblGrid",mut d.tree)
+ for c in 0..columns {
+  let col = element(grid,"w:gridCol",mut d.tree); set(col,"w","${8640u64/columns}",mut d.tree)
+ }
+ for r in 0..rows {
+  let tr = element(tb,"w:tr",mut d.tree)
+  for c in 0..columns {
+   let idx = owners[r*columns+c]
+   if idx > 0 && merges[idx-1].column != c { continue }
+   let tc = element(tr,"w:tc",mut d.tree)
+   if idx > 0 {
+    let m = merges[idx-1]; let cp = element(tc,"w:tcPr",mut d.tree)
+    if m.columns > 1 { let n = valnode(cp,"w:gridSpan","${m.columns}",mut d.tree) }
+    if m.rows > 1 { let n = valnode(cp,"w:vMerge",if r == m.row { "restart" } else { "continue" },mut d.tree) }
+    if r == m.row {
+     for y in m.row..m.row+m.rows { for x in c..c+m.columns {
+      let value = cells[y*columns+x]; if value != "" { let p = element(tc,"w:p",mut d.tree); rich_run(p,value,RunStyle {},mut d.tree) }
+     } }
+    }
+    if child(tc,"w:p",d.tree) == 0 { let p = element(tc,"w:p",mut d.tree) }
+   } else { let p = element(tc,"w:p",mut d.tree); rich_run(p,cells[r*columns+c],RunStyle {},mut d.tree) }
+  }
+ }
+}
+pub fn Document.merge_cells(mut d:Document,table_index:u64,m:CellMerge) fails { Error } {
+ if m.rows == 0 || m.columns == 0 || m.rows > 4096 || m.columns > 63 || m.row > 4095 || m.column > 62 || m.rows*m.columns > 65536 { fail Error.InvalidArgument }
+ let t = d.tree.nodes[d.body].first; let i:u64 = 0
+ while t != 0 { if tag(t,d.tree) == "w:tbl" { if i == table_index { break }; i += 1 }; t = d.tree.nodes[t].next }
+ if t == 0 { fail Error.InvalidArgument }
+ let cells:Vec<u64> = []; let row:u64 = 0; let tr = d.tree.nodes[t].first
+ while tr != 0 {
+  if tag(tr,d.tree) == "w:tr" {
+   if row >= m.row && row < m.row+m.rows {
+    let count:u64 = 0; let col:u64 = 0
+    let before = child(child(tr,"w:trPr",d.tree),"w:gridBefore",d.tree)
+    if before != 0 { col = attr(before,"w:val",d.tree).parse_u64() ?? fail Error.InvalidXml; if col > 63 { fail Error.InvalidXml } }
+    let tc = d.tree.nodes[tr].first
+    while tc != 0 {
+     if tag(tc,d.tree) == "w:tc" {
+      let cp = child(tc,"w:tcPr",d.tree); let span = child(cp,"w:gridSpan",d.tree); let spanw = if span == 0 { 1u64 } else { attr(span,"w:val",d.tree).parse_u64() ?? fail Error.InvalidXml }
+      if spanw == 0 || spanw > 63 || col+spanw > 63 { fail Error.InvalidXml }
+      if col < m.column+m.columns && col+spanw > m.column {
+       if spanw != 1 || child(cp,"w:vMerge",d.tree) != 0 || child(cp,"w:hMerge",d.tree) != 0 { fail Error.InvalidArgument }
+       cells.push(tc); count += 1
+      }; col += spanw
+     }; tc = d.tree.nodes[tc].next
+    }; if count != m.columns { fail Error.InvalidArgument }
+   }; row += 1
+  }; tr = d.tree.nodes[tr].next
+ }
+ if cells.len() != m.rows*m.columns { fail Error.InvalidArgument }
+ if cells.len() == 1 { return }
+ let anchor = cells[0]
+ for y in 0..m.rows { for x in 0..m.columns {
+  let cell = cells[y*m.columns+x]
+  if cell != anchor {
+   let c = d.tree.nodes[cell].first
+   while c != 0 {
+    let next = d.tree.nodes[c].next; if tag(c,d.tree) != "w:tcPr" && tag(c,d.tree) != "" { place(anchor,1,0,c,mut d.tree) }; c = next
+   }
+  }
+  if x > 0 { detach(cell,mut d.tree) }
+  else {
+   let cp = child(cell,"w:tcPr",d.tree)
+   if cp == 0 {
+    cp = element(0,"w:tcPr",mut d.tree); let first = d.tree.nodes[cell].first
+    place(cell,if first == 0 { 1 } else { 0 },first,cp,mut d.tree)
+   }
+   let insert = d.tree.nodes[cp].first
+   while insert != 0 && (tag(insert,d.tree) == "w:cnfStyle" || tag(insert,d.tree) == "w:tcW" || tag(insert,d.tree) == "w:gridSpan" || tag(insert,d.tree) == "") { insert = d.tree.nodes[insert].next }
+   if m.columns > 1 {
+    let span = child(cp,"w:gridSpan",d.tree); if span == 0 { span = element(0,"w:gridSpan",mut d.tree); place(cp,if insert == 0 { 1 } else { 0 },insert,span,mut d.tree) }
+    set(span,"val","${m.columns}",mut d.tree)
+   }
+   if m.rows > 1 {
+    let v = element(0,"w:vMerge",mut d.tree); place(cp,if insert == 0 { 1 } else { 0 },insert,v,mut d.tree)
+    set(v,"val",if y == 0 { "restart" } else { "continue" },mut d.tree)
+   }
+   if y != 0 || child(cell,"w:p",d.tree) == 0 { let p = element(cell,"w:p",mut d.tree) }
+  }
+ } }
+}

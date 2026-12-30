@@ -1,0 +1,191 @@
+namespace xlsx
+
+fn coords(address:str)->(u64,u64) fails { Error } {
+ let len=address.len()
+ if len<2 || len>10 { fail Error.InvalidCell }
+ let i:u64=0
+ let col:u64=0
+ while i<len {
+  let b=std.text.ascii_upper(address.byte(i))
+  if b<'A' || b>'Z' { break }
+  col=col*26+(b-'A').to_u64()+1
+  if col>16384 { fail Error.InvalidCell }
+  i+=1
+ }
+ if col==0 || i>=len || address.byte(i)=='0' { fail Error.InvalidCell }
+ let row:u64=0
+ while i<len {
+  let b=address.byte(i)
+  if b<'0' || b>'9' { fail Error.InvalidCell }
+  row=row*10+(b-'0').to_u64()
+  if row>1048576 { fail Error.InvalidCell }
+  i+=1
+ }
+ (row,col)
+}
+
+fn row_at(row:u64,s:Sheet)->(u64,u64) {
+ let n=s.tree.nodes[s.data].first
+ while n!=0 {
+  if s.tree.nodes[n].name=="row" {
+   let num=std.num.parse_u64(attr(n,"r",s.tree)) ?? 0
+   if num==row { return (n,0) }
+   if num>row { return (0,n) }
+  }
+  n=s.tree.nodes[n].next
+ }
+ (0,0)
+}
+
+fn cell_at(row_node:u64,col:u64,t:Tree)->(u64,u64) {
+ let n=t.nodes[row_node].first
+ while n!=0 {
+  if t.nodes[n].name=="c" {
+   let (r,k)=coords(attr(n,"r",t)) ?? (0u64,0u64)
+   if k==col { return (n,0) }
+   if k>col { return (0,n) }
+  }
+  if t.nodes[n].name=="extLst" { return (0,n) }
+  n=t.nodes[n].next
+ }
+ (0,0)
+}
+
+fn ensure_cell(mut sh:Sheet,address:str,r:u64,c:u64)->u64 {
+ let (row,next)=row_at(r,sh)
+ if row==0 {
+  row=mk_before(sh.data,next,"row",mut sh.tree)
+  set(row,"r","$r",mut sh.tree)
+ }
+ unset(row,"spans",mut sh.tree)
+ let (id,after)=cell_at(row,c,sh.tree)
+ if id!=0 { return id }
+ let n=mk_before(row,after,"c",mut sh.tree)
+ set(n,"r",std.text.ascii_upper_str(address),mut sh.tree)
+ n
+}
+
+pub fn Workbook.cell(w:Workbook,sheet:u64,address:str)->Cell fails { Error } {
+ if sheet>=w.sheets.len() { fail Error.InvalidSheet }
+ let (r,c)=coords(address)?
+ let sh=w.sheets[sheet]
+ let (row,_)=row_at(r,sh)
+ if row==0 { return .Empty }
+ let (id,_)=cell_at(row,c,sh.tree)
+ if id==0 { return .Empty }
+ let form=child(id,"f",sh.tree)
+ if form!=0 {
+  let expr=content(form,sh.tree)
+  if expr=="" { fail Error.Unsupported }
+  return .Formula { expression:expr }
+ }
+ let typ=attr(id,"t",sh.tree)
+ let v=child(id,"v",sh.tree)
+ let val=content(v,sh.tree)
+ if typ=="inlineStr" {
+  return .Text { value:rich_text(child(id,"is",sh.tree),sh.tree) }
+ }
+ if v==0 { return .Empty }
+ if typ=="s" {
+  let i=std.num.parse_u64(val) ?? fail Error.InvalidValue
+  if i>=w.shared.len() { fail Error.InvalidValue }
+  return .Text { value:w.shared[i].clone() }
+ }
+ if typ=="str" { return .Text { value:xl_text(val,false) } }
+ if typ=="b" {
+  if val!="1" && val!="0" && val!="true" && val!="false" { fail Error.InvalidValue }
+  return .Boolean { value:val=="1" || val=="true" }
+ }
+ if typ=="e" { return .ErrorValue { value:val } }
+ if typ=="d" { return .DateIso { value:val } }
+ if typ=="" || typ=="n" {
+  if val=="" { return .Empty }
+  let num=std.num.parse_f64(val) ?? fail Error.InvalidValue
+  if !std.f64.is_finite(num) { fail Error.InvalidValue }
+  return .Number { value:val }
+ }
+ fail Error.Unsupported
+}
+
+fn recalculate(mut w:Workbook) {
+ if w.chain_rel!=0 {
+  detach(w.chain_rel,mut w.rels)
+  detach(w.chain_type,mut w.types)
+  let removed=w.archive.remove(w.chain_path)
+  w.chain_rel=0
+  w.chain_type=0
+  w.chain_path=""
+  w.metadata_dirty=true
+ }
+ let wb=child(1,"workbook",w.book)
+ let calc=child(wb,"calcPr",w.book)
+ if calc==0 {
+  let after=w.book.nodes[wb].first
+  while after!=0 {
+   let name=w.book.nodes[after].name
+   if name=="oleSize" || name=="customWorkbookViews" || name=="pivotCaches" || name=="smartTagPr" || name=="smartTagTypes" || name=="webPublishing" || name=="fileRecoveryPr" || name=="webPublishObjects" || name=="extLst" { break }
+   after=w.book.nodes[after].next
+  }
+  calc=mk_before(wb,after,"calcPr",mut w.book)
+ }
+ set(calc,"fullCalcOnLoad","1",mut w.book)
+ set(calc,"forceFullCalc","1",mut w.book)
+ w.book_dirty=true
+}
+
+fn store(mut w:Workbook,sheet:u64,address:str,value:str,kind:u8) fails { Error } {
+ if sheet>=w.sheets.len() { fail Error.InvalidSheet }
+ let (r,c)=coords(address)?
+ if w.sheets[sheet].complex { fail Error.Unsupported }
+ if w.sheets[sheet].tree.nodes.len()>199990 { fail Error.Limit }
+ let id=ensure_cell(mut w.sheets[sheet],address,r,c)
+ let t=w.sheets[sheet].tree.nodes[id].first
+ while t!=0 {
+  let n=w.sheets[sheet].tree.nodes[t].next
+  let key=w.sheets[sheet].tree.nodes[t].name
+  if key=="f" || key=="v" || key=="is" { detach(t,mut w.sheets[sheet].tree) }
+  t=n
+ }
+ unset(id,"t",mut w.sheets[sheet].tree)
+ let ext=child(id,"extLst",w.sheets[sheet].tree)
+ if kind==1 {
+  set(id,"t","inlineStr",mut w.sheets[sheet].tree)
+  let isnode=mk_before(id,ext,"is",mut w.sheets[sheet].tree)
+  let n=element(isnode,"t",mut w.sheets[sheet].tree)
+  set(n,"xml:space","preserve",mut w.sheets[sheet].tree)
+  replaceText(n,xl_text(value,true),mut w.sheets[sheet].tree)
+ } else if kind==4 {
+  let f=mk_before(id,ext,"f",mut w.sheets[sheet].tree)
+  replaceText(f,value,mut w.sheets[sheet].tree)
+ } else if kind!=0 {
+  if kind==3 { set(id,"t","b",mut w.sheets[sheet].tree) }
+  let v=mk_before(id,ext,"v",mut w.sheets[sheet].tree)
+  replaceText(v,value,mut w.sheets[sheet].tree)
+ }
+ let ws=child(1,"worksheet",w.sheets[sheet].tree)
+ let dimension=child(ws,"dimension",w.sheets[sheet].tree)
+ if dimension!=0 { detach(dimension,mut w.sheets[sheet].tree) }
+ w.sheets[sheet].dirty=true
+ recalculate(mut w)
+}
+
+pub fn Workbook.set_text(mut w:Workbook,sheet:u64,address:str,value:str) fails { Error } {
+ if !valid_chars(value,32767) { fail Error.InvalidValue }
+ store(mut w,sheet,address,value,1)?
+}
+pub fn Workbook.set_number(mut w:Workbook,sheet:u64,address:str,value:f64) fails { Error } {
+ if !std.f64.is_finite(value) { fail Error.InvalidValue }
+ let out=""
+ std.text.push_f64_shortest(mut out,value)
+ store(mut w,sheet,address,out,2)?
+}
+pub fn Workbook.set_bool(mut w:Workbook,sheet:u64,address:str,value:bool) fails { Error } {
+ store(mut w,sheet,address,if value { "1" } else { "0" },3)?
+}
+pub fn Workbook.set_formula(mut w:Workbook,sheet:u64,address:str,expression:str) fails { Error } {
+ if expression.trim()=="" || expression.starts_with("=") || !valid_chars(expression,8192) { fail Error.InvalidValue }
+ store(mut w,sheet,address,expression,4)?
+}
+pub fn Workbook.clear(mut w:Workbook,sheet:u64,address:str) fails { Error } {
+ store(mut w,sheet,address,"",0)?
+}

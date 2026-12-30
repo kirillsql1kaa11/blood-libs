@@ -1,0 +1,69 @@
+namespace gamepad
+
+test "XInput packet preserves signed axes, independent triggers and counter" {
+    let p = Packet { counter: 0xfedcba98, controls: 0xfa7f9111, left: 0x7fff8000, right: 0xfffe0003 }
+    let raw = unpack(p)
+    assert raw.packet == 0xfedcba98 && raw.buttons == 0x9111
+    assert raw.left_trigger == 127 && raw.right_trigger == 250
+    assert raw.lx == -32768 && raw.ly == 32767 && raw.rx == 3 && raw.ry == -2
+    let s = normalize(raw, DeadZones {})
+    assert s.down(.A) && s.down(.Y) && s.down(.LeftShoulder) && s.down(.DpadUp) && s.down(.Start)
+    assert !s.down(.B) && !s.down(.X)
+}
+
+test "all fourteen documented XInput button masks and edges" {
+    let keys: [Button; 14] = [.DpadUp, .DpadDown, .DpadLeft, .DpadRight, .Start, .Back, .LeftStick, .RightStick, .LeftShoulder, .RightShoulder, .A, .B, .X, .Y]
+    let bits: [u16; 14] = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 4096, 8192, 16384, 32768]
+    let none = normalize(Raw { buttons: 0x0c00 }, DeadZones {})
+    for i in 0..14u64 {
+        let cur = normalize(Raw { buttons: bits[i] }, DeadZones {})
+        assert !none.down(keys[i]) && cur.just_pressed(none, keys[i])
+        assert none.just_released(cur, keys[i]) && !cur.just_pressed(cur, keys[i])
+        for j in 0..14u64 { assert cur.down(keys[j]) == (i == j) }
+    }
+}
+
+test "radial dead zone preserves direction and caps diagonal magnitude" {
+    let z = DeadZones {}
+    let edge = normalize(Raw { lx: 7849, ry: -8689, left_trigger: 30, right_trigger: 255 }, z)
+    assert edge.left.x == 0.0 && edge.right.y == 0.0
+    assert edge.left_trigger == 0.0 && edge.right_trigger == 1.0
+    let s = normalize(Raw { lx: 32767, ly: -32768, ry: -32768, left_trigger: 31, right_trigger: 29 }, z)
+    let length2 = s.left.x * s.left.x + s.left.y * s.left.y
+    assert length2 > 0.99999 && length2 < 1.00001
+    assert s.left.x > 0.706 && s.left.y < -0.706 && s.right.y == -1.0
+    assert s.left_trigger > 0.0 && s.left_trigger < 0.005 && s.right_trigger == 0.0
+    let mid = normalize(Raw { ly: 20000, left_trigger: 128 }, DeadZones { left: 0, trigger: 0 })
+    assert mid.left.x == 0.0 && mid.left.y > 0.60 && mid.left.y < 0.62
+    assert mid.left_trigger > 0.50 && mid.left_trigger < 0.51
+    let disabled = normalize(Raw { rx: 32767, ry: 32767, right_trigger: 255 }, DeadZones { right: 65535, trigger: 255 })
+    assert disabled.right.x == 0.0 && disabled.right.y == 0.0 && disabled.right_trigger == 0.0
+}
+
+test "slots and driver errors distinguish unplugged device" {
+    for i in 0..4u32 {
+        let .Some(s) = Slot.from_index(i) else { assert false; return }
+        assert s.index() == i
+    }
+    assert Slot.from_index(4).is_none() && Slot.from_index(0xffffffff).is_none()
+    assert success(0)? && !success(1167)?
+    let err = try success(5)
+    assert err is .Err(.System { code: 5 })
+}
+
+test "native backend is read only during smoke test" {
+    provide { XInput } {
+        if std.os.target() == .Windows {
+            for i in 0..4u32 {
+                let .Some(s) = Slot.from_index(i) else { assert false; return }
+                let state = poll(s, DeadZones {})?
+                if state is .Some(input) {
+                    assert input.left_trigger >= 0.0 && input.left_trigger <= 1.0
+                }
+            }
+        } else {
+            assert (try poll(.One, DeadZones {})) is .Err(.UnsupportedPlatform)
+            assert (try vibrate(.One, 0, 0)) is .Err(.UnsupportedPlatform)
+        }
+    }
+}

@@ -1,0 +1,152 @@
+namespace gamepad
+
+@derive(Copy)
+pub enum Slot { One, Two, Three, Four }
+
+pub fn Slot.from_index(index: u32) -> Option<Slot> {
+    match index { 0 => .Some(.One), 1 => .Some(.Two), 2 => .Some(.Three), 3 => .Some(.Four), _ => .None }
+}
+
+pub fn Slot.index(slot: Slot) -> u32 {
+    match slot { .One => 0, .Two => 1, .Three => 2, .Four => 3 }
+}
+
+@derive(Copy)
+pub enum Button {
+    DpadUp, DpadDown, DpadLeft, DpadRight, Start, Back, LeftStick, RightStick,
+    LeftShoulder, RightShoulder, A, B, X, Y
+}
+
+pub fn Button.mask(button: Button) -> u16 {
+    match button {
+        .DpadUp => 0x0001, .DpadDown => 0x0002, .DpadLeft => 0x0004, .DpadRight => 0x0008,
+        .Start => 0x0010, .Back => 0x0020, .LeftStick => 0x0040, .RightStick => 0x0080,
+        .LeftShoulder => 0x0100, .RightShoulder => 0x0200,
+        .A => 0x1000, .B => 0x2000, .X => 0x4000, .Y => 0x8000
+    }
+}
+
+@derive(Copy)
+pub struct DeadZones {
+    pub left: u16 = 7849
+    pub right: u16 = 8689
+    pub trigger: u8 = 30
+}
+
+@derive(Copy)
+pub struct Raw {
+    pub packet: u32 = 0
+    pub buttons: u16 = 0
+    pub left_trigger: u8 = 0
+    pub right_trigger: u8 = 0
+    pub lx: i16 = 0
+    pub ly: i16 = 0
+    pub rx: i16 = 0
+    pub ry: i16 = 0
+}
+
+@derive(Copy)
+pub struct Stick { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+@derive(Copy)
+pub struct State {
+    pub raw: Raw
+    pub left: Stick
+    pub right: Stick
+    pub left_trigger: f32
+    pub right_trigger: f32
+}
+
+pub fn State.down(s: State, button: Button) -> bool {
+    (s.raw.buttons & button.mask()) != 0
+}
+
+pub fn State.just_pressed(s: State, previous: State, button: Button) -> bool {
+    s.down(button) && !previous.down(button)
+}
+
+pub fn State.just_released(s: State, previous: State, button: Button) -> bool {
+    !s.down(button) && previous.down(button)
+}
+
+priv fn radial(x: i16, y: i16, dead: u16) -> Stick {
+    let a = x.to_f32()
+    let b = y.to_f32()
+    let length = (a * a + b * b).sqrt()
+    let threshold = dead.to_f32()
+    if threshold >= 32767.0 || length <= threshold { return Stick {} }
+    let magnitude = (std.num.min(length, 32767.0) - threshold) / (32767.0 - threshold)
+    Stick { x: (a / length) * magnitude, y: (b / length) * magnitude }
+}
+
+priv fn trigger_value(value: u8, threshold: u8) -> f32 {
+    if value <= threshold { return 0.0 }
+    (value - threshold).to_f32() / (255u8 - threshold).to_f32()
+}
+
+pub fn normalize(raw: Raw, zones: DeadZones) -> State {
+    State {
+        raw,
+        left: radial(raw.lx, raw.ly, zones.left),
+        right: radial(raw.rx, raw.ry, zones.right),
+        left_trigger: trigger_value(raw.left_trigger, zones.trigger),
+        right_trigger: trigger_value(raw.right_trigger, zones.trigger)
+    }
+}
+
+@derive(Copy)
+pub enum Error { UnsupportedPlatform, System { code: u32 } }
+
+@derive(Copy)
+@repr(C)
+priv struct Packet {
+    priv counter: u32 = 0
+    priv controls: u32 = 0
+    priv left: u32 = 0
+    priv right: u32 = 0
+}
+
+@derive(Copy)
+@repr(C)
+priv struct Motors { priv left: u16, priv right: u16 }
+
+pub extern service XInput {
+    @target(os: "windows")
+    priv fn get(slot: u32, mut packet: Packet) -> u32 = "XInputGetState";
+    @target(os: "windows")
+    priv fn set(slot: u32, mut motors: Motors) -> u32 = "XInputSetState";
+}
+
+priv fn signed_word(word: u32) -> i16 {
+    let n = (word & 65535).to_i32()
+    if n < 32768 { n.to_i16() } else { (n - 65536).to_i16() }
+}
+
+priv fn unpack(p: Packet) -> Raw {
+    Raw {
+        packet: p.counter,
+        buttons: (p.controls & 65535).to_u16(),
+        left_trigger: ((p.controls >> 16) & 255).to_u8(), right_trigger: (p.controls >> 24).to_u8(),
+        lx: signed_word(p.left), ly: signed_word(p.left >> 16),
+        rx: signed_word(p.right), ry: signed_word(p.right >> 16)
+    }
+}
+
+priv fn success(code: u32) -> bool fails { Error } {
+    if code == 0 { return true }
+    if code == 1167 { return false }
+    fail Error.System { code }
+}
+
+pub fn poll(slot: Slot, zones: DeadZones) -> Option<State> needs { XInput } fails { Error } {
+    if std.os.target() != .Windows { fail Error.UnsupportedPlatform }
+    let packet = Packet {}
+    if !success(XInput.get(slot.index(), mut packet))? { return .None }
+    .Some(normalize(unpack(packet), zones))
+}
+
+pub fn vibrate(slot: Slot, left: u16, right: u16) -> bool needs { XInput } fails { Error } {
+    if std.os.target() != .Windows { fail Error.UnsupportedPlatform }
+    let motors = Motors { left, right }
+    success(XInput.set(slot.index(), mut motors))?
+}

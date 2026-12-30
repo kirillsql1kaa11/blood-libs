@@ -1,0 +1,96 @@
+namespace docx
+
+pub struct TemplateValue { pub key:str, pub value:str }
+struct EditSegment { ids:Vec<u64> = [] }
+fn groups(n:u64,t:Tree,mut sets:Vec<EditSegment>,mut active:EditSegment) {
+ let k = tag(n,t)
+ if k == "w:t" { active.ids.push(n); return }
+ if k == "w:rPr" || k == "w:pPr" || k == "" { return }
+ if k != "w:r" {
+  if active.ids.len() > 0 { sets.push(move active); active = EditSegment {} }
+ }
+ let c = t.nodes[n].first; while c != 0 { groups(c,t,mut sets,mut active); c = t.nodes[c].next }
+ if k != "w:r" && active.ids.len() > 0 { sets.push(move active); active = EditSegment {} }
+}
+fn section_groups(d:Document)->Vec<EditSegment> {
+ let parts:Vec<EditSegment> = []; let a = EditSegment {}; groups(d.body,d.tree,mut parts,mut a)
+ if a.ids.len() > 0 { parts.push(move a) }; parts
+}
+fn subtext(s:str,a:u64,b:u64)->str {
+ let raw:[u8] = s; std.text.from_utf8_slice(raw[a..b]) ?? ""
+}
+pub fn Document.find_text(d:Document,needle:str)->u64 {
+ if needle == "" { return 0 }
+ let n:u64 = 0
+ for part in section_groups(d) {
+  let buf = ""; for id in part.ids { buf.push(content(id,d.tree)) }
+  n += std.text.count(buf,needle)
+ }; n
+}
+fn replace_parts(mut d:Document,old:str,value:str,by_node:bool)->u64 {
+ if old == "" || old == value { return 0 }
+ let total:u64 = 0
+ for part in section_groups(d) {
+  let buf = ""; let ends:Vec<u64> = []; let outputs:Vec<str> = []
+  for id in part.ids { buf.push(content(id,d.tree)); ends.push(buf.len()); outputs.push("") }
+  let match_at = buf.find_from(old,0) ?? buf.len()
+  if match_at == buf.len() { continue }
+  let n:u64 = 0; let pos:u64 = 0
+  while pos < buf.len() {
+   while n < ends.len() && pos >= ends[n] { n += 1 }
+   if n == ends.len() { break }
+   if pos == match_at {
+    outputs[n].push(value); if !by_node { total += 1 }
+    pos += old.len(); match_at = buf.find_from(old,pos) ?? buf.len()
+   } else {
+    let stop = if ends[n] < match_at { ends[n] } else { match_at }
+    outputs[n].push(subtext(buf,pos,stop)); pos = stop
+   }
+  }
+  for i in 0..ends.len() {
+   let id = part.ids[i]
+   if content(id,d.tree) != outputs[i] {
+    attribute(id,"xml:space","preserve",mut d.tree); replaceText(id,outputs[i],mut d.tree)
+    if by_node { total += 1 }
+   }
+  }
+ }; total
+}
+pub fn Document.replace_text(mut d:Document,old:str,value:str)->u64 { replace_parts(mut d,old,value,false) }
+struct Expansion { at:u64, end:u64, index:u64 }
+pub fn Document.fill_template(mut d:Document,vars:[TemplateValue])->u64 fails { Error } {
+ for i in 0..vars.len {
+  let v = vars[i]; if v.key == "" || v.key.contains("{") || v.key.contains("}") { fail Error.InvalidArgument }
+  for j in 0..i { if vars[j].key == v.key { fail Error.InvalidArgument } }
+ }
+ let total:u64 = 0
+ for part in section_groups(d) {
+  let buf = ""; let ends:Vec<u64> = []; let outputs:Vec<str> = []
+  for id in part.ids { buf.push(content(id,d.tree)); ends.push(buf.len()); outputs.push("") }
+  let edits:Vec<Expansion> = []; let cursor:u64 = 0
+  while cursor < buf.len() {
+   let start = buf.find_from("{{",cursor) ?? buf.len(); if start == buf.len() { break }
+   let end = buf.find_from("}}",start+2) ?? buf.len(); if end == buf.len() { break }
+   let key = subtext(buf,start+2,end)
+   if key.contains("{") { cursor = start+2; continue }
+   for i in 0..vars.len { if key == vars[i].key { edits.push(Expansion { at:start,end:end+2,index:i }); break } }
+   cursor = end+2
+  }
+  if edits.len() == 0 { continue }
+  let pos:u64 = 0; let n:u64 = 0; let j:u64 = 0
+  while pos < buf.len() {
+   while n < ends.len() && pos >= ends[n] { n += 1 }; if n == ends.len() { break }
+   if j < edits.len() && pos == edits[j].at {
+    outputs[n].push(vars[edits[j].index].value); pos = edits[j].end; j += 1; total += 1
+   } else {
+    let stop = if j < edits.len() && edits[j].at < ends[n] { edits[j].at } else { ends[n] }
+    outputs[n].push(subtext(buf,pos,stop)); pos = stop
+   }
+  }
+  for i in 0..ends.len() {
+   let id = part.ids[i]; if content(id,d.tree) != outputs[i] {
+    attribute(id,"xml:space","preserve",mut d.tree); replaceText(id,outputs[i],mut d.tree)
+   }
+  }
+ }; total
+}

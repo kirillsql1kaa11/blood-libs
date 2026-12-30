@@ -1,0 +1,199 @@
+namespace tray
+
+pub const CALLBACK: u32 = 0x8031
+
+pub enum Error {
+    Unsupported, InvalidWindow, InvalidMessage, InvalidIcon, InvalidTooltip,
+    InvalidMenu, Rejected, VersionRejected, NoPosition, MenuFailed
+}
+
+@derive(Copy)
+pub struct Icon {
+    pub hwnd: u64,
+    pub id: u16,
+    pub message: u32 = CALLBACK
+}
+
+@derive(Copy)
+pub enum Event { Activate, ContextMenu }
+
+@derive(Copy)
+pub struct Command { pub id: u16 }
+
+pub enum MenuItem {
+    Action { command: Command, label: str, enabled: bool, checked: bool },
+    Separator
+}
+
+pub fn item(id: u16, label: str, enabled: bool, checked: bool) -> MenuItem {
+    .Action { command: Command { id }, label: label.clone(), enabled, checked }
+}
+
+pub fn event(icon: Icon, message: u32, lparam: u64) -> Option<Event> {
+    if message != icon.message || ((lparam >> 16) & 65535) != icon.id.to_u64() { return .None }
+    match (lparam & 65535) {
+        0x007B => .Some(.ContextMenu),
+        0x0400 | 0x0401 => .Some(.Activate),
+        _ => .None
+    }
+}
+
+pub fn validate_menu(items: [MenuItem]) fails { Error } {
+    if items.len == 0 || items.len > 256 { fail Error.InvalidMenu }
+    let ids = Vec.with_capacity<u16>(items.len)
+    for it in items {
+        match it {
+            .Separator => {},
+            .Action { command, label, .. } => {
+                if command.id == 0 || label.is_empty() || label.len > 4096 || label.contains("\0") { fail Error.InvalidMenu }
+                for old in ids.view_of() { if old == command.id { fail Error.InvalidMenu } }
+                ids.push(command.id)
+            }
+        }
+    }
+    if ids.len() == 0 { fail Error.InvalidMenu }
+}
+
+@repr(C)
+pub struct WinData {
+    size: u32 = 0, hwnd: u64 = 0, id: u32 = 0, flags: u32 = 0, message: u32 = 0,
+    icon: u64 = 0, tip: [u16; 128] = [0u16; 128],
+    state: u32 = 0, state_mask: u32 = 0, info: [u16; 256] = [0u16; 256], version: u32 = 0,
+    title: [u16; 64] = [0u16; 64], info_flags: u32 = 0, guid: [u32; 4] = [0u32; 4], balloon_icon: u64 = 0
+}
+
+@repr(C)
+pub struct WinIdentifier {
+    size: u32 = 0, hwnd: u64 = 0, id: u32 = 0, guid: [u32; 4] = [0u32; 4]
+}
+
+@repr(C)
+pub struct WinRect { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
+
+@repr(C)
+pub struct Point { pub x: i32 = 0, pub y: i32 = 0 }
+
+pub extern service Win32 {
+    @target(os: "windows") fn load_icon(instance: u64, resource: u64) -> u64 = "LoadIconW"
+    @target(os: "windows") fn is_window(hwnd: u64) -> i32 = "IsWindow"
+    @target(os: "windows") fn shell(action: u32, data: WinData) -> i32 = "Shell_NotifyIconW"
+    @target(os: "windows") fn rect(identifier: WinIdentifier, mut result: WinRect) -> i32 = "Shell_NotifyIconGetRect"
+    @target(os: "windows") fn cursor(mut pos: Point) -> i32 = "GetCursorPos"
+    @target(os: "windows") fn new_menu() -> u64 = "CreatePopupMenu"
+    @target(os: "windows") fn append(menu: u64, flags: u32, id: u64, @ptr label: [u16]) -> i32 = "AppendMenuW"
+    @target(os: "windows") fn destroy_menu(menu: u64) -> i32 = "DestroyMenu"
+    @target(os: "windows") fn foreground(hwnd: u64) -> i32 = "SetForegroundWindow"
+    @target(os: "windows") fn track(menu: u64, flags: u32, x: i32, y: i32, reserved: i32, hwnd: u64, rect: u64) -> u32 = "TrackPopupMenu"
+    @target(os: "windows") fn post(hwnd: u64, message: u32, wparam: u64, lparam: u64) -> i32 = "PostMessageW"
+    @target(os: "windows") fn register_message(@ptr name: [u16]) -> u32 = "RegisterWindowMessageW"
+}
+
+fn key_data(key: Icon) -> WinData fails { Error } {
+    if key.hwnd == 0 { fail Error.InvalidWindow }
+    if key.message < 0x8000 || key.message > 0xBFFF { fail Error.InvalidMessage }
+    WinData { size: std.mem.size_of<WinData>().to_u32(), hwnd: key.hwnd, id: key.id.to_u32(), message: key.message }
+}
+
+fn display_data(key: Icon, hicon: u64, tip: str) -> WinData fails { Error } {
+    let data = key_data(key)?
+    if hicon == 0 { fail Error.InvalidIcon }
+    if tip.len > 508 || tip.contains("\0") { fail Error.InvalidTooltip }
+    let units = std.sys.utf8_to_utf16_nul(tip)
+    if units.len() > 128 { fail Error.InvalidTooltip }
+    for i in 0u64..units.len() { data.tip[i] = units[i] }
+    data.flags = 0x87
+    data.icon = hicon
+    data
+}
+
+pub fn default_icon() -> u64 needs { Win32 } fails { Error } {
+    if std.os.target_os() != 2 { fail Error.Unsupported }
+    let handle = Win32.load_icon(0, 32512)
+    if handle == 0 { fail Error.InvalidIcon }
+    handle
+}
+
+pub fn taskbar_created() -> u32 needs { Win32 } fails { Error } {
+    if std.os.target_os() != 2 { fail Error.Unsupported }
+    let name = std.sys.utf8_to_utf16_nul("TaskbarCreated")
+    let message = Win32.register_message(name)
+    if message == 0 { fail Error.Rejected }
+    message
+}
+
+pub fn add(key: Icon, hicon: u64, tip: str) needs { Win32 } fails { Error } {
+    if std.os.target_os() != 2 { fail Error.Unsupported }
+    let data = display_data(key, hicon, tip)?
+    if Win32.is_window(key.hwnd) == 0 { fail Error.InvalidWindow }
+    if Win32.shell(0, data) == 0 { fail Error.Rejected }
+    data.version = 4
+    if Win32.shell(4, data) == 0 {
+        let _ = Win32.shell(2, data)
+        fail Error.VersionRejected
+    }
+}
+
+pub fn update(key: Icon, hicon: u64, tip: str) needs { Win32 } fails { Error } {
+    if std.os.target_os() != 2 { fail Error.Unsupported }
+    let data = display_data(key, hicon, tip)?
+    if Win32.shell(1, data) == 0 { fail Error.Rejected }
+}
+
+pub fn remove(key: Icon) needs { Win32 } fails { Error } {
+    if std.os.target_os() != 2 { fail Error.Unsupported }
+    let data = key_data(key)?
+    if Win32.shell(2, data) == 0 { fail Error.Rejected }
+}
+
+pub fn anchor(key: Icon) -> Point needs { Win32 } fails { Error } {
+    if std.os.target_os() != 2 { fail Error.Unsupported }
+    let _ = key_data(key)?
+    let identifier = WinIdentifier { size: std.mem.size_of<WinIdentifier>().to_u32(), hwnd: key.hwnd, id: key.id.to_u32() }
+    let box = WinRect {}
+    if Win32.rect(identifier, mut box) >= 0 { return Point { x: box.left, y: box.bottom } }
+    let pos = Point {}
+    if Win32.cursor(mut pos) == 0 { fail Error.NoPosition }
+    pos
+}
+
+fn populate(handle: u64, items: [MenuItem]) needs { Win32 } fails { Error } {
+    for it in items {
+        match it {
+            .Separator => {
+                let nul = [0u16]
+                if Win32.append(handle, 0x800, 0, nul) == 0 { fail Error.MenuFailed }
+            },
+            .Action { command, label, enabled, checked } => {
+                let flags: u32 = (if enabled { 0u32 } else { 1u32 }) | (if checked { 8u32 } else { 0u32 })
+                let text = std.sys.utf8_to_utf16_nul(label)
+                if Win32.append(handle, flags, command.id.to_u64(), text) == 0 { fail Error.MenuFailed }
+            }
+        }
+    }
+}
+
+pub fn menu_at(key: Icon, pos: Point, items: [MenuItem]) -> Option<Command> needs { Win32 } fails { Error } {
+    if std.os.target_os() != 2 { fail Error.Unsupported }
+    let data = key_data(key)?
+    if Win32.is_window(key.hwnd) == 0 { fail Error.InvalidWindow }
+    validate_menu(items)?
+    let handle = Win32.new_menu()
+    if handle == 0 { fail Error.MenuFailed }
+    defer { let _ = Win32.destroy_menu(handle) }
+    populate(handle, items)?
+    let _ = Win32.foreground(key.hwnd)
+    let picked = Win32.track(handle, 0x182, pos.x, pos.y, 0, key.hwnd, 0)
+    let _ = Win32.post(key.hwnd, 0, 0, 0)
+    let _ = Win32.shell(3, data)
+    if picked == 0 { return .None }
+    for it in items {
+        if it is .Action { command, enabled, .. } {
+            if enabled && command.id.to_u32() == picked { return .Some(command) }
+        }
+    }
+    fail Error.MenuFailed
+}
+
+pub fn menu(key: Icon, items: [MenuItem]) -> Option<Command> needs { Win32 } fails { Error } {
+    menu_at(key, anchor(key)?, items)?
+}

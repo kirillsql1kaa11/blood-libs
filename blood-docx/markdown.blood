@@ -1,0 +1,70 @@
+namespace docx
+
+fn md_run(n:u64,src:Tree,p:u64,style:RunStyle,mut d:Document) fails { Error } {
+ let k = tag(n,src); let at = p
+ let s = RunStyle { font:style.font.clone(),half_points:style.half_points,color:style.color.clone(),
+  bold:style.bold || k == "strong",italic:style.italic || k == "em",strike:style.strike || k == "del",underline:style.underline }
+ if k == "" { rich_run(p,src.nodes[n].text.replace("\n"," "),s,mut d.tree); return }
+ if k == "img" { rich_run(p,attr(n,"alt",src),s,mut d.tree); return }
+ if k == "br" { let r = element(p,"w:r",mut d.tree); let b = element(r,"w:br",mut d.tree); return }
+ if k == "code" { s.font = "Consolas" }
+ if k == "a" {
+  let target = attr(n,"href",src)
+  if valid_url(target) {
+   let id = add_rel(mut d,"hyperlink",target,true)?; at = element(p,"w:hyperlink",mut d.tree)
+   attribute(at,"xmlns:r",RNS,mut d.tree); attribute(at,"r:id",id,mut d.tree); s.underline = true; s.color = "0563C1"
+  }
+ }
+ let c = src.nodes[n].first; while c != 0 { md_run(c,src,at,s,mut d)?; c = src.nodes[c].next }
+}
+fn md_list(n:u64,src:Tree,depth:u64,mut d:Document) fails { Error } {
+ let ordered = tag(n,src) == "ol"
+ let start = attr(n,"start",src).parse_u64() ?? 1
+ let id = new_list(mut d,if ordered { .Numbered } else { .Bullets },start)?
+ let li = src.nodes[n].first
+ while li != 0 {
+  if tag(li,src) == "li" {
+   let p = list_p(mut d,id); let pr = child(p,"w:pPr",d.tree)
+   let indent = element(pr,"w:ind",mut d.tree); set(indent,"left","${depth*720}",mut d.tree); set(indent,"hanging","360",mut d.tree)
+   let c = src.nodes[li].first; let used = false
+   while c != 0 {
+    let ck = tag(c,src)
+    if ck == "ul" || ck == "ol" { md_list(c,src,depth+1,mut d)? }
+    else if ck == "p" { if used { p = block(mut d,"w:p") }; md_run(c,src,p,RunStyle {},mut d)?; used = true }
+    else if ck != "" || src.nodes[c].text.trim() != "" { md_run(c,src,p,RunStyle {},mut d)?; used = true }
+    c = src.nodes[c].next
+   }
+  }; li = src.nodes[li].next
+ }
+}
+fn md_block(n:u64,src:Tree,quote:u64,mut d:Document) fails { Error } {
+ let k = tag(n,src)
+ if k == "" { return }
+ if k == "ul" || k == "ol" { md_list(n,src,1,mut d)?; return }
+ if k == "pre" {
+  let code = child(n,"code",src); let value = content(code,src)
+  for line in value.split("\n") { let p = block(mut d,"w:p"); rich_run(p,line,RunStyle { font:"Consolas" },mut d.tree) }; return
+ }
+ if k == "hr" {
+  let p = block(mut d,"w:p"); let pp = element(p,"w:pPr",mut d.tree); let bd = element(pp,"w:pBdr",mut d.tree)
+  let bottom = valnode(bd,"w:bottom","single",mut d.tree); set(bottom,"sz","4",mut d.tree); set(bottom,"color","999999",mut d.tree); return
+ }
+ let level:u64 = if k == "h1" { 1 } else if k == "h2" { 2 } else if k == "h3" { 3 } else if k == "h4" { 4 } else if k == "h5" { 5 } else if k == "h6" { 6 } else { 0 }
+ if k == "p" || level != 0 {
+  let p = block(mut d,"w:p")
+  if level != 0 || quote > 0 {
+   let pr = element(p,"w:pPr",mut d.tree)
+   if level != 0 { let keep = element(pr,"w:keepNext",mut d.tree) }
+   if quote > 0 { let ind = element(pr,"w:ind",mut d.tree); set(ind,"left","${quote*360}",mut d.tree) }
+   if level != 0 { let outline = valnode(pr,"w:outlineLvl","${level-1}",mut d.tree) }
+  }
+  md_run(n,src,p,RunStyle { bold:level != 0,half_points:if level == 0 { 0 } else if level == 1 { 36 } else { 30 } },mut d)?; return
+ }
+ let c = src.nodes[n].first; while c != 0 { md_block(c,src,if k == "blockquote" { quote+1 } else { quote },mut d)?; c = src.nodes[c].next }
+}
+pub fn Document.from_markdown(markdown:str)->Document fails { Error } {
+ if markdown.len() > 4194304 { fail Error.InvalidArgument }
+ let body = md.to_html_with(markdown,md.Options.commonmark()); let t = Tree {}
+ if !parse("<article>$body</article>",mut t) { fail Error.InvalidXml }
+ let d = Document.new()?; md_block(child(1,"article",t),t,0,mut d)?; d
+}

@@ -1,0 +1,209 @@
+namespace docx
+
+struct Remap { old:str, new_value:str }
+fn mapped(ids:[Remap],old:str)->str {
+ for v in ids { if v.old == old { return v.new_value.clone() } }; ""
+}
+fn map_insert(mut ids:Vec<Remap>,old:str,value:str) fails { Error } {
+ if old == "" || mapped(ids,old) != "" { fail Error.InvalidXml }
+ ids.push(Remap { old:old.clone(),new_value:value.clone() })
+}
+fn slash_after(s:str)->u64 {
+ let data:[u8] = s; let cut:u64 = 0; for i in 0..data.len { if data[i] == 47 { cut = i+1 } }; cut
+}
+fn rel_path(part:str)->str {
+ let cut = slash_after(part); let dir = subtext(part,0,cut); let base = subtext(part,cut,part.len())
+ "${dir}_rels/$base.rels"
+}
+fn copy_binary(from:zip.Archive,old:str,mut to:zip.Archive,new_path:str) fails { Error } {
+ let data = from.bytes(old,zip.Options.default()) ?? fail Error.Archive
+ let ok = try { to.put(new_path,data,.Deflated)?; true } catch { _ => false }; if !ok { fail Error.Archive }
+}
+fn media_import(src:Document,old:str,mut dst:Document)->str fails { Error } {
+ let ct = getpart(src.archive,"[Content_Types].xml","Types",CTNS,true)?
+ let extpos = old.rfind(".") ?? fail Error.UnsupportedMerge
+ let ext = subtext(old,extpos+1,old.len()).lower()
+ let mime = ""; let root = child(1,"Types",ct); let c = ct.nodes[root].first
+ while c != 0 {
+  if tag(c,ct) == "Override" && attr(c,"PartName",ct) == "/$old" { mime = attr(c,"ContentType",ct); break }
+  if tag(c,ct) == "Default" && attr(c,"Extension",ct).lower() == ext { mime = attr(c,"ContentType",ct) }; c = ct.nodes[c].next
+ }
+ let suffix = if mime == "image/png" { "png" } else if mime == "image/jpeg" { "jpg" } else if mime == "image/gif" { "gif" } else if mime == "image/bmp" { "bmp" } else if mime == "image/tiff" { "tif" } else { "" }
+ if suffix == "" { fail Error.UnsupportedMerge }
+ let target = unused(dst.archive,"media/image",suffix); let key = "word/$target"
+ copy_binary(src.archive,old,mut dst.archive,key)?; override_type(mut dst.archive,key,mime)?; target
+}
+fn preferred_num(t:Tree,root:u64,name:str,key:str,old:str)->u64 fails { Error } {
+ let want = old.parse_u64() ?? fail Error.InvalidXml
+ if want > 2147483647 || (name == "w:num" && want == 0) { fail Error.InvalidXml }
+ let c = t.nodes[root].first
+ while c != 0 { if tag(c,t) == name && attr(c,key,t) == "$want" { return unused_num(t,root,name,key) }; c = t.nodes[c].next }; want
+}
+fn import_numbering(src:Document,path:str,mut dst:Document,mut nums:Vec<Remap>) fails { Error } {
+ if src.archive.find(rel_path(path)) is .Some(_) { fail Error.UnsupportedMerge }
+ let st = getpart(src.archive,path,"w:numbering",WNS,true)?
+ let key = standard_part(mut dst,"numbering","numbering","${MIME}numbering+xml")?
+ let dt = getpart(dst.archive,key,"w:numbering",WNS,false)?
+ let sp = child(1,"w:numbering",st); let dp = child(1,"w:numbering",dt)
+ inherit_namespaces(sp,st,dp,mut dt)?
+ let abs:Vec<Remap> = []
+ let n = st.nodes[sp].first
+ while n != 0 {
+  let k = tag(n,st)
+  if k == "w:abstractNum" {
+   let id = preferred_num(dt,dp,"w:abstractNum","w:abstractNumId",attr(n,"w:abstractNumId",st))?
+   map_insert(mut abs,attr(n,"w:abstractNumId",st),"$id")?
+   let first = child(dp,"w:num",dt); let out = clone_tree(n,st,dp,mut dt)
+   if first != 0 { place(dp,0,first,out,mut dt) }; set(out,"abstractNumId","$id",mut dt)
+  } else if k != "" && k != "w:num" && k != "w:numIdMacAtCleanup" { fail Error.UnsupportedMerge }
+  n = st.nodes[n].next
+ }
+ n = st.nodes[sp].first
+ while n != 0 {
+  if tag(n,st) == "w:num" {
+   let id = preferred_num(dt,dp,"w:num","w:numId",attr(n,"w:numId",st))?; let a = mapped(abs,attr(child(n,"w:abstractNumId",st),"w:val",st))
+   if a == "" { fail Error.InvalidXml }
+   map_insert(mut nums,attr(n,"w:numId",st),"$id")?
+   let out = clone_tree(n,st,dp,mut dt); set(out,"numId","$id",mut dt); set(child(out,"w:abstractNumId",dt),"val",a,mut dt)
+  }; n = st.nodes[n].next
+ }
+ savepart(mut dst.archive,key,dt)?
+}
+fn inherit_namespaces(n:u64,from:Tree,p:u64,mut to:Tree) fails { Error } {
+ for a in from.nodes[n].attrs {
+  if a.key.starts_with("xmlns:") || a.key == "xmlns" {
+   let old = attr(p,a.key,to); if old != "" && old != a.value { fail Error.UnsupportedMerge }; attribute(p,a.key,a.value,mut to)
+  } else if a.key == "mc:Ignorable" {
+   let v = attr(p,a.key,to)
+   for prefix in a.value.split(" ") { if prefix != "" && !(" $v ").contains(" $prefix ") { if v != "" { v.push(" ") }; v.push(prefix) } }
+   attribute(p,a.key,v,mut to)
+  }
+ }
+}
+fn import_story(src:Document,old:str,kind:str,mut dst:Document,nums:[Remap])->str fails { Error } {
+ let target = unused(dst.archive,kind,"xml"); let key = "word/$target"
+ let tagname = if kind == "header" { "w:hdr" } else { "w:ftr" }
+ let tree = getpart(src.archive,old,tagname,WNS,true)?
+ for n in 2..tree.nodes.len() {
+  if tag(n,tree) == "w:numId" { let v = mapped(nums,attr(n,"w:val",tree)); if v == "" { fail Error.UnsupportedMerge }; set(n,"val",v,mut tree) }
+ }
+ let side = rel_path(old)
+ if src.archive.find(side) is .Some(_) {
+  let rels = getpart(src.archive,side,"Relationships",PKGNS,true)?; let root = child(1,"Relationships",rels); let r = rels.nodes[root].first
+  while r != 0 {
+   if tag(r,rels) == "Relationship" {
+    let typ = attr(r,"Type",rels); let to = attr(r,"Target",rels); let ext = attr(r,"TargetMode",rels) == "External"
+    if typ == "$RNS/image" && !ext && local_target(to) {
+     let dir = subtext(old,0,slash_after(old)); let fresh = media_import(src,"$dir$to",mut dst)?; attribute(r,"Target",fresh,mut rels)
+    } else if typ != "$RNS/hyperlink" || !ext || !valid_url(to) { fail Error.UnsupportedMerge }
+   }; r = rels.nodes[r].next
+  }
+  savepart(mut dst.archive,rel_path(key),rels)?
+ }
+ savepart(mut dst.archive,key,tree)?; override_type(mut dst.archive,key,"${MIME}$kind+xml")?; target
+}
+fn import_global(src:Document,path:str,kind:str,mime:str,mut dst:Document) fails { Error } {
+ if src.archive.find(rel_path(path)) is .Some(_) { fail Error.UnsupportedMerge }
+ let key = standard_part(mut dst,kind,kind,mime)?
+ if dst.archive.find(key) is .Some(_) {
+  let left = dst.archive.bytes(key,zip.Options.default()) ?? fail Error.Archive
+  let right = src.archive.bytes(path,zip.Options.default()) ?? fail Error.Archive
+  if !std.bytes.eq(left,right) { fail Error.UnsupportedMerge }
+ } else { copy_binary(src.archive,path,mut dst.archive,key)? }
+}
+fn import_styles(src:Document,path:str,mut dst:Document,nums:[Remap]) fails { Error } {
+ if src.archive.find(rel_path(path)) is .Some(_) { fail Error.UnsupportedMerge }
+ let key = standard_part(mut dst,"styles","styles","${MIME}styles+xml")?
+ let raw = src.archive.bytes(path,zip.Options.default()) ?? fail Error.Archive
+ if dst.archive.find(key) is .Some(_) {
+  let existing = dst.archive.bytes(key,zip.Options.default()) ?? fail Error.Archive
+  if std.bytes.eq(existing,raw) { return }
+ }
+ let st = getpart(src.archive,path,"w:styles",WNS,true)?; let changed = false
+ for n in 2..st.nodes.len() {
+  if tag(n,st) == "w:numId" {
+   let v = attr(n,"w:val",st)
+   if v != "0" {
+    let mapped_id = mapped(nums,v); if mapped_id == "" { fail Error.UnsupportedMerge }
+    if v != mapped_id { set(n,"val",mapped_id,mut st); changed = true }
+   }
+  }
+ }
+ if dst.archive.find(key) is .Some(_) {
+  let existing = dst.archive.bytes(key,zip.Options.default()) ?? fail Error.Archive
+  let serialized = std.bytes.Bytes.new(); emit(1,st,mut serialized)
+  if !std.bytes.eq(existing,serialized) { fail Error.UnsupportedMerge }
+ } else if changed { savepart(mut dst.archive,key,st)? }
+ else { copy_binary(src.archive,path,mut dst.archive,key)? }
+}
+fn default_ref_present(sec:u64,key:str,t:Tree)->bool {
+ let c = t.nodes[sec].first
+ while c != 0 { if tag(c,t) == key && attr(c,"w:type",t) == "default" { return true }; c = t.nodes[c].next }; false
+}
+pub fn Document.merged(mut d:Document,other:Document)->Document fails { Error } {
+ let saved = d.bytes()?; let dst = Document.open(saved)?
+ let rel = getpart(other.archive,DOCRELS,"Relationships",PKGNS,false)?; let root = child(1,"Relationships",rel)
+ let ids:Vec<Remap> = []; let nums:Vec<Remap> = []
+ let r = rel.nodes[root].first
+ while r != 0 {
+  if tag(r,rel) == "Relationship" && attr(r,"Type",rel) == "$RNS/numbering" {
+   let target = attr(r,"Target",rel)
+   if !local_target(target) || attr(r,"TargetMode",rel) == "External" { fail Error.UnsupportedMerge }
+   import_numbering(other,"word/$target",mut dst,mut nums)?
+  }; r = rel.nodes[r].next
+ }
+ r = rel.nodes[root].first
+ while r != 0 {
+  if tag(r,rel) == "Relationship" {
+   let typ = attr(r,"Type",rel); let to = attr(r,"Target",rel); let id = attr(r,"Id",rel); let ext = attr(r,"TargetMode",rel) == "External"
+   if typ == "$RNS/hyperlink" && ext && valid_url(to) {
+    let fresh = add_rel(mut dst,"hyperlink",to,true)?; map_insert(mut ids,id,fresh)?
+   } else if typ == "$RNS/customXml" && !ext { }
+   else if ext || !local_target(to) { fail Error.UnsupportedMerge }
+   else if typ == "$RNS/image" {
+    let target = media_import(other,"word/$to",mut dst)?; let fresh = add_rel(mut dst,"image",target,false)?; map_insert(mut ids,id,fresh)?
+   } else if typ == "$RNS/header" || typ == "$RNS/footer" {
+    let kind = if typ == "$RNS/header" { "header" } else { "footer" }; let target = import_story(other,"word/$to",kind,mut dst,nums)?
+    let fresh = add_rel(mut dst,kind,target,false)?; map_insert(mut ids,id,fresh)?
+   } else if typ == "$RNS/settings" { update_fields(mut dst)? }
+   else if typ == "$RNS/styles" { import_styles(other,"word/$to",mut dst,nums)? }
+   else if typ == "$RNS/theme" { import_global(other,"word/$to","theme","application/vnd.openxmlformats-officedocument.theme+xml",mut dst)? }
+   else if typ == "$RNS/fontTable" { import_global(other,"word/$to","fontTable","${MIME}fontTable+xml",mut dst)? }
+   else if typ != "$RNS/numbering" && typ != "$RNS/webSettings" && typ != "http://schemas.microsoft.com/office/2007/relationships/stylesWithEffects" { fail Error.UnsupportedMerge }
+  }; r = rel.nodes[r].next
+ }
+ let old = ensure(dst.body,"w:sectPr",mut dst.tree)
+ let had_head = default_ref_present(old,"w:headerReference",dst.tree); let had_foot = default_ref_present(old,"w:footerReference",dst.tree)
+ let p = block(mut dst,"w:p"); let pr = element(p,"w:pPr",mut dst.tree); place(pr,1,0,old,mut dst.tree)
+ let docroot = dst.tree.nodes[dst.body].parent
+ inherit_namespaces(other.tree.nodes[other.body].parent,other.tree,docroot,mut dst.tree)?
+ inherit_namespaces(other.body,other.tree,dst.body,mut dst.tree)?
+ let start = dst.tree.nodes.len(); let seq = next_drawing(dst.tree)
+ let c = other.tree.nodes[other.body].first
+ while c != 0 { let n = clone_tree(c,other.tree,dst.body,mut dst.tree); c = other.tree.nodes[c].next }
+ let lim = dst.tree.nodes.len()
+ for n in start..lim {
+  let key = tag(n,dst.tree)
+  if key == "w:numId" {
+   let old_id = attr(n,"w:val",dst.tree); if old_id != "0" { let s = mapped(nums,old_id); if s == "" { fail Error.UnsupportedMerge }; set(n,"val",s,mut dst.tree) }
+  }
+  if key == "w:dataBinding" || key == "w:bookmarkStart" || key == "w:bookmarkEnd" || key == "w:commentRangeStart" || key == "w:commentReference" || key == "w:footnoteReference" || key == "w:endnoteReference" || key == "w:object" || key == "w:altChunk" { fail Error.UnsupportedMerge }
+  if key == "wp:docPr" {
+   loop {
+    let exists = false; for j in 2..start { if tag(j,dst.tree) == "wp:docPr" && attr(j,"id",dst.tree) == "$seq" { exists = true; break } }
+    if !exists { break }; seq += 1
+   }; attribute(n,"id","$seq",mut dst.tree); seq += 1
+  }
+  for i in 0..dst.tree.nodes[n].attrs.len() {
+   let a = dst.tree.nodes[n].attrs[i]
+   if a.key == "r:id" || a.key == "r:embed" || a.key == "r:link" {
+    let fresh = mapped(ids,a.value); if fresh == "" { fail Error.UnsupportedMerge }
+    dst.tree.nodes[n].attrs[i].value = fresh
+   }
+  }
+ }
+ let sec = ensure(dst.body,"w:sectPr",mut dst.tree)
+ if had_head && !default_ref_present(sec,"w:headerReference",dst.tree) { dst.header("")? }
+ if had_foot && !default_ref_present(sec,"w:footerReference",dst.tree) { dst.footer("",false)? }
+ dst
+}

@@ -1,0 +1,55 @@
+namespace updater
+
+struct Reply { status:str, location:str, body:Vec<u8> }
+
+fn allowed_cdn(url:str)->bool {
+ if url.len > 8192 || !(url.starts_with("https://release-assets.githubusercontent.com/") || url.starts_with("https://objects.githubusercontent.com/")) { return false }
+ for i in 0..url.len { let b = url.byte(i); if b <= 32 || b >= 127 || b == 92 || b == '#' { return false } }
+ true
+}
+
+fn reply(move output:Vec<u8>, limit:u64)->Reply fails { Error } {
+ let n = output.len()
+ let p = n
+ while p > 0 && output[p-1] != 10 { p -= 1 }
+ if p < 5 || n - p > 8192 || output[p-5] != 10 || p-5 > limit { fail Error.Transport }
+ let code = std.text.from_utf8_slice(output[p-4..p-1]) ?? fail Error.Transport
+ let location = std.text.from_utf8_slice(output[p..n]) ?? fail Error.Transport
+ let buf = std.bytes.Bytes.from_vec(move output)
+ buf.truncate(p-5)
+ Reply { status:code, location, body:buf.into_vec() }
+}
+
+fn one(url:str, limit:u64)->Reply needs { std.sys.Process } fails { Error } {
+ if limit == 0 || limit > MAX_ASSET { fail Error.InvalidArgument }
+ let win = std.os.target() is .Windows
+ if std.os.target() is .Wasm { fail Error.Platform }
+ let exe = if win { "C:\\Windows\\System32\\curl.exe" } else { "/usr/bin/curl" }
+ let cmd = std.sys.command(exe)
+ cmd.args = ["--disable","--globoff","--proto","=https","--proto-redir","=https","--tlsv1.2","--silent","--show-error","--connect-timeout","10","--max-time","60","--max-filesize","${limit}","--user-agent","Blood-Updater/0.1.0","--write-out","\n%{http_code}\n%{redirect_url}","--url",url.clone()]
+ cmd.cwd = if win { "C:\\Windows\\System32" } else { "/" }
+ cmd.env = if win { .Some(["SystemRoot=C:\\Windows","WINDIR=C:\\Windows"]) } else { .Some(Vec.new()) }
+ cmd.timeout_ns = 65000000000
+ let out = std.sys.run_bytes(cmd, limit+8200) ?? fail Error.Transport
+ if out.truncated || out.timed_out || out.spawn is .Some || !(out.status == std.sys.Exit.Code { code:0 }) { fail Error.Transport }
+ reply(move out.stdout,limit)?
+}
+
+pub fn check(s:Source, current:str)->Option<Candidate> needs { std.sys.Process } fails { Error } {
+ let response = one(metadata_url(s)?,MAX_METADATA)?
+ if response.status != "200" || response.location != "" { fail Error.Transport }
+ select_release(s,current,response.body)?
+}
+
+pub fn download(c:Candidate, pin:Pin)->Vec<u8> needs { std.sys.Process, Digest } fails { Error } {
+ if !valid_pin(pin) || c.tag != pin.tag || c.name != pin.name || c.size == 0 || c.size > MAX_ASSET { fail Error.Integrity }
+ let initial = one(c.download,MAX_ASSET)?
+ let data:Vec<u8> = if initial.status == "200" && initial.location == "" { move initial.body } else {
+  if !(initial.status == "302" || initial.status == "303" || initial.status == "307" || initial.status == "301" || initial.status == "308") || !allowed_cdn(initial.location) { fail Error.Transport }
+  let final_reply = one(initial.location,c.size)?
+  if final_reply.status != "200" || final_reply.location != "" { fail Error.Transport }
+  move final_reply.body
+ }
+ verify(c,pin,data)?
+ data
+}

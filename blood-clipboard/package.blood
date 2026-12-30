@@ -1,0 +1,7 @@
+Package {
+ name:"clipboard", version:"0.1.0",
+ ffi:Ffi {
+  symbols:["OpenClipboard","CloseClipboard","EmptyClipboard","GetClipboardData","SetClipboardData","IsClipboardFormatAvailable","GlobalAlloc","GlobalFree","GlobalLock","GlobalUnlock","GlobalSize","memcpy","memmove"],
+  windows:Link { libs:["user32","kernel32","msvcrt"] }
+ }
+}

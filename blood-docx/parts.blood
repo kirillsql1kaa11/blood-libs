@@ -1,0 +1,127 @@
+namespace docx
+
+const WNS:str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+const RNS:str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+const PKGNS:str = "http://schemas.openxmlformats.org/package/2006/relationships"
+const CTNS:str = "http://schemas.openxmlformats.org/package/2006/content-types"
+const MIME:str = "application/vnd.openxmlformats-officedocument.wordprocessingml."
+const DOCRELS:str = "word/_rels/document.xml.rels"
+
+fn getpart(a:zip.Archive,path:str,root:str,uri:str,required:bool)->Tree fails { Error } {
+ let t = Tree {}
+ if a.find(path) is .Some(_) {
+  let bytes = a.bytes(path,zip.Options.default()) ?? fail Error.Archive
+  if !parse(bytes,mut t) { fail Error.InvalidXml }
+  let n = child(1,root,t)
+  if n == 0 { fail Error.InvalidXml }
+  let key = if root.starts_with("w:") { "xmlns:w" } else { "xmlns" }
+  if attr(n,key,t) != uri { fail Error.InvalidXml }
+ } else {
+  if required { fail Error.InvalidXml }
+  t.nodes.push(Node {}); t.nodes.push(Node {})
+  let n = element(1,root,mut t)
+  attribute(n,if root.starts_with("w:") { "xmlns:w" } else { "xmlns" },uri,mut t)
+ }
+ t
+}
+fn savepart(mut a:zip.Archive,key:str,t:Tree) fails { Error } {
+ let out = std.bytes.Bytes.new(); emit(1,t,mut out)
+ let ok = try { a.put(key,out,.Deflated)?; true } catch { _ => false }; if !ok { fail Error.Archive }
+}
+fn override_type(mut a:zip.Archive,path:str,kind:str) fails { Error } {
+ let t = getpart(a,"[Content_Types].xml","Types",CTNS,true)?
+ let root = child(1,"Types",t); let c = t.nodes[root].first
+ while c != 0 {
+  if tag(c,t) == "Override" && attr(c,"PartName",t) == "/$path" {
+   if attr(c,"ContentType",t) != kind { fail Error.InvalidXml }; return
+  }; c = t.nodes[c].next
+ }
+ let n = element(root,"Override",mut t); attribute(n,"PartName","/$path",mut t); attribute(n,"ContentType",kind,mut t)
+ savepart(mut a,"[Content_Types].xml",t)?
+}
+fn rel_by_id(t:Tree,id:str)->u64 {
+ let root = child(1,"Relationships",t); let c = t.nodes[root].first
+ while c != 0 { if tag(c,t) == "Relationship" && attr(c,"Id",t) == id { return c }; c = t.nodes[c].next }; 0
+}
+fn add_rel(mut d:Document,kind:str,target:str,external:bool)->str fails { Error } {
+ let t = getpart(d.archive,DOCRELS,"Relationships",PKGNS,false)?
+ let root = child(1,"Relationships",t); let seq:u64 = t.nodes.len()
+ while rel_by_id(t,"bRel$seq") != 0 { seq += 1 }
+ let id = "bRel$seq"; let n = element(root,"Relationship",mut t)
+ attribute(n,"Id",id,mut t); attribute(n,"Type","$RNS/$kind",mut t); attribute(n,"Target",target,mut t)
+ if external { attribute(n,"TargetMode","External",mut t) }
+ savepart(mut d.archive,DOCRELS,t)?; id
+}
+fn local_target(s:str)->bool {
+ if s == "" || s.starts_with("/") || s.ends_with("/") || s.contains("\\") || s.contains(":") || s.contains("#") || s.contains("?") || s.contains("%") { return false }
+ for seg in s.split("/") { if seg == "" || seg == "." || seg == ".." { return false } }
+ true
+}
+fn standard_part(mut d:Document,kind:str,name:str,mime:str)->str fails { Error } {
+ let t = getpart(d.archive,DOCRELS,"Relationships",PKGNS,false)?
+ let root = child(1,"Relationships",t); let c = t.nodes[root].first
+ while c != 0 {
+  if tag(c,t) == "Relationship" && attr(c,"Type",t) == "$RNS/$kind" {
+   let v = attr(c,"Target",t)
+   if !local_target(v) || attr(c,"TargetMode",t) == "External" { fail Error.InvalidXml }
+   if d.archive.find("word/$v") is .None { fail Error.InvalidXml }
+   return "word/$v"
+  }; c = t.nodes[c].next
+ }
+ let target = unused(d.archive,name,"xml")
+ let id = add_rel(mut d,kind,target,false)?
+ override_type(mut d.archive,"word/$target",mime)?
+ "word/$target"
+}
+fn unused(a:zip.Archive,prefix:str,ext:str)->str {
+ let i:u64 = 1; while a.find("word/$prefix$i.$ext") is .Some(_) { i += 1 }; "$prefix$i.$ext"
+}
+fn clone_tree(n:u64,from:Tree,p:u64,mut into:Tree)->u64 {
+ let out = element(p,from.nodes[n].name,mut into); into.nodes[out].text = from.nodes[n].text.clone(); into.nodes[out].raw = from.nodes[n].raw
+ for a in from.nodes[n].attrs { attribute(out,a.key,a.value,mut into) }
+ let c = from.nodes[n].first; while c != 0 { let ignore = clone_tree(c,from,out,mut into); c = from.nodes[c].next }; out
+}
+fn valid_url(s:str)->bool {
+ if !((s.starts_with("https://") && s.len() > 8) || (s.starts_with("http://") && s.len() > 7) || (s.starts_with("mailto:") && s.len() > 7)) { return false }
+ let bytes:[u8] = s; for c in bytes { if c <= 32 || c == 127 { return false } }; true
+}
+fn put_link(p:u64,label:str,target:str,mut d:Document) fails { Error } {
+ if !valid_url(target) { fail Error.InvalidArgument }
+ let id = add_rel(mut d,"hyperlink",target,true)?
+ let l = element(p,"w:hyperlink",mut d.tree); attribute(l,"xmlns:r",RNS,mut d.tree); attribute(l,"r:id",id,mut d.tree)
+ rich_run(l,label,RunStyle { underline:true,color:"0563C1" },mut d.tree)
+}
+pub fn Document.hyperlink(mut d:Document,label:str,target:str) fails { Error } {
+ if !valid_url(target) { fail Error.InvalidArgument }; let p = block(mut d,"w:p"); put_link(p,label,target,mut d)?
+}
+pub enum ListKind { Bullets, Numbered }
+fn unused_num(t:Tree,root:u64,kind:str,k:str)->u64 {
+ let id:u64 = t.nodes.len()+1
+ loop {
+  let used = false; let c = t.nodes[root].first
+  while c != 0 { if tag(c,t) == kind && attr(c,k,t) == "$id" { used = true; break }; c = t.nodes[c].next }
+  if !used { return id }; id += 1
+ }
+}
+fn new_list(mut d:Document,kind:ListKind,first_number:u64)->str fails { Error } {
+ let path = standard_part(mut d,"numbering","numbering","${MIME}numbering+xml")?
+ let t = getpart(d.archive,path,"w:numbering",WNS,false)?
+ let root = child(1,"w:numbering",t); let aid = unused_num(t,root,"w:abstractNum","w:abstractNumId")
+ let nid = unused_num(t,root,"w:num","w:numId"); let first = child(root,"w:num",t)
+ let a = element(0,"w:abstractNum",mut t); place(root,if first == 0 { 1 } else { 0 },first,a,mut t)
+ set(a,"abstractNumId","$aid",mut t); let m = valnode(a,"w:multiLevelType","singleLevel",mut t)
+ let lev = element(a,"w:lvl",mut t); set(lev,"ilvl","0",mut t)
+ let start = valnode(lev,"w:start","$first_number",mut t); let f = valnode(lev,"w:numFmt",if kind is .Bullets { "bullet" } else { "decimal" },mut t)
+ let text = valnode(lev,"w:lvlText",if kind is .Bullets { "•" } else { "%1." },mut t); let j = valnode(lev,"w:lvlJc","left",mut t)
+ let pr = element(lev,"w:pPr",mut t); let ind = element(pr,"w:ind",mut t); set(ind,"left","720",mut t); set(ind,"hanging","360",mut t)
+ let num = element(root,"w:num",mut t); set(num,"numId","$nid",mut t); let link = valnode(num,"w:abstractNumId","$aid",mut t)
+ savepart(mut d.archive,path,t)?; "$nid"
+}
+fn list_p(mut d:Document,num:str)->u64 {
+ let p = block(mut d,"w:p"); let pp = element(p,"w:pPr",mut d.tree); let np = element(pp,"w:numPr",mut d.tree)
+ let l = valnode(np,"w:ilvl","0",mut d.tree); let v = valnode(np,"w:numId",num,mut d.tree); p
+}
+pub fn Document.list(mut d:Document,kind:ListKind,items:[str]) fails { Error } {
+ if items.len == 0 { return }; let id = new_list(mut d,kind,1)?
+ for item in items { let p = list_p(mut d,id); rich_run(p,item,RunStyle {},mut d.tree) }
+}

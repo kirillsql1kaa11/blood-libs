@@ -1,11 +1,12 @@
 namespace docx
 
-pub enum Error { Archive, InvalidXml, InvalidArgument }
+pub enum Error { Archive, InvalidXml, InvalidArgument, UnsupportedMerge }
 
 pub struct Document {
  priv archive:zip.Archive
  priv tree:Tree
  priv body:u64
+ priv toc_cache:Vec<TocTrack> = []
 }
 
 const CONTENT_TYPES:str = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#
@@ -92,22 +93,11 @@ pub fn Document.text(doc:Document)->str {
 }
 
 pub fn Document.replace(mut doc:Document,old:str,value:str)->u64 {
- if old == "" || old == value { return 0 }
- let count:u64 = 0
- let limit = doc.tree.nodes.len()
- for n in 0..limit {
-  if tag(n,doc.tree) == "w:t" {
-   let before = content(n,doc.tree)
-   if before.contains(old) {
-    replaceText(n,before.replace(old,value),mut doc.tree)
-    count += 1
-   }
-  }
- }
- count
+ replace_parts(mut doc,old,value,true)
 }
 
 pub fn Document.bytes(mut doc:Document)->Vec<u8> fails { Error } {
+ if doc.toc_cache.len() != 0 { render_toc_cache(mut doc) }
  let out = std.bytes.Bytes.new()
  emit(1,doc.tree,mut out)
  let ok = try { doc.archive.put("word/document.xml",out,.Deflated)?; true } catch { _ => false }

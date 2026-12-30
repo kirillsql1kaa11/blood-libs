@@ -1,0 +1,13 @@
+namespace releaseprobe
+
+pub fn main()->u8 {
+ provide { std.sys.SystemProcess } {
+  let s = updater.Source { owner:"kirillsql1kaa11",repo:"blood-libs",asset:"Demo.exe" }
+  let result = try updater.check(s,"0.0.0")
+  match result {
+   .Ok(.Some(c)) => if c.name == "Demo.exe" && c.tag.len > 0 && c.size > 0 && c.size <= updater.MAX_ASSET { 0 } else { 3 },
+   .Ok(.None) => 2,
+   _ => 1
+  }
+ }
+}

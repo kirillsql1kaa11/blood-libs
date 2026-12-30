@@ -1,0 +1,128 @@
+namespace updater
+
+const FIXTURE:str = r#"{"tag_name":"v1.4.0","draft":false,"prerelease":false,"name":"release","assets":[{"name":"App.exe","size":3,"state":"uploaded","browser_download_url":"https://github.com/acme/app/releases/download/v1.4.0/App.exe"}]}"#
+const ABC:str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+fn sample_source()->Source { Source { owner:"acme",repo:"app",asset:"App.exe" } }
+fn sample_pin()->Pin { Pin { tag:"v1.4.0",name:"App.exe",sha256:ABC } }
+fn sample()->Candidate fails { Error } {
+ match select_release(sample_source(),"1.3.9",FIXTURE)? { .Some(c) => c, .None => fail Error.Rejected }
+}
+
+test "release selection validates source and stable SemVer, not string order" {
+ assert metadata_url(sample_source())? == "https://api.github.com/repos/acme/app/releases/latest"
+ assert select_release(sample_source(),"1.3.12",FIXTURE)? is .Some
+ assert select_release(sample_source(),"1.4.0+build.9",FIXTURE)? is .None
+ assert select_release(sample_source(),"1.10.0",FIXTURE)? is .None
+ assert select_release(sample_source(),"1.3.0",FIXTURE.replace("\"draft\":false","\"draft\":true"))? is .None
+ assert select_release(sample_source(),"1.3.0",FIXTURE.replace("\"prerelease\":false","\"prerelease\":true"))? is .None
+ assert (try select_release(sample_source(),"01.0.2",FIXTURE)).is_err()
+ assert (try metadata_url(Source {owner:"a/b",repo:"r",asset:"A.exe"})).is_err()
+}
+
+test "release rejects malformed or duplicate assets and foreign URLs" {
+ assert (try select_release(sample_source(),"1.0.0",FIXTURE.replace("App.exe","App.zip"))).is_err()
+ assert (try select_release(sample_source(),"1.0.0",FIXTURE.replace("https://github.com/","https://evil.invalid/"))).is_err()
+ assert (try select_release(sample_source(),"1.0.0",FIXTURE.replace("\"size\":3","\"size\":67108865"))).is_err()
+ assert (try select_release(sample_source(),"1.0.0",FIXTURE.replace("\"size\":3","\"size\":0"))).is_err()
+ assert (try select_release(sample_source(),"1.0.0",FIXTURE.replace("uploaded","new"))).is_err()
+ let dupe = FIXTURE.replace("}]}","},{\"name\":\"App.exe\",\"size\":3,\"state\":\"uploaded\",\"browser_download_url\":\"https://github.com/acme/app/releases/download/v1.4.0/App.exe\"}]}")
+ assert (try select_release(sample_source(),"1.0.0",dupe)).is_err()
+}
+
+test "transport accepts only GitHub asset CDN host and frames binary safely" {
+ assert allowed_cdn("https://release-assets.githubusercontent.com/bucket/a?se=2026&sig=123")
+ assert !allowed_cdn("https://release-assets.githubusercontent.com.evil.invalid/a")
+ assert !allowed_cdn("https://release-assets.githubusercontent.com@evil.invalid/a")
+ assert !allowed_cdn("http://objects.githubusercontent.com/a")
+ assert !allowed_cdn("https://objects.githubusercontent.com/a\rb")
+ let result = reply([0u8,255,10,50,48,48,10],2)?
+ assert result.status == "200" && result.location == "" && result.body.len() == 2 && result.body[1] == 255
+ assert (try reply([1u8,2],2)).is_err()
+}
+
+test "asset verification binds release name tag digest and byte size" {
+ provide { Digest } {
+  let c = sample()?
+  verify(c,sample_pin(),"abc")?
+  assert (try verify(c,sample_pin(),"abd")).is_err()
+  assert (try verify(c,sample_pin(),"abc0")).is_err()
+  assert (try verify(c,Pin {tag:"v1.3.9",name:"App.exe",sha256:ABC},"abc")).is_err()
+  assert (try verify(c,Pin {tag:"v1.4.0",name:"Other.exe",sha256:ABC},"abc")).is_err()
+ }
+}
+
+test "opt-in stage and apply retain verified backup and rollback without launching anything" {
+ provide { std.sys.SystemFs, std.os.Libc, Digest } {
+  let dir = std.os.temp_dir("/tmp","blood_update_fixture")?
+  defer { let _ = (try std.os.remove_all(dir)).ok() }
+  let target = std.path.join_in(std.path.host_flavor(),dir,"App.exe")
+  std.sys.Fs.write(target,std.bytes.of_str("old"))?
+  let pin = sample_pin()
+  let c = sample()?
+  stage(target,c,pin,std.bytes.of_str("abc"))?
+  assert std.sys.Fs.read_text(target)? == "old"
+  assert (try apply(target,"1.5.0",pin)).is_err()
+  std.sys.Fs.write("${target}.blood-next",std.bytes.of_str("bad"))?
+  assert (try apply(target,"1.3.0",pin)).is_err()
+  assert std.sys.Fs.read_text(target)? == "old"
+  assert (try stage(target,c,pin,std.bytes.of_str("abc"))).is_err()
+  clear_staged(target,checksum("bad")?)?
+  stage(target,c,pin,std.bytes.of_str("abc"))?
+  let prior = apply(target,"1.3.0",pin)?
+  assert prior == checksum("old")?
+  assert std.sys.Fs.read_text(target)? == "abc"
+  assert std.sys.Fs.read_text("${target}.blood-prev")? == "old"
+  assert (try rollback(target,prior,ABC)).is_err()
+  rollback(target,ABC,prior)?
+  assert std.sys.Fs.read_text(target)? == "old"
+  clear_staged(target,ABC)?
+  clear_backup(target,prior)?
+  assert !std.sys.Fs.exists("${target}.blood-next")? && !std.sys.Fs.exists("${target}.blood-prev")?
+ }
+}
+
+test "recovery rejects a conflicting backup and resumes after an interruption on either side of the swap" {
+ provide { std.sys.SystemFs, std.os.Libc, Digest } {
+  let dir = std.os.temp_dir("/tmp","blood_update_recover")?
+  defer { let _ = (try std.os.remove_all(dir)).ok() }
+  let target = std.path.join_in(std.path.host_flavor(),dir,"App.exe")
+  let backup = "${target}.blood-prev"
+  let pin = sample_pin()
+  let c = sample()?
+  std.sys.Fs.write(target,std.bytes.of_str("old"))?
+  let pinned_old = installed_checksum(target)?
+  stage(target,c,pin,std.bytes.of_str("abc"))?
+  std.sys.Fs.write(backup,std.bytes.of_str("unrelated"))?
+  assert (try apply(target,"1.0.0",pin)).is_err()
+  assert std.sys.Fs.read_text(target)? == "old"
+  assert std.sys.Fs.read_text(backup)? == "unrelated"
+  std.sys.Fs.write(backup,std.bytes.of_str("old"))?
+  let _ = apply(target,"1.0.0",pin)?
+  assert installed_checksum(target)? == ABC
+  rollback(target,ABC,pinned_old)?
+  assert installed_checksum(target)? == pinned_old
+ }
+}
+
+test "linked targets and stage files never redirect writes on POSIX" {
+ if std.os.target() is .Windows || std.os.target() is .Wasm { return }
+ provide { std.sys.SystemFs, std.os.Libc, Digest } {
+  let dir = std.os.temp_dir("/tmp","blood_update_link")?
+  defer { let _ = (try std.os.remove_all(dir)).ok() }
+  let target = std.path.join_in(std.path.host_flavor(),dir,"App.exe")
+  let other = std.path.join_in(std.path.host_flavor(),dir,"Leave.bin")
+  let next = "${target}.blood-next"
+  std.sys.Fs.write(other,std.bytes.of_str("protected"))?
+  std.sys.Fs.symlink(other,target)?
+  assert (try installed_checksum(target)).is_err()
+  assert (try stage(target,sample()?,sample_pin(),std.bytes.of_str("abc"))).is_err()
+  assert !std.sys.Fs.exists(next)?
+  std.sys.Fs.remove(target)?
+  std.sys.Fs.write(target,std.bytes.of_str("old"))?
+  std.sys.Fs.symlink(other,next)?
+  assert (try stage(target,sample()?,sample_pin(),std.bytes.of_str("abc"))).is_err()
+  assert (try clear_staged(target,checksum("protected")?)).is_err()
+  assert std.sys.Fs.read_text(other)? == "protected"
+ }
+}

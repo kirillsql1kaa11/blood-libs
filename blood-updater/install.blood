@@ -1,0 +1,91 @@
+namespace updater
+
+fn checked_target(target:str)->bool {
+ if !std.path.is_abs_in(std.path.host_flavor(),target) || target.contains("\0") { return false }
+ let leaf = std.path.file_name_in(std.path.host_flavor(),target) ?? return false
+ let folded = std.text.lower(leaf)
+ safe_name(leaf) && !folded.ends_with(".blood-next") && !folded.ends_with(".blood-prev")
+}
+
+fn file(path:str)->Vec<u8> needs { std.sys.Fs } fails { Error } {
+ let b = std.sys.Fs.read_regular_bounded_nofollow(path,MAX_ASSET) ?? fail Error.Storage
+ b.into_vec()
+}
+
+fn exists(path:str)->bool needs { std.sys.Fs } fails { Error } {
+ std.sys.Fs.exists(path) ?? fail Error.Storage
+}
+
+pub fn installed_checksum(target:str)->str needs { std.sys.Fs, Digest } fails { Error } {
+ if !checked_target(target) { fail Error.InvalidArgument }
+ checksum(file(target)?)?
+}
+
+pub fn stage(target:str,c:Candidate,pin:Pin,move bytes:Vec<u8>) needs { std.sys.Fs, Digest } fails { Error } {
+ if !checked_target(target) { fail Error.InvalidArgument }
+ let stat = std.sys.Fs.stat(target) ?? fail Error.Storage
+ if !(stat.kind is .File) || stat.len == 0 || stat.len > MAX_ASSET { fail Error.InvalidArgument }
+ verify(c,pin,bytes)?
+ let next = "${target}.blood-next"
+ if exists(next)? {
+  let prev = file(next)?
+  verify(c,pin,prev)?
+  return
+ }
+ std.sys.Fs.write(next,bytes) ?? fail Error.Storage
+}
+
+pub fn prepare(s:Source,current:str,pin:Pin,target:str)->bool needs { std.sys.Process, std.sys.Fs, Digest } fails { Error } {
+ if !checked_target(target) || !valid_pin(pin) || pin.name != s.asset { fail Error.InvalidArgument }
+ match check(s,current)? {
+  .None => false,
+  .Some(c) => {
+   let data = download(c,pin)?
+   stage(target,c,pin,move data)?
+   true
+  }
+ }
+}
+
+pub fn apply(target:str,current:str,pin:Pin)->str needs { std.sys.Fs, Digest } fails { Error } {
+ if !checked_target(target) || !valid_pin(pin) { fail Error.InvalidArgument }
+ let next_ver = version(pin.tag)?
+ if next_ver.is_prerelease() || !(next_ver.cmp_precedence(version(current)?) is .Greater) { fail Error.Rejected }
+ let staged = file("${target}.blood-next")?
+ if checksum(staged)? != pin.sha256 { fail Error.Integrity }
+ let original = file(target)?
+ let original_sha = checksum(original)?
+ if original_sha == pin.sha256 { fail Error.Conflict }
+ let backup = "${target}.blood-prev"
+ if exists(backup)? {
+  if checksum(file(backup)?)? != original_sha { fail Error.Conflict }
+ } else {
+  let _ = std.sys.Fs.copy_file_with(target,backup,std.sys.CopyOptions { overwrite:.FailIfExists }) ?? fail Error.Storage
+ }
+ if checksum(file(backup)?)? != original_sha { fail Error.Integrity }
+ std.sys.Fs.write(backup,original) ?? fail Error.Storage
+ std.sys.Fs.write(target,staged) ?? fail Error.Storage
+ original_sha
+}
+
+pub fn rollback(target:str,installed_sha:str,backup_sha:str) needs { std.sys.Fs, Digest } fails { Error } {
+ if !checked_target(target) { fail Error.InvalidArgument }
+ let now = file(target)?
+ let prior = file("${target}.blood-prev")?
+ if checksum(now)? != installed_sha || checksum(prior)? != backup_sha { fail Error.Integrity }
+ std.sys.Fs.write(target,prior) ?? fail Error.Storage
+}
+
+pub fn clear_staged(target:str,sha:str) needs { std.sys.Fs, Digest } fails { Error } {
+ if !checked_target(target) { fail Error.InvalidArgument }
+ let path = "${target}.blood-next"
+ if checksum(file(path)?)? != sha { fail Error.Integrity }
+ std.sys.Fs.remove(path) ?? fail Error.Storage
+}
+
+pub fn clear_backup(target:str,sha:str) needs { std.sys.Fs, Digest } fails { Error } {
+ if !checked_target(target) { fail Error.InvalidArgument }
+ let path = "${target}.blood-prev"
+ if checksum(file(path)?)? != sha { fail Error.Integrity }
+ std.sys.Fs.remove(path) ?? fail Error.Storage
+}

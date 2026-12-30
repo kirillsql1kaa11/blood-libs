@@ -1,0 +1,41 @@
+namespace xlsx
+
+fn encoded_unit(s:str,i:u64)->u32 {
+ if i>=s.len() || s.len()-i<7 || s.byte(i)!='_' || s.byte(i+1)!='x' || s.byte(i+6)!='_' { return 65536 }
+ let n:u32=0
+ for j in i+2..i+6 {
+  let b=std.text.ascii_upper(s.byte(j))
+  if b>='0' && b<='9' { n=n*16+(b-'0').to_u32() }
+  else if b>='A' && b<='F' { n=n*16+10+(b-'A').to_u32() }
+  else { return 65536 }
+ }
+ n
+}
+
+fn xl_text(s:str,encode:bool)->str {
+ if !s.contains("_x") && (!encode || !s.contains("\r")) { return s.clone() }
+ let out=""
+ let i:u64=0
+ let start:u64=0
+ while i<s.len() {
+  let n=encoded_unit(s,i)
+  if n!=65536 || (encode && s.byte(i)==13) {
+   out.push(std.text.from_utf8_slice(s[start..i]) ?? "")
+   if encode {
+    out.push(if n==65536 { "_x000D_" } else { "_x005F_" })
+    i+=1
+   } else {
+    i+=7
+    if n>=55296 && n<=56319 {
+     let low=encoded_unit(s,i)
+     if low>=56320 && low<=57343 { out.push_scalar(65536+(n-55296)*1024+low-56320); i+=7 }
+     else { out.push_scalar(65533) }
+    } else if n>=56320 && n<=57343 { out.push_scalar(65533) }
+    else { out.push_scalar(n) }
+   }
+   start=i
+  } else { i+=1 }
+ }
+ out.push(std.text.from_utf8_slice(s[start..s.len()]) ?? "")
+ out
+}

@@ -1,0 +1,109 @@
+namespace docx.checks
+
+fn xmlpart(a:zip.Archive,k:str)->str fails { zip.Error } {
+ let b = a.bytes(k,zip.Options.default())?
+ std.text.from_utf8_slice(b) ?? ""
+}
+test "real OOXML formatting, sections and fields" {
+ let d = docx.Document.new()?
+ let runs:[docx.Run;2] = [docx.Run { text:"Hi {{Na",style:docx.RunStyle { bold:true,font:"Georgia",half_points:24,color:"204060" } },docx.Run { text:"me}}!",style:docx.RunStyle { italic:true,underline:true,strike:true } }]
+ d.rich_paragraph(runs)?
+ assert d.find_text("{{Name}}") == 1
+ assert (d.fill_template([docx.TemplateValue { key:"Name",value:"Ира & Я" }]) ?? 99) == 1
+ assert d.text() == "Hi Ира & Я!\n"
+ d.list(.Numbered,["one","two"])?; d.list(.Bullets,["three"])?
+ d.table(2,2,["lead","b","c","d"],[docx.CellMerge { row:0,column:0,rows:2,columns:2 }])?
+ d.page_layout(docx.PageLayout { landscape:true,left:864 })?
+ d.heading("Heading",1)?; d.table_of_contents(3)?
+ d.hyperlink("Example","https://example.com/a?k=1&b=2")?
+ d.header("Header")?; d.footer("Page ",true)?; d.watermark("Sample & test")?
+ let b = d.bytes()?
+ let a = zip.Archive.from_bytes(b)?
+ let body = xmlpart(a,"word/document.xml")?
+ assert body.contains("w:gridSpan") && body.contains("w:vMerge") && body.contains("w:orient=\"landscape\"")
+ assert body.contains("w:strike") && body.contains("w:sz w:val=\"24\"") && body.contains("Hi Ира &amp; Я")
+ assert body.contains(" TOC ") && body.contains("w:numId") && body.contains("w:hyperlink")
+ assert xmlpart(a,"word/header1.xml")?.contains("Sample &amp; test") && xmlpart(a,"word/footer1.xml")?.contains(" PAGE ")
+ assert xmlpart(a,"word/numbering1.xml")?.contains("bullet") && xmlpart(a,"word/settings1.xml")?.contains("w:updateFields")
+ assert xmlpart(a,"word/_rels/document.xml.rels")?.contains("a?k=1&amp;b=2")
+ let reopened = docx.Document.open(b)?
+ assert reopened.text().contains("Hi Ира & Я!")
+}
+
+const PIXEL:[u8;72] = [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,2,0,0,0,123,64,232,221,0,0,0,15,73,68,65,84,120,156,99,84,214,104,98,96,96,0,0,3,176,0,207,100,105,27,28,0,0,0,0,73,69,78,68,174,66,96,130]
+test "replace never crosses a field, line break, cell or paragraph; unchanged run suffix survives" {
+ let d = docx.Document.new()?
+ d.rich_paragraph([docx.Run { text:"ab ab" },docx.Run { text:"c ",style:docx.RunStyle { bold:true } },docx.Run { text:"abc!",style:docx.RunStyle { italic:true } }])?
+ assert d.find_text("abc") == 2
+ assert d.replace_text("abc","X") == 2 && d.text() == "ab X X!\n"
+ d.paragraph("A"); d.paragraph("B"); assert d.find_text("AB") == 0
+ let a = zip.Archive.from_bytes(d.bytes()?)?
+ assert xmlpart(a,"word/document.xml")?.contains("w:i") && xmlpart(a,"word/document.xml")?.contains("X!")
+}
+test "real PNG relationships roundtrip and merging documents remaps colliding IDs" {
+ let a = docx.Document.new()?; let b = docx.Document.new()?
+ a.header("First H")?; b.header("Second H")?; a.footer("First F",true)?; b.footer("Second F",true)?
+ a.image(.Png,PIXEL,40,20,"a & b")?; b.image(.Png,PIXEL,20,10,"second")?
+ a.list(.Numbered,["left","left2"])?; b.list(.Bullets,["right","right2"])?
+ a.hyperlink("A","https://example.com/left")?; b.hyperlink("B","https://example.com/right")?
+ let result = a.merged(b)?
+ let bytes = result.bytes()?; let opened = docx.Document.open(bytes)?
+ assert opened.text().contains("left") && opened.text().contains("right") && opened.text().contains("B")
+ let media = opened.images()?; assert media.len() == 2
+ assert std.bytes.eq(media[0].bytes,PIXEL) && std.bytes.eq(media[1].bytes,PIXEL) && media[0].path != media[1].path
+ let z = zip.Archive.from_bytes(bytes)?
+ let main = xmlpart(z,"word/document.xml")?; let rel = xmlpart(z,"word/_rels/document.xml.rels")?
+ assert std.text.count(main,"<wp:docPr ") == 2 && std.text.count(main,"<w:sectPr>") == 2
+ assert rel.contains("left") && rel.contains("right") && rel.contains("image1.png") && rel.contains("image2.png")
+ assert xmlpart(z,"word/header1.xml")?.contains("First H") && xmlpart(z,"word/header2.xml")?.contains("Second H")
+ let numbers = xmlpart(z,"word/numbering1.xml")?; assert std.text.count(numbers,"<w:num ") == 2
+ assert a.images()?.len() == 1 && !a.text().contains("right")
+}
+test "Markdown materializes native document paragraphs runs numbering and links" {
+ let d = docx.Document.from_markdown("# Title\n\n**Bold** and *italic* [safe](https://example.com)\n\n3. Three\n4. Four\n\n> Quoted\n\n```\ncode\n```\n\n![Caption](no-network.png)\n")?
+ let b = d.bytes()?; let a = zip.Archive.from_bytes(b)?
+ let body = xmlpart(a,"word/document.xml")?
+ assert body.contains("w:outlineLvl") && body.contains("w:b") && body.contains("w:i") && body.contains("w:hyperlink")
+ assert body.contains("w:numPr") && body.contains("Consolas") && d.text().contains("Caption")
+ assert xmlpart(a,"word/numbering1.xml")?.contains("w:start w:val=\"3\"")
+ assert d.images()?.len() == 0
+}
+test "invalid arguments are rejected without adding content" {
+ let d = docx.Document.new()?; d.paragraph("original")
+ let t = try { d.table(1,2,["a","b"],[docx.CellMerge { row:0,column:0,columns:3 }])?; false } catch { _ => true }
+ let h = try { d.hyperlink("link","file:///secrets")?; false } catch { _ => true }
+ let im = try { d.image(.Png,"bad",1,1,"bad")?; false } catch { _ => true }
+ let fmt = try { d.rich_paragraph([docx.Run { text:"x",style:docx.RunStyle { color:"hello!" } }])?; false } catch { _ => true }
+ assert t && h && im && fmt && d.text() == "original\n"
+}
+test "unsupported relationships refuse a merge and leave the first document readable" {
+ let d = docx.Document.new()?; d.paragraph("Original")
+ let other = docx.Document.new()?; other.paragraph("Imported")
+ let archive = zip.Archive.from_bytes(other.bytes()?)?
+ archive.put("word/_rels/document.xml.rels",r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="bad" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" TargetMode="External" Target="https://example.com/image.png"/></Relationships>"#,.Deflated)?
+ let odd = docx.Document.open(archive.to_bytes())?
+ let refused = try { let ignored = d.merged(odd)?; false } catch { _ => true }
+ assert refused && d.text() == "Original\n" && d.images()?.len() == 0
+}
+test "template input values are literal and unresolved keys remain" {
+ let d = docx.Document.new()?; d.paragraph("{{Name}} {{Date}} {{Other}}")
+ assert d.fill_template([docx.TemplateValue { key:"Name",value:"{{Date}}" },docx.TemplateValue { key:"Date",value:"2026-12-30" }])? == 2
+ assert d.text() == "{{Date}} 2026-12-30 {{Other}}\n"
+}
+test "edit existing table, retain rich contents and permit disjoint merges" {
+ let d = docx.Document.new()?; d.table(3,3,["a","b","c","d","e","f","g","h","i"],[])?
+ let e = docx.Document.open(d.bytes()?)?
+ e.merge_cells(0,docx.CellMerge { row:0,column:0,columns:2,rows:2 })?
+ e.merge_cells(0,docx.CellMerge { row:2,column:0,columns:3 })?
+ let rejected = try { e.merge_cells(0,docx.CellMerge { row:1,column:1,columns:2 })?; false } catch { _ => true }
+ assert rejected
+ let a = zip.Archive.from_bytes(e.bytes()?)?; let xml = xmlpart(a,"word/document.xml")?
+ assert std.text.count(xml,"<w:tc>") == 5 && std.text.count(xml,"<w:vMerge ") == 2 && std.text.count(xml,"<w:gridSpan ") == 3
+ assert e.text().contains("a\nb\nd\ne\n") && e.text().contains("g\nh\ni\n")
+}
+test "TOC includes an offline title cache even for headings appended later" {
+ let d = docx.Document.new()?; d.table_of_contents(2)?
+ d.heading("First",1)?; d.heading("Second",2)?; d.heading("Deep",3)?
+ let a = zip.Archive.from_bytes(d.bytes()?)?; let body = xmlpart(a,"word/document.xml")?
+ assert std.text.count(body,">First</w:t>") == 2 && std.text.count(body,">Second</w:t>") == 2 && std.text.count(body,">Deep</w:t>") == 1
+}

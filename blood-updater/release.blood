@@ -1,0 +1,78 @@
+namespace updater
+
+pub const MAX_ASSET:u64 = 67108864
+pub const MAX_METADATA:u64 = 1048576
+
+pub enum Error { InvalidArgument, InvalidVersion, InvalidMetadata, NoAsset, Rejected, Transport, Platform, Integrity, Conflict, Storage }
+
+pub struct Source {
+ pub owner:str
+ pub repo:str
+ pub asset:str
+}
+
+pub struct Pin {
+ pub tag:str
+ pub name:str
+ pub sha256:str
+}
+
+pub struct Candidate {
+ pub tag:str
+ pub name:str
+ pub size:u64
+ priv download:str
+}
+
+@derive(std.Json)
+struct WireAsset { name:str, size:u64, browser_download_url:str, state:str }
+@derive(std.Json)
+struct WireRelease { tag_name:str, draft:bool, prerelease:bool, assets:Vec<WireAsset> }
+
+fn alnum(b:u8)->bool {
+ (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+fn safe_name(value:str)->bool {
+ if value.len == 0 || value.len > 128 || !alnum(value.byte(0)) || value.ends_with(".") { return false }
+ for i in 0..value.len { let b = value.byte(i); if !alnum(b) && b != '.' && b != '_' && b != '-' { return false } }
+ !value.contains("..")
+}
+
+fn safe_source(s:Source)->bool {
+ safe_name(s.owner) && safe_name(s.repo) && safe_name(s.asset) && !s.owner.contains(".") && !s.owner.contains("_")
+}
+
+fn version(tag:str)->semver.Version fails { Error } {
+ if tag.len == 0 || tag.len > 128 { fail Error.InvalidVersion }
+ let offset:u64 = if tag.starts_with("v") {1} else {0}
+ semver.Version.parse_bytes(std.bytes.of_str(tag)[offset..tag.len]) ?? fail Error.InvalidVersion
+}
+
+pub fn metadata_url(s:Source)->str fails { Error } {
+ if !safe_source(s) { fail Error.InvalidArgument }
+ "https://api.github.com/repos/${s.owner}/${s.repo}/releases/latest"
+}
+
+pub fn select_release(s:Source, current:str, metadata:[u8])->Option<Candidate> fails { Error } {
+ if !safe_source(s) || metadata.len == 0 || metadata.len > MAX_METADATA { fail Error.InvalidArgument }
+ let installed = version(current)?
+ let release = std.json.decode_bytes<WireRelease>(metadata) ?? fail Error.InvalidMetadata
+ if release.draft || release.prerelease { return .None }
+ let next = version(release.tag_name)?
+ if next.is_prerelease() || !(next.cmp_precedence(installed) is .Greater) { return .None }
+ let url = "https://github.com/${s.owner}/${s.repo}/releases/download/${release.tag_name}/${s.asset}"
+ let found:Option<Candidate> = .None
+ for item in release.assets {
+  if item.name == s.asset {
+   if found is .Some || item.state != "uploaded" || item.size == 0 || item.size > MAX_ASSET || item.browser_download_url != url { fail Error.Rejected }
+   found = .Some(Candidate { tag:release.tag_name.clone(), name:s.asset.clone(), size:item.size, download:url.clone() })
+  }
+ }
+ if found is .None { fail Error.NoAsset }
+ found
+}
+
+fn valid_pin(pin:Pin)->bool {
+ safe_name(pin.name) && pin.sha256.len == 64 && std.enc.is_lower_hex(pin.sha256)
+}

@@ -40,6 +40,12 @@ jobs:
       - name: Verify DOCX, no-overwrite and notification validation without a desktop
         run: ./test.ps1
 
+      - name: Verify the independent native packages
+        run: python scripts/ci/test-libraries.py
+
+      - name: Link and execute Windows clipboard probe without clipboard access
+        run: python blood-clipboard/qa/check_windows.py
+
       - name: Exercise installer against real Blood package manager
         env:
           BLOOD_LIBS_INTEGRATION: '1'
@@ -93,6 +99,10 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends clang-19 lld-19
           fi
+          if ! pkg-config --exists openssl; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libssl-dev
+          fi
           clang_bin="$(dirname "$(readlink -f "$(command -v clang-19)")")"
           echo "$tools" >> "$GITHUB_PATH"
           echo "$clang_bin" >> "$GITHUB_PATH"
@@ -106,6 +116,15 @@ jobs:
           blood pkg fetch
           git diff --exit-code -- package.lock
           blood pkg fetch --frozen
+
+      - name: Verify the independent native packages
+        run: python3 scripts/ci/test-libraries.py
+
+      - name: Query public GitHub release metadata without downloading
+        run: python3 blood-updater/smoke/github_release.py
+
+      - name: Exercise clipboard FFI against the native host fixture
+        run: python3 blood-clipboard/qa/run_fixture.py
 
       - name: Test native forms, visual effects and navigation
         run: blood test --frozen -k 'bui.' --engine native

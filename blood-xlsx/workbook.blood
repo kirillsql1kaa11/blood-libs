@@ -1,0 +1,283 @@
+namespace xlsx
+
+@derive(Eq,Show,Copy)
+pub enum Error { Archive, InvalidXml, InvalidWorkbook, InvalidSheet, InvalidCell, InvalidValue, Unsupported, Limit }
+
+@derive(Eq,Show)
+pub enum Cell { Empty, Text { value:str }, Number { value:str }, Boolean { value:bool }, Formula { expression:str }, ErrorValue { value:str }, DateIso { value:str } }
+
+struct Sheet { name:str, path:str, id:u64, tree:Tree, data:u64, dirty:bool=false, complex:bool=false }
+pub struct Workbook {
+ priv archive:zip.Archive
+ priv book:Tree
+ priv rels:Tree
+ priv types:Tree
+ priv sheets:Vec<Sheet>=[]
+ priv shared:Vec<str>=[]
+ priv metadata_dirty:bool=false
+ priv book_dirty:bool=false
+ priv chain_rel:u64=0
+ priv chain_type:u64=0
+ priv chain_path:str=""
+}
+
+const NS:str="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+const REL_NS:str="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+const OPC_REL:str="http://schemas.openxmlformats.org/package/2006/relationships"
+const CT_NS:str="http://schemas.openxmlformats.org/package/2006/content-types"
+const SHEET_REL:str="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+const STRING_REL:str="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings"
+const MAIN_CT:str="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+const SHEET_CT:str="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+const BOOK_BASE:str=r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets/><calcPr calcId="0" fullCalcOnLoad="1"/></workbook>"#
+const REL_BASE:str=r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#
+const CT_BASE:str=r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>"#
+const TOP_BASE:str=r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#
+const SHEET_BASE:str=r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>"#
+
+fn root(t:Tree,name:str,ns:str)->u64 fails { Error } {
+ let id=child(1,name,t)
+ if id==0 || attr(id,"xmlns",t)!=ns { fail Error.Unsupported }
+ id
+}
+
+fn valid_chars(s:str,max:u64)->bool {
+ let units:u64=0
+ for c:u32 in s.chars() {
+  if c==65534 || c==65535 || (c<32 && c!=9 && c!=10 && c!=13) { return false }
+  units+=if c>65535 { 2u64 } else { 1u64 }
+  if units>max { return false }
+ }
+ true
+}
+
+fn good_name(s:str)->bool {
+ if s=="" || !valid_chars(s,31) || s.starts_with("'") || s.ends_with("'") || std.text.lower(s)=="history" { return false }
+ for b in [":","\\","/","?","*","[","]","\r","\n","\t"] { if s.contains(b) { return false } }
+ true
+}
+
+fn part_path(target:str)->str fails { Error } {
+ if target=="" || target.contains("\\") || target.contains(":") || target.contains("?") || target.contains("#") || target.contains("%") { fail Error.Unsupported }
+ let p=if target.starts_with("/") { std.text.from_utf8_slice(target[1..target.len()]) ?? "" } else { "xl/$target" }
+ if !p.starts_with("xl/") || p.contains("//") || p.contains("/../") || p.contains("/./") || p.ends_with("/..") || p.ends_with("/.") || p.ends_with("/") { fail Error.Unsupported }
+ p
+}
+
+fn relation(id:str,rels:Tree)->u64 {
+ let n=rels.nodes[child(1,"Relationships",rels)].first
+ while n!=0 {
+  if rels.nodes[n].name=="Relationship" && attr(n,"Id",rels)==id { return n }
+  n=rels.nodes[n].next
+ }
+ 0
+}
+
+fn ct_override(path:str,types:Tree)->str {
+ let n=types.nodes[child(1,"Types",types)].first
+ while n!=0 {
+  if types.nodes[n].name=="Override" && attr(n,"PartName",types)==path { return attr(n,"ContentType",types) }
+  n=types.nodes[n].next
+ }
+ ""
+}
+
+fn rich_text(id:u64,t:Tree)->str {
+ let s=""
+ let n=t.nodes[id].first
+ while n!=0 {
+  if t.nodes[n].name=="t" { s.push(xl_text(content(n,t),false)) }
+  if t.nodes[n].name=="r" { s.push(xl_text(content(child(n,"t",t),t),false)) }
+  n=t.nodes[n].next
+ }
+ s
+}
+
+fn parse_sheet(name:str,path:str,id:u64,move t:Tree)->Sheet fails { Error } {
+ let ws=root(t,"worksheet",NS)?
+ if child(ws,"sheetProtection",t)!=0 { fail Error.Unsupported }
+ let data=child(ws,"sheetData",t)
+ if data==0 { fail Error.InvalidWorkbook }
+ let complex=false
+ let prev_row:u64=0
+ let row=t.nodes[data].first
+ while row!=0 {
+  if t.nodes[row].name=="row" {
+   let num=std.num.parse_u64(attr(row,"r",t)) ?? 0
+   if num<=prev_row || num>1048576 { fail Error.Unsupported }
+   prev_row=num
+   let c=t.nodes[row].first
+   let prev_col:u64=0
+   while c!=0 {
+    if t.nodes[c].name=="c" {
+     let (rn,col)=coords(attr(c,"r",t))?
+     if rn!=num || col<=prev_col { fail Error.InvalidWorkbook }
+     prev_col=col
+     let f=child(c,"f",t)
+     if f!=0 && attr(f,"t",t)!="" && attr(f,"t",t)!="normal" { complex=true }
+    }
+    c=t.nodes[c].next
+   }
+  }
+  row=t.nodes[row].next
+ }
+ Sheet { name:name.clone(),path:path.clone(),id,tree:move t,data,complex }
+}
+
+pub fn Workbook.new(first_sheet:str)->Workbook fails { Error } {
+ let a=zip.Archive.new()
+ let ok=try { a.put("_rels/.rels",TOP_BASE,.Deflated)?; true } catch { _=>false }
+ if !ok { fail Error.Archive }
+ let w=Workbook { archive:move a,book:literal(BOOK_BASE)?,rels:literal(REL_BASE)?,types:literal(CT_BASE)? }
+ let idx=w.add_sheet(first_sheet)?
+ w
+}
+
+pub fn Workbook.open(bytes:[u8])->Workbook fails { Error } {
+ let policy=zip.Options { max_entries:4096, max_archive_bytes:67108864, max_inflated_bytes:67108864, max_entry_bytes:16777216, max_inflate_bytes:16777216 }
+ let a=zip.Archive.from_bytes_with(bytes,policy) ?? fail Error.Archive
+ for entry in a.entries() {
+  if std.text.ascii_lower_str(entry.path).starts_with("_xmlsignatures/") { fail Error.Unsupported }
+ }
+ let top=read_xml(a,"_rels/.rels")?
+ let top_id=root(top,"Relationships",OPC_REL)?
+ let found=false
+ let n=top.nodes[top_id].first
+ while n!=0 {
+  if top.nodes[n].name=="Relationship" && attr(n,"Type",top)=="$REL_NS/officeDocument" {
+   let target=attr(n,"Target",top)
+   if found || (target!="xl/workbook.xml" && target!="/xl/workbook.xml") || attr(n,"TargetMode",top)=="External" { fail Error.Unsupported }
+   found=true
+  }
+  n=top.nodes[n].next
+ }
+ if !found { fail Error.InvalidWorkbook }
+ let types=read_xml(a,"[Content_Types].xml")?
+ let ct=root(types,"Types",CT_NS)?
+ if ct_override("/xl/workbook.xml",types)!=MAIN_CT { fail Error.Unsupported }
+ let book=read_xml(a,"xl/workbook.xml")?
+ let rels=read_xml(a,"xl/_rels/workbook.xml.rels")?
+ let wb=root(book,"workbook",NS)?
+ let rr=root(rels,"Relationships",OPC_REL)?
+ let protection=child(wb,"workbookProtection",book)
+ if protection!=0 && book.nodes[protection].attrs.len()!=0 { fail Error.Unsupported }
+ let sheets=child(wb,"sheets",book)
+ if sheets==0 { fail Error.InvalidWorkbook }
+ let w=Workbook { book:move book,rels:move rels,types:move types,archive:move a }
+ let seen_shared=false
+ let nodes=w.book.nodes.len()+w.types.nodes.len()+w.rels.nodes.len()
+ n=w.rels.nodes[rr].first
+ while n!=0 {
+  let kind=attr(n,"Type",w.rels)
+  if kind=="$REL_NS/calcChain" {
+   if w.chain_rel!=0 || attr(n,"TargetMode",w.rels)=="External" { fail Error.Unsupported }
+   let path=part_path(attr(n,"Target",w.rels))?
+   if path!="xl/calcChain.xml" { fail Error.Unsupported }
+   let typ=w.types.nodes[ct].first
+   while typ!=0 {
+    if w.types.nodes[typ].name=="Override" && attr(typ,"PartName",w.types)=="/$path" { break }
+    typ=w.types.nodes[typ].next
+   }
+   if typ==0 || attr(typ,"ContentType",w.types)!="application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml" { fail Error.InvalidWorkbook }
+   w.chain_rel=n
+   w.chain_type=typ
+   w.chain_path=path
+  }
+  if kind==STRING_REL {
+   if seen_shared || attr(n,"TargetMode",w.rels)=="External" { fail Error.Unsupported }
+   seen_shared=true
+   let sst=read_xml(w.archive,part_path(attr(n,"Target",w.rels))?)?
+   let s=root(sst,"sst",NS)?
+   nodes+=sst.nodes.len()
+   let i=sst.nodes[s].first
+   while i!=0 {
+    if sst.nodes[i].name=="si" { w.shared.push(rich_text(i,sst)) }
+    i=sst.nodes[i].next
+   }
+  }
+  n=w.rels.nodes[n].next
+ }
+ n=w.book.nodes[sheets].first
+ while n!=0 {
+  if w.book.nodes[n].name=="sheet" {
+   if w.sheets.len()>=256 { fail Error.Limit }
+   let name=xl_text(attr(n,"name",w.book),false)
+   let sid=std.num.parse_u64(attr(n,"sheetId",w.book)) ?? 0
+   let rid=attr(n,"r:id",w.book)
+   let q=relation(rid,w.rels)
+   if !good_name(name) || sid==0 || sid>4294967295 || rid=="" || q==0 { fail Error.InvalidWorkbook }
+   if attr(q,"Type",w.rels)!=SHEET_REL || attr(q,"TargetMode",w.rels)=="External" { fail Error.Unsupported }
+   let path=part_path(attr(q,"Target",w.rels))?
+   if ct_override("/$path",w.types)!=SHEET_CT { fail Error.Unsupported }
+   for old in w.sheets { if old.id==sid || old.path==path || std.text.lower(old.name)==std.text.lower(name) { fail Error.InvalidWorkbook } }
+   let t=read_xml(w.archive,path)?
+   nodes+=t.nodes.len()
+   if nodes>500000 { fail Error.Limit }
+   w.sheets.push(parse_sheet(name,path,sid,move t)?)
+  }
+  n=w.book.nodes[n].next
+ }
+ if w.sheets.len()==0 { fail Error.InvalidWorkbook }
+ w
+}
+
+pub fn Workbook.sheet_count(w:Workbook)->u64 { w.sheets.len() }
+pub fn Workbook.sheet_name(w:Workbook,i:u64)->str fails { Error } {
+ if i>=w.sheets.len() { fail Error.InvalidSheet }
+ w.sheets[i].name.clone()
+}
+pub fn Workbook.sheet_index(w:Workbook,name:str)->u64 fails { Error } {
+ for i in 0..w.sheets.len() { if std.text.lower(w.sheets[i].name)==std.text.lower(name) { return i } }
+ fail Error.InvalidSheet
+}
+
+pub fn Workbook.add_sheet(mut w:Workbook,name:str)->u64 fails { Error } {
+ if !good_name(name) { fail Error.InvalidSheet }
+ if w.sheets.len()>=256 { fail Error.Limit }
+ let id:u64=1
+ for sh in w.sheets {
+  if std.text.lower(sh.name)==std.text.lower(name) { fail Error.InvalidSheet }
+  if id<=sh.id { id=sh.id+1 }
+ }
+ if id>4294967295 { fail Error.Limit }
+ let seq=id
+ let path="xl/worksheets/sheet${seq}.xml"
+ while w.archive.find(path) is .Some(_) || ct_override("/$path",w.types)!="" { seq+=1; path="xl/worksheets/sheet${seq}.xml" }
+ let rid="rId$id"
+ let k=id
+ while relation(rid,w.rels)!=0 { k+=1; rid="rId$k" }
+ let sh=parse_sheet(name,path,id,literal(SHEET_BASE)?)?
+ sh.dirty=true
+ let wb=child(1,"workbook",w.book)
+ let n=element(child(wb,"sheets",w.book),"sheet",mut w.book)
+ set(n,"name",xl_text(name,true),mut w.book)
+ set(n,"sheetId","$id",mut w.book)
+ set(n,"r:id",rid,mut w.book)
+ if attr(wb,"xmlns:r",w.book)!=REL_NS { set(n,"xmlns:r",REL_NS,mut w.book) }
+ let rel=element(child(1,"Relationships",w.rels),"Relationship",mut w.rels)
+ set(rel,"Id",rid,mut w.rels)
+ set(rel,"Type",SHEET_REL,mut w.rels)
+ set(rel,"Target","worksheets/sheet${seq}.xml",mut w.rels)
+ let item=element(child(1,"Types",w.types),"Override",mut w.types)
+ set(item,"PartName","/$path",mut w.types)
+ set(item,"ContentType",SHEET_CT,mut w.types)
+ w.sheets.push(move sh)
+ w.metadata_dirty=true
+ w.book_dirty=true
+ w.sheets.len()-1
+}
+
+pub fn Workbook.bytes(mut w:Workbook)->Vec<u8> fails { Error } {
+ if w.metadata_dirty {
+  put_part(mut w.archive,"[Content_Types].xml",w.types)?
+  put_part(mut w.archive,"xl/_rels/workbook.xml.rels",w.rels)?
+ }
+ if w.book_dirty { put_part(mut w.archive,"xl/workbook.xml",w.book)? }
+ for i in 0..w.sheets.len() {
+  if w.sheets[i].dirty { put_part(mut w.archive,w.sheets[i].path,w.sheets[i].tree)? }
+ }
+ w.metadata_dirty=false
+ w.book_dirty=false
+ for i in 0..w.sheets.len() { w.sheets[i].dirty=false }
+ zip.Archive.to_bytes(w.archive)
+}

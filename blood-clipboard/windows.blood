@@ -1,0 +1,88 @@
+namespace clipboard
+
+pub extern service Win {
+ fn open(hwnd:u64)->i32 = "OpenClipboard"
+ fn close()->i32 = "CloseClipboard"
+ fn empty()->i32 = "EmptyClipboard"
+ fn get(format:u32)->u64 = "GetClipboardData"
+ fn set(format:u32,hmem:u64)->u64 = "SetClipboardData"
+ fn available(format:u32)->i32 = "IsClipboardFormatAvailable"
+ fn alloc(flags:u32,size:u64)->u64 = "GlobalAlloc"
+ fn free(hmem:u64)->u64 = "GlobalFree"
+ fn lock(hmem:u64)->u64 = "GlobalLock"
+ fn unlock(hmem:u64)->i32 = "GlobalUnlock"
+ fn size(hmem:u64)->u64 = "GlobalSize"
+ fn copy_out(@ptr mut dst:[u8],src:u64,bytes:u64)->u64 = "memcpy"
+ fn copy_in(dst:u64,@ptr src:[u8],bytes:u64)->u64 = "memmove"
+}
+
+@derive(Copy) pub enum Format { Text, Files, Image }
+
+fn number(f:Format)->u32 {
+ match f { .Text => 13, .Files => 15, .Image => 8 }
+}
+
+pub fn available(format:Format)->bool needs { Win } {
+ Win.available(number(format)) != 0
+}
+
+fn read_block(hwnd:u64,fmt:Format,limit:u64)->Vec<u8> needs { Win } fails { Error } {
+ if Win.open(hwnd) == 0 { fail Error.OpenFailed }
+ if !available(fmt) { let _ = Win.close(); fail Error.FormatMissing }
+ let handle = Win.get(number(fmt))
+ if handle == 0 { let _ = Win.close(); fail Error.GetFailed }
+ let size = Win.size(handle)
+ if size == 0 { let _ = Win.close(); fail Error.InvalidData }
+ if size > limit { let _ = Win.close(); fail Error.TooLarge }
+ let ptr = Win.lock(handle)
+ if ptr == 0 { let _ = Win.close(); fail Error.MemoryFailed }
+ let bytes = Vec.filled<u8>(size,0)
+ let _ = Win.copy_out(mut bytes,ptr,size)
+ let _ = Win.unlock(handle)
+ if Win.close() == 0 { fail Error.CloseFailed }
+ bytes
+}
+
+fn write_block(hwnd:u64,fmt:Format,bytes:[u8]) needs { Win } fails { Error } {
+ if hwnd == 0 { fail Error.InvalidWindow }
+ let handle = Win.alloc(66,bytes.len)
+ if handle == 0 { fail Error.MemoryFailed }
+ let ptr = Win.lock(handle)
+ if ptr == 0 { let _ = Win.free(handle); fail Error.MemoryFailed }
+ let _ = Win.copy_in(ptr,bytes,bytes.len)
+ let _ = Win.unlock(handle)
+ if Win.open(hwnd) == 0 { let _ = Win.free(handle); fail Error.OpenFailed }
+ if Win.empty() == 0 { let _ = Win.close(); let _ = Win.free(handle); fail Error.EmptyFailed }
+ if Win.set(number(fmt),handle) == 0 { let _ = Win.close(); let _ = Win.free(handle); fail Error.SetFailed }
+ if Win.close() == 0 { fail Error.CloseAfterWrite }
+}
+
+pub fn read_text(hwnd:u64)->str needs { Win } fails { Error } {
+ let b = read_block(hwnd,.Text,MAX_TEXT)?
+ decode_text(b.view_of())?
+}
+
+pub fn write_text(hwnd:u64,value:str) needs { Win } fails { Error } {
+ let b = encode_text(value)?
+ write_block(hwnd,.Text,b.view_of())?
+}
+
+pub fn read_files(hwnd:u64)->Vec<str> needs { Win } fails { Error } {
+ let b = read_block(hwnd,.Files,MAX_TEXT)?
+ decode_files(b.view_of())?
+}
+
+pub fn write_files(hwnd:u64,paths:[str]) needs { Win } fails { Error } {
+ let b = encode_files(paths)?
+ write_block(hwnd,.Files,b.view_of())?
+}
+
+pub fn read_image(hwnd:u64)->Image needs { Win } fails { Error } {
+ let b = read_block(hwnd,.Image,MAX_BLOCK)?
+ decode_image(b.view_of())?
+}
+
+pub fn write_image(hwnd:u64,img:Image) needs { Win } fails { Error } {
+ let b = encode_image(img)?
+ write_block(hwnd,.Image,b.view_of())?
+}
