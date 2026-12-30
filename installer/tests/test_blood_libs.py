@@ -99,7 +99,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(snapshot(self.project), old)
 
     def test_expanded_catalog_capabilities(self):
-        expected = {"docx", "notify", "bui", "xlsx", "tray", "clipboard", "gamepad", "updater"}
+        expected = {"docx", "notify", "bui", "xlsx", "tray", "clipboard", "gamepad", "updater", "sysinfo", "shortcut", "capture", "ipc", "display", "gdi", "geoip"}
         self.assertEqual(set(CLI.PACKAGES), expected)
         plan = {t.key: t for t in CLI.plan(["all"])}
         self.assertEqual(set(plan), expected | {"ui"})
@@ -107,6 +107,8 @@ class InstallTests(unittest.TestCase):
             self.assertEqual("--allow-ffi" in plan[key].args, key in CLI.FFI_PACKAGES)
             if key == "updater":
                 self.assertIn("--caps=Fs,Process", plan[key].args)
+            elif key == "shortcut":
+                self.assertIn("--caps=Fs", plan[key].args)
             elif key == "notify" and plan[key].release != CLI.COMMON_RELEASE:
                 self.assertIn("--caps=Process", plan[key].args)
             else:
@@ -264,7 +266,7 @@ class RealBloodTests(unittest.TestCase):
             self.assertIn("passed=1", self.native("test", "--frozen", "--engine", "native"))
 
     def test_current_notification_and_ui_examples_compile(self):
-        if CLI.package_release("notify") == CLI.COMMON_RELEASE or CLI.package_release("bui").version != "0.3.0":
+        if CLI.package_release("notify") == CLI.COMMON_RELEASE or CLI.package_release("bui").version not in ("0.3.0", "0.4.0"):
             self.skipTest("new independent tags not yet published")
         self.install("notify", "bui", *self.offline)
         n = json.loads(self.native("pkg", "info", "notify", "--json"))
@@ -285,7 +287,7 @@ class RealBloodTests(unittest.TestCase):
         self.native("test", "--frozen")
 
     def test_expanded_documentation_examples_compile(self):
-        keys = ("docx", "xlsx", "tray", "clipboard", "gamepad", "updater")
+        keys = ("docx", "xlsx", "tray", "clipboard", "gamepad", "updater", "sysinfo", "shortcut", "capture", "ipc", "display", "gdi", "geoip")
         self.install(*keys, *self.offline)
         docs = SCRIPT.parents[1] / "docs" / "en" / "index.html"
         source = docs.read_text(encoding="utf-8")

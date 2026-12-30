@@ -3,11 +3,11 @@
   <h1>Blood Libs</h1>
   <p>Create Word and Excel documents, build desktop interfaces, integrate with Windows and update applications in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
   <p><a href="https://kirillsql1kaa11.github.io/blood-libs/">Documentation (RU)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/en/">Documentation (EN)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/gallery/">UI gallery</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/benchmarks/">Benchmarks</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/changelog/">Changelog</a> · <a href="CONTRIBUTING.md">Contributing · Участие</a> · <a href="CHANGELOG.md">Change log source</a></p>
-  <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.3.0/Demo.exe"><img src="https://img.shields.io/badge/UI_showcase-0.3.0-e32948?style=for-the-badge" alt="Download UI showcase 0.3.0 for Windows x64"></a>
+  <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.4.0/Demo.exe"><img src="https://img.shields.io/badge/UI_showcase-0.4.0-e32948?style=for-the-badge" alt="Download UI showcase 0.4.0 for Windows x64"></a>
   <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/v0.1.0/Demo.exe"><img src="https://img.shields.io/badge/Classic_demo-Windows_x64-24242e?style=for-the-badge" alt="Download the classic Windows x64 demo"></a>
   <p>
     <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-24242e" alt="Release v0.1.0"></a>
-    <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.3.0"><img src="https://img.shields.io/badge/blood--ui-v0.3.0-e32948" alt="Blood UI v0.3.0"></a>
+    <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.4.0"><img src="https://img.shields.io/badge/blood--ui-v0.4.0-e32948" alt="Blood UI v0.4.0"></a>
     <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="https://img.shields.io/badge/Blood-0.0.25-e32948" alt="Tested with Blood 0.0.25"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-18745b" alt="MIT license"></a>
     <a href="https://github.com/kirillsql1kaa11/blood-libs/actions/workflows/ci.yml"><img src="https://github.com/kirillsql1kaa11/blood-libs/actions/workflows/ci.yml/badge.svg?branch=main" alt="Automated checks"></a>
@@ -47,13 +47,13 @@
 
 ## Native UI showcase
 
-[Download the prebuilt UI 0.3.0 Demo.exe](https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.3.0/Demo.exe) for Windows x64. Open PowerShell in its folder and run:
+[Download the prebuilt UI 0.4.0 Demo.exe](https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.4.0/Demo.exe) for Windows x64. Open PowerShell in its folder and run:
 
 ```powershell
 .\Demo.exe --showcase
 ```
 
-Try the native form, navigation, drag-and-drop, loaders and material effects. The 0.3.0 showcase also includes the Advanced package catalog and Ctrl/Cmd+K command palette. Without `--showcase`, this executable opens the classic sample. [Release notes](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.3.0) · [Interactive web gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/)
+Try the native form, navigation, drag-and-drop, loaders and material effects. The 0.4.0 showcase also includes an Advanced catalog, Ctrl/Cmd+K palette and the Workbench with editable records and native code editing. Without `--showcase`, this executable opens the classic sample. [Release notes](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.4.0) · [Interactive web gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/)
 
 ## Mini-apps / Мини-приложения
 
@@ -132,7 +132,7 @@ python installer/blood_libs.py install blood-docx blood-notify --project ../my-a
 python installer/blood_libs.py install all --project ../my-app --dry-run
 ```
 
-Use any namespace in the package table or its full package name. The installer uses Blood's package manager and the latest reviewed tag for each package; UI also installs the official `ui` dependency. Windows integration packages use FFI. Notify 0.2.0 requests `Process`; Updater requests FFI plus explicit `Fs` and `Process` access. Use only the libraries your application needs. `--dry-run` previews an installation without applying it. The installer keeps existing dependency pins, refuses conflicting versions and only writes the manifest and lockfile after successful resolution. Workspace-root installation is not supported. Use `all --version v0.1.0` to reproduce the original three-package shared release, or choose an individual package and version (for example `blood-docx --version 0.2.0`). Use `--blood PATH` to select the compiler and `--offline` to use an already populated cache.
+Use any namespace in the package table or its full package name. The installer uses Blood's package manager and the latest reviewed tag for each package; UI also installs the official `ui` dependency. Windows integration packages use FFI. Notify 0.2.0 requests `Process`, Shortcut requests `Fs`; Updater requests FFI plus explicit `Fs` and `Process` access. Use only the libraries your application needs. `--dry-run` previews an installation without applying it. The installer keeps existing dependency pins, refuses conflicting versions and only writes the manifest and lockfile after successful resolution. Workspace-root installation is not supported. Use `all --version v0.1.0` to reproduce the original three-package shared release, or choose an individual package and version (for example `blood-docx --version 0.2.0`). Use `--blood PATH` to select the compiler and `--offline` to use an already populated cache.
 
 ### Manual installation
 
@@ -149,7 +149,7 @@ Dep {
 }
 ```
 
-For Windows integration packages use the namespace and path in the table, with `allow_ffi: true`. For Notify 0.2.0, grant `caps: [.Process]`. For Updater, grant `caps: [.Fs,.Process]` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.4.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). Application APIs are written in Blood. Native platform integrations and the official UI backend require FFI; system appearance detection uses small host-native sources.
+For Windows integration packages use the namespace and path in the table, with `allow_ffi: true`. For Notify 0.2.0, grant `caps: [.Process]`. For Shortcut, grant `caps: [.Fs]` and `allow_ffi: true`. For Updater, grant `caps: [.Fs,.Process]` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.4.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). Application APIs are written in Blood. Native platform integrations and the official UI backend require FFI; system appearance detection uses small host-native sources.
 
 ## Build and test
 

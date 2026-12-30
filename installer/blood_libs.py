@@ -25,10 +25,17 @@ PACKAGES = {
     "clipboard": ("blood-clipboard", "Windows clipboard text, file paths and bitmaps (FFI)"),
     "gamepad": ("blood-gamepad", "Xbox controller input via XInput (FFI)"),
     "updater": ("blood-updater", "Verified GitHub Releases updates (FFI, Fs, Process)"),
+    "sysinfo": ("blood-sysinfo", "System metrics: CPU, memory, volumes and battery (FFI)"),
+    "shortcut": ("blood-shortcut", "Windows shortcuts and portable LNK codec (FFI, Fs)"),
+    "capture": ("blood-capture", "User-confirmed own-window capture and PNG (FFI)"),
+    "ipc": ("blood-ipc", "Same-user local named pipes and Unix sockets (FFI)"),
+    "display": ("blood-display", "Read-only Windows monitor information (FFI)"),
+    "gdi": ("blood-gdi", "Windows offscreen GDI and PNG (FFI)"),
+    "geoip": ("blood-geoip", "Offline MMDB geographic lookup (no capabilities)"),
 }
 FILES = ("package.blood", "package.lock")
-FFI_PACKAGES = {"notify", "bui", "tray", "clipboard", "gamepad", "updater"}
-PACKAGE_CAPS = {"updater": ("Fs", "Process"), "notify": ("Process",)}
+FFI_PACKAGES = {"notify", "bui", "tray", "clipboard", "gamepad", "updater", "sysinfo", "shortcut", "capture", "ipc", "display", "gdi"}
+PACKAGE_CAPS = {"updater": ("Fs", "Process"), "notify": ("Process",), "shortcut": ("Fs",)}
 
 
 class Release(NamedTuple):
@@ -39,14 +46,21 @@ class Release(NamedTuple):
 
 COMMON_RELEASE = Release("0.1.0", "v0.1.0", "7bc1ea39987a12aef37782d932227e7e9d1d7f34")
 RELEASES = {
-    "docx": (COMMON_RELEASE, Release("0.2.0", "blood-docx-v0.2.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593")),
+    "docx": (COMMON_RELEASE, Release("0.2.0", "blood-docx-v0.2.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"), Release("0.3.0", "blood-docx-v0.3.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e")),
     "notify": (COMMON_RELEASE, Release("0.2.0", "blood-notify-v0.2.0", "6bdbb59d39cbdb483268d1ab0db795eb6c01b93a")),
-    "bui": (COMMON_RELEASE, Release("0.2.0", "blood-ui-v0.2.0", "866803f024ba3e89658de3b15fd9d285aa167860"), Release("0.3.0", "blood-ui-v0.3.0", "6bdbb59d39cbdb483268d1ab0db795eb6c01b93a")),
-    "xlsx": (Release("0.1.0", "blood-xlsx-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
+    "bui": (COMMON_RELEASE, Release("0.2.0", "blood-ui-v0.2.0", "866803f024ba3e89658de3b15fd9d285aa167860"), Release("0.3.0", "blood-ui-v0.3.0", "6bdbb59d39cbdb483268d1ab0db795eb6c01b93a"), Release("0.4.0", "blood-ui-v0.4.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e")),
+    "xlsx": (Release("0.1.0", "blood-xlsx-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"), Release("0.2.0", "blood-xlsx-v0.2.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e")),
     "tray": (Release("0.1.0", "blood-tray-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
     "clipboard": (Release("0.1.0", "blood-clipboard-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
     "gamepad": (Release("0.1.0", "blood-gamepad-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
     "updater": (Release("0.1.0", "blood-updater-v0.1.0", "5b97ff84fe26d6a6238b0567805c2c2d7bb56593"),),
+    "sysinfo": (Release("0.1.0", "blood-sysinfo-v0.1.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"),),
+    "shortcut": (Release("0.1.0", "blood-shortcut-v0.1.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"),),
+    "capture": (Release("0.1.0", "blood-capture-v0.1.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"),),
+    "ipc": (Release("0.1.0", "blood-ipc-v0.1.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"),),
+    "display": (Release("0.1.0", "blood-display-v0.1.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"),),
+    "gdi": (Release("0.1.0", "blood-gdi-v0.1.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"),),
+    "geoip": (Release("0.1.0", "blood-geoip-v0.1.0", "8c2db659c0ab22c1704506d35a6df142d7e70d1e"),),
 }
 
 
