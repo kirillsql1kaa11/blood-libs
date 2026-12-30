@@ -1,0 +1,41 @@
+namespace sysinfo
+
+test "unknown readings are not zero percent or an absent battery" {
+ let s=decode(Raw {});assert s.cpu.architecture==.Other && s.cpu.logical_threads.is_none()
+ assert s.cpu.time.is_none() && s.memory.is_none() && s.storage.is_none() && s.battery.is_none()
+ let off=decode(Raw{power:13,charge:100});let .Some(p)=off.battery else {assert false;return}
+ assert !p.present && p.on_ac is .Some(true) && p.charging.is_none() && p.percent.is_none()
+}
+
+test "typed snapshot preserves 64-bit counters, known zero and unknown values" {
+ let raw=Raw{arch:4,threads:16,ticks:9000000000,idle:8000000000,ram:17179869184,ram_avail:0,disk:100,disk_avail:101,power:55,charge:0}
+ let s=decode(raw);assert s.cpu.architecture==.Arm64 && s.cpu.logical_threads is .Some(16)
+ let .Some(c)=s.cpu.time else {assert false;return};assert c.total==9000000000 && c.idle==8000000000
+ let .Some(m)=s.memory else {assert false;return};assert m.total_bytes==17179869184 && m.available_bytes==0
+ assert s.storage.is_none();let .Some(p)=s.battery else {assert false;return}
+ assert p.present && p.percent is .Some(0) && p.charging is .Some(true) && p.on_ac is .Some(false)
+ let invalid=decode(Raw{threads:4294967296,ticks:1,idle:2,power:3,charge:255})
+ assert invalid.cpu.logical_threads.is_none() && invalid.cpu.time.is_none();let .Some(q)=invalid.battery else {assert false;return}
+ assert q.present && q.percent.is_none() && q.on_ac.is_none() && q.charging.is_none()
+}
+
+test "CPU usage measures only the interval and checks reset and wraparound" {
+ let b=CpuTime{total:1000,idle:100};assert (busy_percent(b,CpuTime{total:1040,idle:110}) ?? -1.0)==75.0
+ assert (busy_percent(b,CpuTime{total:1040,idle:140}) ?? -1.0)==0.0
+ assert (busy_percent(b,CpuTime{total:1040,idle:100}) ?? -1.0)==100.0
+ assert busy_percent(b,b).is_none() && busy_percent(b,CpuTime{total:1001,idle:99}).is_none()
+ assert busy_percent(b,CpuTime{total:1001,idle:102}).is_none() && busy_percent(b,CpuTime{total:900,idle:100}).is_none()
+}
+
+test "read-only native CPU RAM and filesystem smoke" {
+ provide {Host} {
+  let s=snapshot()
+  let .Some(n)=s.cpu.logical_threads else {assert false;return};assert n>0
+  let .Some(m)=s.memory else {assert false;return};assert m.total_bytes>0 && m.available_bytes<=m.total_bytes
+  let .Some(d)=s.storage else {assert false;return};let .Some(c)=volume(".") else {assert false;return}
+  assert c.total_bytes==d.total_bytes && c.available_bytes<=c.total_bytes
+  assert volume("").is_none() && volume(".\0garbage").is_none() && volume("blood-sysinfo-missing-2220fc/absent").is_none()
+  if s.cpu.time is .Some(t) { assert t.total>0 && t.idle<=t.total }
+  if s.battery is .Some(b) { if b.percent is .Some(level) { assert b.present && level<=100 } }
+ }
+}

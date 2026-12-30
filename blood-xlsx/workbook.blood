@@ -14,6 +14,9 @@ pub struct Workbook {
  priv types:Tree
  priv sheets:Vec<Sheet>=[]
  priv shared:Vec<str>=[]
+ priv styles:Tree=Tree {}
+ priv style_path:str=""
+ priv style_dirty:bool=false
  priv metadata_dirty:bool=false
  priv book_dirty:bool=false
  priv chain_rel:u64=0
@@ -268,6 +271,7 @@ pub fn Workbook.add_sheet(mut w:Workbook,name:str)->u64 fails { Error } {
 }
 
 pub fn Workbook.bytes(mut w:Workbook)->Vec<u8> fails { Error } {
+ if w.style_dirty { put_part(mut w.archive,w.style_path,w.styles)?; w.style_dirty=false }
  if w.metadata_dirty {
   put_part(mut w.archive,"[Content_Types].xml",w.types)?
   put_part(mut w.archive,"xl/_rels/workbook.xml.rels",w.rels)?

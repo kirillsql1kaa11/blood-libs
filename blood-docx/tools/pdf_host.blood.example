@@ -1,0 +1,20 @@
+// Optional Blood host adapter: copy into an application with .Process capability
+// and replace the namespace below with the name of that application.
+// The DOCX dependency itself remains capability-free. Supply trusted absolute
+// paths to Python and the shipped docx_pdf.py. No command shell is used.
+namespace docxprobe
+
+pub enum PdfExportError { InvalidPath, ProcessFailed, TimedOut }
+pub fn export_pdf_file(python:str,tool:str,input:str,output:str) needs { std.sys.Process } fails { PdfExportError } {
+ let paths:[str;4] = [python.clone(),tool.clone(),input.clone(),output.clone()]
+ for name in paths {
+  let path = std.path.OsPath.from_str(name); if !path.is_absolute() || path.has_nul() { fail PdfExportError.InvalidPath }
+ }
+
+ let cmd = std.sys.command(python)
+ cmd.args = ["-I",tool.clone(),"--timeout","90","--",input.clone(),output.clone()]
+ cmd.timeout_ns = 120000000000
+ let result = std.sys.run_bytes(cmd,8192) ?? fail PdfExportError.ProcessFailed
+ if result.timed_out { fail PdfExportError.TimedOut }
+ if result.truncated || result.spawn is .Some || !(result.status == std.sys.Exit.Code { code:0 }) { fail PdfExportError.ProcessFailed }
+}

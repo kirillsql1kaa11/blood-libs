@@ -1,0 +1,24 @@
+namespace xlsx.features_tests
+
+test "styles layout filter and sorting roundtrip numeric keys and preserve row payloads" {
+ let w=xlsx.Workbook.new("Sales")?
+ let style=w.add_style(xlsx.CellStyle { font_name:"Aptos",size:14.0,bold:true,italic:true,font_rgb:"Ab1234",fill_rgb:"FFF5E3",border_rgb:"354050",number_format:"#,##0.00" })?
+ w.set_text(0,"A1","Title")?; w.merge_cells(0,"A1","D1")?; w.set_number(0,"B3",10.0)?; w.set_text(0,"A3","ten")?; w.set_style(0,"B3",style)?; w.set_number(0,"B4",2.0)?; w.set_text(0,"A4","two")?; w.set_text(0,"E4","stays put")?
+ w.set_row_height(0,3,26.0)?; w.set_column_width(0,1,18.5)?; w.freeze_panes(0,2,1)?; w.auto_filter(0,"A2","B4")?; w.sort_rows(0,"A3","B4",2,false)?
+ let out=w.bytes()?; let back=xlsx.Workbook.open(out)?; assert back.cell(0,"A3")?==xlsx.Cell.Text { value:"two" }; assert back.cell(0,"A4")?==xlsx.Cell.Text { value:"ten" }; assert back.cell(0,"E4")?==xlsx.Cell.Text { value:"stays put" }
+ let z=zip.Archive.from_bytes(out)?; let sheet=std.text.from_utf8_slice(z.bytes("xl/worksheets/sheet1.xml",zip.Options.default())?)?; assert sheet.contains("r=\"B4\" s=\"1\"") && sheet.contains("ref=\"A1:D1\"") && sheet.contains("ref=\"A2:B4\"") && sheet.contains("topLeftCell=\"B3\"")
+ let styles=std.text.from_utf8_slice(z.bytes("xl/styles.xml",zip.Options.default())?)?; assert styles.contains("FFAB1234") && styles.contains("FFF5E3") && styles.contains("#,##0.00")
+}
+
+test "CSV quotes Unicode multiline leading zeros formula text and invalid quoting" {
+ let w=xlsx.Workbook.from_csv("CSV","\u{FEFF}код;текст\r\n001;\"a;\"\"б\"\"\nx\"\r\n=1+1;",";")?; assert w.cell(0,"A2")?==xlsx.Cell.Text { value:"001" }; assert w.cell(0,"B2")?==xlsx.Cell.Text { value:"a;\"б\"\nx" }; assert w.cell(0,"A3")?==xlsx.Cell.Text { value:"=1+1" }; let s=w.to_csv(0,"A1","B3",";")?; let b=xlsx.Workbook.from_csv("Next",s,";")?; assert b.cell(0,"B2")?==w.cell(0,"B2")?; assert b.cell(0,"B3")?==xlsx.Cell.Text { value:"" }
+ assert !(try { let _=xlsx.Workbook.from_csv("Bad","\"unfinished",",")?; true } catch { _=>false }); assert !(try { let _=xlsx.Workbook.from_csv("Bad","\"ok\"x",",")?; true } catch { _=>false })
+}
+
+test "unsafe merges unsupported formula relocation and bad chart values fail without overwriting values" {
+ let w=xlsx.Workbook.new("Main")?; w.set_text(0,"B1","keep")?; assert !(try { w.merge_cells(0,"A1","C1")?; true } catch { _=>false }); w.set_formula(0,"B2","A1+1")?; assert !(try { w.sort_rows(0,"A1","B3",1,false)?; true } catch { _=>false }); assert !(try { w.add_chart(0,"D1",.Line,"Trend","A1","A2","B1","B2")?; true } catch { _=>false }); assert !(try { w.add_png(0,"C1",[0u8,1,2],20,20)?; true } catch { _=>false }); assert w.cell(0,"B1")?==xlsx.Cell.Text { value:"keep" }; let z=zip.Archive.from_bytes(w.bytes()?)?; assert z.find("xl/charts/chart1.xml") is .None
+}
+
+test "two charts on a single drawing survive reopening with separate ids ranges and escaped labels" {
+ let w=xlsx.Workbook.new("O'Brien")?; w.set_text(0,"A1","A<&")?; w.set_number(0,"B1",2.5)?; w.add_chart(0,"D1",.Column,"Sales & tax","A1","A1","B1","B1")?; let b=xlsx.Workbook.open(w.bytes()?)?; b.add_chart(0,"D20",.Line,"Trend","A1","A1","B1","B1")?; let z=zip.Archive.from_bytes(b.bytes()?)?; let c=std.text.from_utf8_slice(z.bytes("xl/charts/chart1.xml",zip.Options.default())?)?; assert c.contains("O''Brien") && c.contains(r#"$B$1:$B$1"#) && c.contains("A&lt;&amp;"); let c2=std.text.from_utf8_slice(z.bytes("xl/charts/chart2.xml",zip.Options.default())?)?; assert c2.contains("<c:lineChart>"); let d=std.text.from_utf8_slice(z.bytes("xl/drawings/drawing1.xml",zip.Options.default())?)?; assert d.contains("Chart 1") && d.contains("Chart 2")
+}

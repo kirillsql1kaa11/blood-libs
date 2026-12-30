@@ -25,6 +25,11 @@ fn coords(address:str)->(u64,u64) fails { Error } {
 }
 
 fn row_at(row:u64,s:Sheet)->(u64,u64) {
+ let last=s.tree.nodes[s.data].last
+ if last!=0 && s.tree.nodes[last].name=="row" {
+  let value=std.num.parse_u64(attr(last,"r",s.tree)) ?? 0
+  if value==row { return (last,0) }; if value!=0 && value<row { return (0,0) }
+ }
  let n=s.tree.nodes[s.data].first
  while n!=0 {
   if s.tree.nodes[n].name=="row" {
@@ -38,6 +43,11 @@ fn row_at(row:u64,s:Sheet)->(u64,u64) {
 }
 
 fn cell_at(row_node:u64,col:u64,t:Tree)->(u64,u64) {
+ let last=t.nodes[row_node].last
+ if last!=0 && t.nodes[last].name=="c" {
+  let (_,k)=coords(attr(last,"r",t)) ?? (0u64,0u64)
+  if k==col { return (last,0) }; if k!=0 && k<col { return (0,0) }
+ }
  let n=t.nodes[row_node].first
  while n!=0 {
   if t.nodes[n].name=="c" {
@@ -136,7 +146,7 @@ fn recalculate(mut w:Workbook) {
 fn store(mut w:Workbook,sheet:u64,address:str,value:str,kind:u8) fails { Error } {
  if sheet>=w.sheets.len() { fail Error.InvalidSheet }
  let (r,c)=coords(address)?
- if w.sheets[sheet].complex { fail Error.Unsupported }
+ if w.sheets[sheet].complex || merge_subordinate(r,c,w.sheets[sheet])? { fail Error.Unsupported }
  if w.sheets[sheet].tree.nodes.len()>199990 { fail Error.Limit }
  let id=ensure_cell(mut w.sheets[sheet],address,r,c)
  let t=w.sheets[sheet].tree.nodes[id].first

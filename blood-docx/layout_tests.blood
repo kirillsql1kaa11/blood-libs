@@ -1,0 +1,51 @@
+namespace docx.checks
+
+test "fixed table styles bind physical grid widths including merged cells" {
+ let d = docx.Document.new()?; d.table(2,3,["a","b","c","d","e","f"],[docx.CellMerge { row:0,column:0,columns:2 }])?
+ let edit = docx.Document.open(d.bytes()?)?
+ edit.style_table(0,[1500u64,1800,2200],docx.TableStyle { align:.Center,border:.Double,border_color:"223344",border_eighth_pt:8,left:144,right:72 })?
+ edit.style_cell(0,0,1,docx.CellStyle { fill:"AABBCC",vertical:.Center })?
+ let z = zip.Archive.from_bytes(edit.bytes()?)?; let s = xmlpart(z,"word/document.xml")?
+ assert s.contains("w:w=\"5500\"") && s.contains("w:w=\"3300\"") && s.contains("w:w=\"2200\"") && s.contains("w:type=\"fixed\"")
+ assert s.contains("w:val=\"double\"") && s.contains("w:color=\"223344\"") && s.contains("w:fill=\"AABBCC\"")
+ assert s.contains("<w:vAlign w:val=\"center\"") && s.contains("<w:left w:w=\"144\"")
+ assert edit.text().contains("a\nb\n")
+}
+test "merge after setting widths updates preferred cell width" {
+ let d = docx.Document.new()?; d.table(1,3,["a","b","c"],[])?
+ d.style_table(0,[1000u64,1400,600],docx.TableStyle {})?
+ d.merge_cells(0,docx.CellMerge { row:0,column:0,columns:2 })?
+ let a = zip.Archive.from_bytes(d.bytes()?)?; let s = xmlpart(a,"word/document.xml")?
+ assert s.contains("<w:tcW w:w=\"2400\"") && s.contains("w:gridSpan w:val=\"2\"")
+}
+test "page and section breaks preserve prior geometry and inherited stories" {
+ let d = docx.Document.new()?; d.header("Before")?; d.paragraph("first"); d.page_break(); d.paragraph("second")
+ d.section_break(.NextPage,docx.PageLayout { landscape:true,left:1440 })?
+ d.paragraph("third"); d.section_break(.Continuous,docx.PageLayout { landscape:true })?; d.paragraph("fourth")
+ let a = zip.Archive.from_bytes(d.bytes()?)?; let s = xmlpart(a,"word/document.xml")?
+ assert s.contains("<w:br w:type=\"page\"") && std.text.count(s,"<w:sectPr>") == 3
+ assert std.text.count(s,"<w:headerReference") == 1 && s.contains("w:type w:val=\"continuous\"")
+ assert s.contains("w:type w:val=\"nextPage\"") && std.text.count(s,"w:orient=\"landscape\"") == 2
+ assert d.text().contains("fourth")
+}
+test "drawing anchors use EMU offsets with Word wrap modes and keep true embedded images" {
+ let d = docx.Document.new()?
+ d.anchored_image(.Png,PIXEL,40,20,"one & two",docx.ImagePosition { wrap:.Square,x_px:12,y_px:-2 })?
+ d.anchored_image(.Png,PIXEL,20,10,"b",docx.ImagePosition { wrap:.TopBottom,horizontal:.Page,vertical:.Page })?
+ d.anchored_image(.Png,PIXEL,10,5,"c",docx.ImagePosition { wrap:.BehindText })?
+ d.anchored_image(.Png,PIXEL,10,5,"d",docx.ImagePosition { wrap:.InFrontOfText })?
+ let data = d.bytes()?; let z = zip.Archive.from_bytes(data)?; let s = xmlpart(z,"word/document.xml")?
+ assert std.text.count(s,"<wp:anchor ") == 4 && !s.contains("<wp:inline") && s.contains("wp:wrapSquare wrapText=\"bothSides\"")
+ assert s.contains("<wp:posOffset>114300</wp:posOffset>") && s.contains("<wp:posOffset>-19050</wp:posOffset>")
+ assert s.contains("descr=\"one &amp; two\"") && s.contains("wp:wrapTopAndBottom") && s.contains("behindDoc=\"1\"") && std.text.count(s,"<wp:wrapNone") == 2
+ let opened = docx.Document.open(data)?; assert opened.images()?.len() == 4
+}
+test "invalid layout sizes, absent cells and invalid anchors leave document unchanged" {
+ let d = docx.Document.new()?; d.table(1,1,["original"],[])?; let before = d.bytes()?
+ let cell = try { d.style_cell(0,0,1,docx.CellStyle {})?; false } catch { _ => true }
+ let fill = try { d.style_cell(0,0,0,docx.CellStyle { fill:"green" })?; false } catch { _ => true }
+ let widths = try { d.style_table(0,[10u64,10],docx.TableStyle {})?; false } catch { _ => true }
+ let layout = try { d.section_break(.OddPage,docx.PageLayout { width:128 })?; false } catch { _ => true }
+ let image = try { d.anchored_image(.Png,PIXEL,1,1,"",docx.ImagePosition { x_px:200001 })?; false } catch { _ => true }
+ assert cell && fill && widths && layout && image && std.bytes.eq(before,d.bytes()?)
+}

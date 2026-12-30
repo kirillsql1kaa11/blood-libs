@@ -1,0 +1,77 @@
+namespace sysinfo
+
+@derive(Copy, Eq)
+pub enum Architecture { X86, X64, Arm, Arm64, RiscV64, Other }
+
+/// Bytes. Available is the amount the system estimates a user/application can use.
+@derive(Copy, Eq)
+pub struct Capacity { pub total_bytes:u64, pub available_bytes:u64 }
+
+/// Aggregate CPU clock ticks. Units differ by OS; only compare successive samples on the same host.
+@derive(Copy, Eq)
+pub struct CpuTime { pub total:u64, pub idle:u64 }
+
+@derive(Copy, Eq)
+pub struct Cpu { pub architecture:Architecture, pub logical_threads:Option<u32>, pub time:Option<CpuTime> }
+
+@derive(Copy, Eq)
+pub struct Battery { pub present:bool, pub percent:Option<u32>, pub charging:Option<bool>, pub on_ac:Option<bool> }
+
+@derive(Copy, Eq)
+pub struct Snapshot { pub cpu:Cpu, pub memory:Option<Capacity>, pub storage:Option<Capacity>, pub battery:Option<Battery> }
+
+@derive(Copy)
+@repr(C)
+priv struct Raw {
+ priv arch:u64=0, priv threads:u64=0, priv ticks:u64=0, priv idle:u64=0,
+ priv ram:u64=0, priv ram_avail:u64=0, priv disk:u64=0, priv disk_avail:u64=0,
+ priv power:u64=0, priv charge:u64=101
+}
+
+pub extern service Host {
+ priv fn read(mode:u32,@ptr path:[u8],size:u64,mut out:Raw)->u32 = "blood_sysinfo_snapshot"
+}
+
+priv fn capacity(total:u64, avail:u64)->Option<Capacity> {
+ if total == 0 || avail > total {return .None}
+ .Some(Capacity {total_bytes:total, available_bytes:avail})
+}
+
+priv fn flag(flags:u64,known:u64,yes:u64)->Option<bool> {
+ if (flags & known) == 0 {return .None}
+ .Some((flags & yes) != 0)
+}
+
+priv fn decode(r:Raw)->Snapshot {
+ let arch:Architecture=match r.arch {1=>.X86,2=>.X64,3=>.Arm,4=>.Arm64,5=>.RiscV64,_=>.Other}
+ let threads:Option<u32>=if r.threads > 0 && r.threads <= 4294967295 { .Some(r.threads.to_u32()) } else { .None }
+ let time:Option<CpuTime>=if r.ticks>0 && r.idle<=r.ticks { .Some(CpuTime {total:r.ticks,idle:r.idle}) } else { .None }
+ let present=(r.power & 2)!=0
+ let percent:Option<u32>=if present && r.charge <= 100 {.Some(r.charge.to_u32())} else {.None}
+ let bat:Option<Battery>=if (r.power & 1)!=0 {
+  .Some(Battery {present,percent,charging:if present {flag(r.power,16,32)} else {.None},on_ac:flag(r.power,4,8)})
+ } else { .None }
+ Snapshot { cpu:Cpu {architecture:arch,logical_threads:threads,time}, memory:capacity(r.ram,r.ram_avail), storage:capacity(r.disk,r.disk_avail), battery:bat }
+}
+
+/// Read the CPU, RAM, filesystem holding the current directory and power state. Missing sources stay None.
+pub fn snapshot()->Snapshot needs {Host} {
+ let r=Raw{}; let _=Host.read(0,[46u8],1,mut r)
+ decode(r)
+}
+
+/// Query the filesystem containing an existing directory. Does not list directory contents.
+pub fn volume(directory:str)->Option<Capacity> needs {Host} {
+ if directory.len()==0 || directory.len()>32767 || directory.contains("\0") {return .None}
+ let r=Raw{}; let b=std.bytes.of_str(directory)
+ if Host.read(1,b.view_of(),b.len(),mut r)==0 { return .None }
+ capacity(r.disk,r.disk_avail)
+}
+
+/// Percent busy (0..100). No sleep or hidden sampling. Handles zero interval, reset and hotplug conservatively.
+pub fn busy_percent(before:CpuTime,after:CpuTime)->Option<f64> {
+ if before.idle>before.total || after.idle>after.total || after.total<=before.total || after.idle<before.idle {return .None}
+ let elapsed=after.total-before.total; let idle=after.idle-before.idle
+ if idle>elapsed {return .None}
+ .Some((elapsed-idle).to_f64()/elapsed.to_f64()*100.0)
+}

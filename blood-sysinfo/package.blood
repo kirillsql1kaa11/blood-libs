@@ -1,0 +1,9 @@
+Package {
+ name:"sysinfo", version:"0.1.0",
+ ffi:Ffi {
+  symbols:["blood_sysinfo_snapshot"]
+  windows:Link { c_sources:["host/sysinfo.c"], libs:["kernel32"] }
+  linux:Link { c_sources:["host/sysinfo.c"] }
+  macos:Link { c_sources:["host/sysinfo.c"], frameworks:["CoreFoundation","IOKit"] }
+ }
+}

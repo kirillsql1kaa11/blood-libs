@@ -1,0 +1,9 @@
+namespace sheetprobe
+
+fn process(bytes:[u8],img:[u8])->Vec<u8> fails { xlsx.Error } {
+ let w=xlsx.Workbook.open(bytes)?; let id=w.add_sheet("O'Brien")?
+ let style=w.add_style(xlsx.CellStyle { font_name:"Aptos",size:15.0,bold:true,italic:true,font_rgb:"1234AB",fill_rgb:"FFF099",border_rgb:"AABBCC",number_format:"0.00%" })?
+ w.set_text(id,"A1","Totals & <notes>")?; w.merge_cells(id,"A1","D1")?; w.set_text(id,"A2","Category")?; w.set_text(id,"B2","Percent")?; w.set_number(id,"B3",0.77)?; w.set_text(id,"A3","second")?; w.set_text(id,"A4","first")?; w.set_number(id,"B4",0.23)?; w.set_style(id,"B3",style)?; w.set_column_width(id,1,22.0)?; w.set_row_height(id,3,26.5)?; w.freeze_panes(id,2,1)?; w.auto_filter(id,"A2","B4")?; w.sort_rows(id,"A3","B4",2,false)?; w.add_chart(id,"F2",.Column,"Sales & tax","A3","A4","B3","B4")?; w.add_png(id,"F20",img,48,32)?
+ let b=xlsx.Workbook.open(w.bytes()?)?; b.add_chart(id,"F25",.Line,"Trend","A3","A4","B3","B4")?; b.bytes()?
+}
+pub fn main()->u8 { provide { std.sys.SystemFs } { let a=std.sys.Fs.read("input.xlsx") ?? return 1; let png=std.sys.Fs.read("pixel.png") ?? return 2; let bytes=process(a,png) ?? return 3; let ok=try { std.sys.Fs.write("output.xlsx",bytes)?; true } catch { _=>false }; if ok { 0 } else { 4 } } }

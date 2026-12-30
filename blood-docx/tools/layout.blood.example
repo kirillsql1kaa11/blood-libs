@@ -1,0 +1,26 @@
+namespace docxprobe
+const PIXEL:[u8;72] = [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,2,0,0,0,123,64,232,221,0,0,0,15,73,68,65,84,120,156,99,84,214,104,98,96,96,0,0,3,176,0,207,100,105,27,28,0,0,0,0,73,69,78,68,174,66,96,130]
+fn build()->Vec<u8> fails { docx.Error } {
+ let d = docx.Document.new()?; d.heading("First portrait",1)?; d.header("FIELD REPORT")?
+ d.table(2,2,["Species","Count","Fox","3"],[])?
+ d.style_table(0,[2000u64,1200],docx.TableStyle { border:.Double,border_color:"304050",left:180 })?
+ d.style_cell(0,0,0,docx.CellStyle { fill:"C6D9EB",vertical:.Center })?
+ d.page_break(); d.paragraph("Second portrait")
+ d.section_break(.NextPage,docx.PageLayout { landscape:true,left:1440 })?
+ d.heading("Third landscape",1)?
+ d.anchored_image(.Png,PIXEL,40,20,"Two pixels",docx.ImagePosition { wrap:.Square,x_px:112,y_px:12 })?
+ d.paragraph("Image floats on this page.")
+ d.bytes()?
+}
+pub fn main()->u8 {
+ provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+  let args = std.os.args()
+  if args.len() == 4 { export_pdf_file(args[0],args[1],args[2],args[3]) ?? return 5; return 0 }
+
+  let data = build() ?? return 1
+  let fd = std.sys.Fs.open("layout.docx",.CreateNew) ?? return 2
+  let result = try std.sys.Fs.write_all(fd,data.view_of())
+  std.sys.Fs.close(move fd) ?? return 3
+  match move result { .Ok(_) => 0, .Err(_) => 4 }
+ }
+}

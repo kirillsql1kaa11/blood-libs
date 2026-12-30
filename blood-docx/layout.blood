@@ -1,0 +1,179 @@
+namespace docx
+
+pub enum SectionBreak { NextPage, Continuous, OddPage, EvenPage }
+pub fn Document.page_break(mut d:Document) {
+ let p = block(mut d,"w:p"); let r = element(p,"w:r",mut d.tree)
+ let br = element(r,"w:br",mut d.tree); set(br,"type","page",mut d.tree)
+}
+// The paragraph's sectPr describes the completed section; the final sectPr
+// describes the incoming section (including its start type). Word inherits
+// unreferenced headers/footers from the preceding section.
+pub fn Document.section_break(mut d:Document,kind:SectionBreak,layout:PageLayout) fails { Error } {
+ if !layout_ok(layout) { fail Error.InvalidArgument }
+ let prev = ensure(d.body,"w:sectPr",mut d.tree)
+ let data = std.bytes.Bytes.new(); emit(prev,d.tree,mut data)
+ let snapshot = Tree {}; if !parse(data,mut snapshot) { fail Error.InvalidXml }
+ let p = block(mut d,"w:p"); let props = element(p,"w:pPr",mut d.tree)
+ place(props,1,0,prev,mut d.tree)
+ let next = clone_tree(child(1,"w:sectPr",snapshot),snapshot,d.body,mut d.tree)
+ let n = d.tree.nodes[next].first
+ while n != 0 {
+  let following = d.tree.nodes[n].next; let k = tag(n,d.tree)
+  if k == "w:headerReference" || k == "w:footerReference" || k == "w:sectPrChange" { detach(n,mut d.tree) }
+  n = following
+ }
+ let typ = section_prop(mut d,"w:type",true)
+ let val = match kind { .Continuous => "continuous", .OddPage => "oddPage", .EvenPage => "evenPage", .NextPage => "nextPage" }
+ set(typ,"val",val,mut d.tree); d.page_layout(layout)?
+}
+
+pub enum TableAlign { Left, Center, Right }
+pub enum CellAlign { Top, Center, Bottom }
+pub enum BorderLine { None, Single, Double, Dashed, Dotted }
+pub struct TableStyle {
+ pub align:TableAlign = .Left, pub border:BorderLine = .Single,
+ pub border_color:str = "666666", pub border_eighth_pt:u64 = 4,
+ pub top:u64 = 60, pub right:u64 = 90, pub bottom:u64 = 60, pub left:u64 = 90
+}
+pub struct CellStyle { pub fill:str = "FFFFFF", pub vertical:CellAlign = .Top }
+fn orderkey(k:str,order:[str])->u64 {
+ for i in 0..order.len { if order[i] == k { return i } }; order.len
+}
+fn clear_direct_attrs(n:u64,keys:[str],mut t:Tree) {
+ for i in 0..t.nodes[n].attrs.len() {
+  for k in keys { if t.nodes[n].attrs[i].key == k { t.nodes[n].attrs[i].key = ""; break } }
+ }
+}
+fn ordered(p:u64,k:str,order:[str],mut t:Tree)->u64 {
+ let old = child(p,k,t); if old != 0 { return old }
+ let at = orderkey(k,order); let anchor = t.nodes[p].first
+ while anchor != 0 {
+  let tagname = tag(anchor,t)
+  if tagname != "" && orderkey(tagname,order) > at { break }; anchor = t.nodes[anchor].next
+ }
+ let n = element(0,k,mut t); place(p,if anchor == 0 { 1 } else { 0 },anchor,n,mut t); n
+}
+fn first_prop(p:u64,k:str,mut t:Tree)->u64 {
+ let old = child(p,k,t); if old != 0 { return old }
+ let refnode = t.nodes[p].first; let n = element(0,k,mut t); place(p,if refnode == 0 { 1 } else { 0 },refnode,n,mut t); n
+}
+const TABLE_ORDER:[str;18] = ["w:tblStyle","w:tblpPr","w:tblOverlap","w:bidiVisual","w:tblStyleRowBandSize","w:tblStyleColBandSize","w:tblW","w:jc","w:tblCellSpacing","w:tblInd","w:tblBorders","w:shd","w:tblLayout","w:tblCellMar","w:tblLook","w:tblCaption","w:tblDescription","w:tblPrChange"]
+const CELL_ORDER:[str;18] = ["w:cnfStyle","w:tcW","w:gridSpan","w:hMerge","w:vMerge","w:tcBorders","w:shd","w:noWrap","w:tcMar","w:textDirection","w:tcFitText","w:vAlign","w:hideMark","w:headers","w:cellIns","w:cellDel","w:cellMerge","w:tcPrChange"]
+fn body_table(d:Document,index:u64)->u64 {
+ let c = d.tree.nodes[d.body].first; let row:u64 = 0
+ while c != 0 { if tag(c,d.tree) == "w:tbl" { if row == index { return c }; row += 1 }; c = d.tree.nodes[c].next }; 0
+}
+fn row_start(tr:u64,t:Tree)->u64 fails { Error } {
+ let before = child(child(tr,"w:trPr",t),"w:gridBefore",t); if before == 0 { return 0 }
+ let x = attr(before,"w:val",t).parse_u64() ?? fail Error.InvalidXml
+ if x > 63 { fail Error.InvalidXml }; x
+}
+fn grid_span(tc:u64,t:Tree)->u64 fails { Error } {
+ let span = child(child(tc,"w:tcPr",t),"w:gridSpan",t); if span == 0 { return 1 }
+ let x = attr(span,"w:val",t).parse_u64() ?? fail Error.InvalidXml
+ if x == 0 || x > 63 { fail Error.InvalidXml }; x
+}
+fn width_prop(n:u64,w:u64,mut t:Tree) { set(n,"w","$w",mut t); set(n,"type","dxa",mut t) }
+struct WidthChange { cell:u64, width:u64 }
+// widths are positive twips for each physical grid column.
+pub fn Document.style_table(mut d:Document,index:u64,widths:[u64],style:TableStyle) fails { Error } {
+ if widths.len == 0 || widths.len > 63 || !six_hex(style.border_color) || style.border_eighth_pt < 2 || style.border_eighth_pt > 96 ||
+ style.top > 31680 || style.right > 31680 || style.bottom > 31680 || style.left > 31680 { fail Error.InvalidArgument }
+ let total:u64 = 0
+ for w in widths { if w == 0 || w > 31680 { fail Error.InvalidArgument }; total += w }
+ if total > 31680 { fail Error.InvalidArgument }
+ let tb = body_table(d,index); if tb == 0 { fail Error.InvalidArgument }
+ let grid = child(tb,"w:tblGrid",d.tree); if grid == 0 { fail Error.InvalidXml }
+ let cols:Vec<u64> = []; let n = d.tree.nodes[grid].first
+ while n != 0 { if tag(n,d.tree) == "w:gridCol" { cols.push(n) }; n = d.tree.nodes[n].next }
+ if cols.len() != widths.len { fail Error.InvalidArgument }
+ let changes:Vec<WidthChange> = []; let tr = d.tree.nodes[tb].first
+ while tr != 0 {
+  if tag(tr,d.tree) == "w:tr" {
+   let col = row_start(tr,d.tree)?; let tc = d.tree.nodes[tr].first
+   while tc != 0 {
+    if tag(tc,d.tree) == "w:tc" {
+     let span = grid_span(tc,d.tree)?; if col+span > widths.len { fail Error.InvalidXml }
+     let w:u64 = 0; for i in col..col+span { w += widths[i] }
+     changes.push(WidthChange { cell:tc,width:w }); col += span
+    }; tc = d.tree.nodes[tc].next
+   }
+  }; tr = d.tree.nodes[tr].next
+ }
+ let pr = first_prop(tb,"w:tblPr",mut d.tree)
+ let wid = ordered(pr,"w:tblW",TABLE_ORDER,mut d.tree); width_prop(wid,total,mut d.tree)
+ let jc = ordered(pr,"w:jc",TABLE_ORDER,mut d.tree); set(jc,"val",match style.align { .Left => "left", .Center => "center", .Right => "right" },mut d.tree)
+ let border = ordered(pr,"w:tblBorders",TABLE_ORDER,mut d.tree)
+ let sides:[str;6] = ["w:top","w:left","w:bottom","w:right","w:insideH","w:insideV"]
+ let line = match style.border { .None => "nil", .Single => "single", .Double => "double", .Dashed => "dashed", .Dotted => "dotted" }
+ for side in sides {
+  let b = ordered(border,side,sides,mut d.tree); clear_direct_attrs(b,["w:themeColor","w:themeTint","w:themeShade"],mut d.tree); set(b,"val",line,mut d.tree); set(b,"sz","${style.border_eighth_pt}",mut d.tree); set(b,"color",style.border_color,mut d.tree)
+ }
+ let fix = ordered(pr,"w:tblLayout",TABLE_ORDER,mut d.tree); set(fix,"type","fixed",mut d.tree)
+ let mar = ordered(pr,"w:tblCellMar",TABLE_ORDER,mut d.tree)
+ let pads:[u64;4] = [style.top,style.left,style.bottom,style.right]
+ for i in 0..4 { let m = ordered(mar,sides[i],sides,mut d.tree); width_prop(m,pads[i],mut d.tree) }
+ for i in 0..cols.len() { set(cols[i],"w","${widths[i]}",mut d.tree) }
+ for change in changes { let cp = first_prop(change.cell,"w:tcPr",mut d.tree); let w = ordered(cp,"w:tcW",CELL_ORDER,mut d.tree); width_prop(w,change.width,mut d.tree) }
+}
+// Coordinates are zero-based grid coordinates. A horizontally merged range
+// addresses its physical cell; vertically merged rows can be styled separately.
+pub fn Document.style_cell(mut d:Document,index:u64,row:u64,column:u64,style:CellStyle) fails { Error } {
+ if !six_hex(style.fill) { fail Error.InvalidArgument }
+ let tb = body_table(d,index); if tb == 0 { fail Error.InvalidArgument }
+ let tr = d.tree.nodes[tb].first; let y:u64 = 0
+ while tr != 0 {
+  if tag(tr,d.tree) == "w:tr" {
+   if y == row {
+    let c = row_start(tr,d.tree)?; let tc = d.tree.nodes[tr].first
+    while tc != 0 {
+     if tag(tc,d.tree) == "w:tc" {
+      let span = grid_span(tc,d.tree)?
+      if column >= c && column < c+span {
+       let pr = first_prop(tc,"w:tcPr",mut d.tree)
+       let sh = ordered(pr,"w:shd",CELL_ORDER,mut d.tree)
+       clear_direct_attrs(sh,["w:themeFill","w:themeFillTint","w:themeFillShade","w:themeColor","w:themeTint","w:themeShade"],mut d.tree)
+       set(sh,"val","clear",mut d.tree); set(sh,"fill",style.fill,mut d.tree)
+       let v = ordered(pr,"w:vAlign",CELL_ORDER,mut d.tree); set(v,"val",match style.vertical { .Top => "top", .Center => "center", .Bottom => "bottom" },mut d.tree)
+       return
+      }; c += span
+     }; tc = d.tree.nodes[tc].next
+    }; fail Error.InvalidArgument
+   }; y += 1
+  }; tr = d.tree.nodes[tr].next
+ }; fail Error.InvalidArgument
+}
+
+pub enum ImageWrap { Square, TopBottom, BehindText, InFrontOfText }
+pub enum HorizontalOrigin { Page, Margin, Column }
+pub enum VerticalOrigin { Page, Margin, Paragraph }
+pub struct ImagePosition {
+ pub wrap:ImageWrap = .Square,
+ pub horizontal:HorizontalOrigin = .Margin, pub vertical:VerticalOrigin = .Paragraph,
+ pub x_px:i64 = 0, pub y_px:i64 = 0, pub gap_px:u64 = 8
+}
+pub fn Document.anchored_image(mut d:Document,kind:ImageKind,bytes:[u8],width_px:u64,height_px:u64,description:str,position:ImagePosition) fails { Error } {
+ if position.x_px < -200000 || position.x_px > 200000 || position.y_px < -200000 || position.y_px > 200000 || position.gap_px > 10000 { fail Error.InvalidArgument }
+ d.image(kind,bytes,width_px,height_px,description)?
+ let sec = child(d.body,"w:sectPr",d.tree)
+ let p = if sec == 0 { d.tree.nodes[d.body].last } else { d.tree.nodes[sec].prev }
+ let drawing = child(child(p,"w:r",d.tree),"w:drawing",d.tree)
+ let a = child(drawing,"wp:inline",d.tree); d.tree.nodes[a].name = "wp:anchor"
+ let gap = "${position.gap_px*9525}"
+ attribute(a,"distT",gap,mut d.tree); attribute(a,"distB",gap,mut d.tree); attribute(a,"distL",gap,mut d.tree); attribute(a,"distR",gap,mut d.tree)
+ attribute(a,"simplePos","0",mut d.tree); attribute(a,"relativeHeight","1",mut d.tree)
+ attribute(a,"behindDoc",if position.wrap is .BehindText { "1" } else { "0" },mut d.tree)
+ attribute(a,"locked","0",mut d.tree); attribute(a,"layoutInCell","1",mut d.tree); attribute(a,"allowOverlap","1",mut d.tree)
+ let extent = child(a,"wp:extent",d.tree)
+ let simple = element(0,"wp:simplePos",mut d.tree); place(a,0,extent,simple,mut d.tree)
+ attribute(simple,"x","0",mut d.tree); attribute(simple,"y","0",mut d.tree)
+ let h = element(0,"wp:positionH",mut d.tree); place(a,0,extent,h,mut d.tree)
+ attribute(h,"relativeFrom",match position.horizontal { .Page => "page", .Margin => "margin", .Column => "column" },mut d.tree)
+ let hpos = element(h,"wp:posOffset",mut d.tree); replaceText(hpos,"${position.x_px*9525}",mut d.tree)
+ let v = element(0,"wp:positionV",mut d.tree); place(a,0,extent,v,mut d.tree)
+ attribute(v,"relativeFrom",match position.vertical { .Page => "page", .Margin => "margin", .Paragraph => "paragraph" },mut d.tree)
+ let vpos = element(v,"wp:posOffset",mut d.tree); replaceText(vpos,"${position.y_px*9525}",mut d.tree)
+ let wrap = element(0,match position.wrap { .Square => "wp:wrapSquare", .TopBottom => "wp:wrapTopAndBottom", .BehindText | .InFrontOfText => "wp:wrapNone" },mut d.tree)
+ place(a,1,extent,wrap,mut d.tree)
+ if position.wrap is .Square { attribute(wrap,"wrapText","bothSides",mut d.tree) }
+}

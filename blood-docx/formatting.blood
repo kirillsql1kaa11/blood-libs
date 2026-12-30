@@ -91,14 +91,21 @@ fn section_prop(mut d:Document,key:str,existing:bool)->u64 {
  place(s,if c == 0 { 1 } else { 0 },c,n,mut d.tree)
  n
 }
-pub fn Document.page_layout(mut d:Document,layout:PageLayout) fails { Error } {
+fn layout_ok(layout:PageLayout)->bool {
  if layout.width == 0 || layout.height == 0 || layout.width > 31680 || layout.height > 31680 ||
  layout.top > 31680 || layout.right > 31680 || layout.bottom > 31680 || layout.left > 31680 ||
- layout.header > 31680 || layout.footer > 31680 { fail Error.InvalidArgument }
+ layout.header > 31680 || layout.footer > 31680 { return false }
  let lo = if layout.width < layout.height { layout.width } else { layout.height }
  let hi = if layout.width > layout.height { layout.width } else { layout.height }
  let w = if layout.landscape { hi } else { lo }; let h = if layout.landscape { lo } else { hi }
- if layout.left+layout.right >= w || layout.top+layout.bottom >= h { fail Error.InvalidArgument }
+ if layout.left+layout.right >= w || layout.top+layout.bottom >= h { return false }
+ true
+}
+pub fn Document.page_layout(mut d:Document,layout:PageLayout) fails { Error } {
+ if !layout_ok(layout) { fail Error.InvalidArgument }
+ let lo = if layout.width < layout.height { layout.width } else { layout.height }
+ let hi = if layout.width > layout.height { layout.width } else { layout.height }
+ let w = if layout.landscape { hi } else { lo }; let h = if layout.landscape { lo } else { hi }
  let sz = section_prop(mut d,"w:pgSz",true)
  set(sz,"w","$w",mut d.tree); set(sz,"h","$h",mut d.tree)
  set(sz,"orient",if layout.landscape { "landscape" } else { "portrait" },mut d.tree)
@@ -175,6 +182,19 @@ pub fn Document.merge_cells(mut d:Document,table_index:u64,m:CellMerge) fails { 
  }
  if cells.len() != m.rows*m.columns { fail Error.InvalidArgument }
  if cells.len() == 1 { return }
+ // A merge performed AFTER a fixed-width table style must update the
+ // surviving preferred cell width, not just its gridSpan. Other width
+ // units or incomplete widths in imported files are left untouched.
+ let merged_widths:Vec<u64> = []
+ for y in 0..m.rows {
+  let total:u64 = 0; let measured = true
+  for x in 0..m.columns {
+   let n = child(child(cells[y*m.columns+x],"w:tcPr",d.tree),"w:tcW",d.tree)
+   let w = attr(n,"w:w",d.tree).parse_u64() ?? 0
+   if attr(n,"w:type",d.tree) != "dxa" || w == 0 || w > 31680 { measured = false } else { total += w }
+  }
+  merged_widths.push(if measured && total <= 31680 { total } else { 0u64 })
+ }
  let anchor = cells[0]
  for y in 0..m.rows { for x in 0..m.columns {
   let cell = cells[y*m.columns+x]
@@ -191,6 +211,7 @@ pub fn Document.merge_cells(mut d:Document,table_index:u64,m:CellMerge) fails { 
     cp = element(0,"w:tcPr",mut d.tree); let first = d.tree.nodes[cell].first
     place(cell,if first == 0 { 1 } else { 0 },first,cp,mut d.tree)
    }
+   if merged_widths[y] != 0 { set(child(cp,"w:tcW",d.tree),"w","${merged_widths[y]}",mut d.tree) }
    let insert = d.tree.nodes[cp].first
    while insert != 0 && (tag(insert,d.tree) == "w:cnfStyle" || tag(insert,d.tree) == "w:tcW" || tag(insert,d.tree) == "w:gridSpan" || tag(insert,d.tree) == "") { insert = d.tree.nodes[insert].next }
    if m.columns > 1 {

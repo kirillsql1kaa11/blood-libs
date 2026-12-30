@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="title description">
+  <title id="title">Blood SysInfo</title><desc id="description">Processor with activity bars</desc>
+  <path fill="#191318" stroke="#763247" stroke-width="2" d="M5 1h48l10 10v48l-4 4H11L1 53V5z"/>
+  <path stroke="#f3e5e3" stroke-width="3" stroke-linecap="square" d="M20 9v8m12-8v8m12-8v8M20 47v8m12-8v8m12-8v8M9 20h8M9 32h8M9 44h8m30-24h8m-8 12h8m-8 12h8"/>
+  <rect x="15" y="15" width="34" height="34" fill="#f3e5e3" rx="3"/>
+  <path fill="#b52548" d="M21 33h5v9h-5zM29 23h6v19h-6zM38 28h5v14h-5z"/>
+</svg>
