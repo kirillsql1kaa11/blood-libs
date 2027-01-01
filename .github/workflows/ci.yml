@@ -157,6 +157,12 @@ jobs:
       - name: Verify native Excel PivotTables, rules, validation and edit protection
         run: '"$RUNNER_TEMP/office-checks/bin/python" blood-xlsx/qa/verify_advanced.py'
 
+      - name: Verify native HTML conversion, OMML equations and Word notes
+        run: '"$RUNNER_TEMP/office-checks/bin/python" blood-docx/tools/check_publishing.py'
+
+      - name: Verify Excel formula recalculation, sparkline XML and JSON exchange
+        run: '"$RUNNER_TEMP/office-checks/bin/python" blood-xlsx/qa/verify_calculation.py'
+
       - name: Opt-in live GitHub release metadata probe (no download)
         if: github.event_name == 'workflow_dispatch'
         run: python3 blood-updater/smoke/github_release.py
