@@ -29,6 +29,7 @@ def check_atelier(browser,base,en):
     route("richblocks");page.get_by_role("button",name="List",exact=True).click();page.get_by_label("List item 1",exact=True).fill("First")
     expect(page.locator("#snippet")).to_contain_text('add_list(["First"')
     page.get_by_role("button",name="Image",exact=True).click();expect(page.get_by_role("img",name="Diagonal signal bands")).to_be_visible()
+    expect(page.locator("#snippet")).to_contain_text('\nlet _ = doc.add_image(image,')
     route("seriesplot");page.get_by_role("button",name="+",exact=True).click();expect(page.locator(".at-chart")).not_to_have_attribute("data-window","0:11")
     page.get_by_role("button",name="Echo").click();expect(page.locator("#snippet")).to_contain_text(".Toggle(1)")
     page.get_by_role("button",name="Fit",exact=True).click()

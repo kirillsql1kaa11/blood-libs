@@ -37,6 +37,8 @@ def examples(base):
                 if key == "searchbar":
                     # A typed value is data, not a Blood interpolation or a code token.
                     page.locator("#ga-query").fill('Price $5 / \"поиск\"')
+                if key == "richblocks":
+                    page.get_by_role("button", name="Image", exact=True).click()
                 snippet = page.locator("#snippet").inner_text()
                 # Two original demo snippets carry their own example enum; below they
                 # share an equivalent enum with the other view fragments.
@@ -83,6 +85,8 @@ enum Msg {
         sample.mkdir()
         (sample / "package.blood").write_text(manifest + "\n", encoding="utf-8")
         def definition(lang, key, snippet):
+            if key == "richblocks":
+                return f"pub fn view_{lang}_{key}(mut v: ui.View<Msg>, image: ui.ImageId) {{\n{snippet}\n}}"
             if key == "multiwindow":
                 return f"pub fn windows_{lang}() needs {{ui.WindowHost}} {{\n{snippet}\n}}"
             return f"pub fn view_{lang}_{key}(mut v: ui.View<Msg>) {{\n{snippet}\n}}"

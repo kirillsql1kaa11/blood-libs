@@ -77,6 +77,12 @@ test "bui.atelier native inputs and accessible controls dispatch through actual 
     let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
     w.input_with(mut s,.Focus{id:endpoints.child("from").child("action")},draw,on)
     w.input_with(mut s,.Key{key:.Right},draw,on);assert s.series.range()==.Some(bui.IndexRange{first:1,last:2})
+    let .Some(box)=w.rect_of(root.child("series").child("plot")) else {assert false;return}
+    let x=box.x+12.0+(box.w-24.0)/3.0
+    let y=box.y+30.0
+    w.input_with(mut s,.Move{x,y},draw,on);assert s.series.cursor()==.Some(1u64)
+    w.input_with(mut s,.Down{x,y},draw,on);assert s.series.range()==.Some(bui.IndexRange{first:1,last:1})
+    w.input_with(mut s,.Up{x,y},draw,on)
     let cell=root.child("document").index(0).index(0).child("cell1")
     w.input_with(mut s,.Focus{id:cell},draw,on);w.input_with(mut s,.Key{key:.Char{ch:'a'},mods:ui.Mods{cmd:true}},draw,on)
     w.input_with(mut s,.Commit{text:"New"},draw,on);assert s.doc.blocks[0].items[1]=="New"
