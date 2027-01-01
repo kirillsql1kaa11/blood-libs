@@ -1,0 +1,76 @@
+namespace docx.checks
+
+test "HTML import retains heading levels, CSS inheritance, whitespace and links as native OOXML" {
+ let d=docx.Document.from_html(r#"<!doctype html><HTML><head><title>ignored</title></head><body><H2 align=center>Résumé &amp; 数</H2><p style='font-family:Calibri;font-size:12pt;color:#c04'>A <strong>B <i>C</i></strong> <u>D</u><br>E <a href='https://example.org/a?x=1&amp;y=2'>visit</a></p></body></HTML>"#)?
+ assert d.text()=="Résumé & 数\nA B C D\nE visit\n"
+ let z=zip.Archive.from_bytes(d.bytes()?)?; let s=xmlpart(z,"word/document.xml")?
+ assert s.contains("w:outlineLvl w:val=\"1\"") && s.contains("w:jc w:val=\"center\"") && s.contains("w:color w:val=\"cc0044\"")
+ assert s.contains("w:sz w:val=\"24\"") && s.contains("w:rFonts w:ascii=\"Calibri\"") && s.contains("<w:b/>") && s.contains("<w:i/>") && s.contains("<w:u ") && s.contains("<w:br/>")
+ assert xmlpart(z,"word/_rels/document.xml.rels")?.contains("https://example.org/a?x=1&amp;y=2") && !s.contains("altChunk")
+}
+test "HTML normal forms and resources: optional ends, lists, tables, preformatted text, no active parts" {
+ let d=docx.Document.from_html(r#"<div>start <b>here</b>, now<!-- hide --><p>one<p>two</div><ol start=3><li>alpha<li>beta</ol><table><tr><th>Qty<th>Label<tr><td>12<td><em>boxes</em></table><pre>A
+  B</pre><SCRIPT>if (a < b) hidden()</SCRIPT><div hidden>private</div><IMG src='https://unused.test/pixel' alt='diagram'><a href='file:///secret'>label</a>"#)?
+ let z=zip.Archive.from_bytes(d.bytes()?)?; let s=xmlpart(z,"word/document.xml")?; let plain=d.text()
+ assert plain.starts_with("start here, now\none\ntwo\n") && plain.contains("alpha\nbeta") && plain.contains("boxes") && plain.contains("A\n  B")
+ assert plain.contains("diagramlabel") && !plain.contains("hidden") && !plain.contains("private")
+ assert std.text.count(s,"<w:tr>")==2 && std.text.count(s,"<w:tc>")==4 && std.text.count(s,"<w:numPr>")==2
+ assert !s.contains("<w:hyperlink") && !s.contains("<w:drawing") && !xmlpart(z,"word/_rels/document.xml.rels")?.contains("External")
+}
+test "HTML rejects declarations and unsupported spans, decodes entities and does not escape markup twice" {
+ assert try { let ignored=docx.Document.from_html("<!ENTITY bad 'bad'><p>oops</p>")?; false } catch { _=>true }
+ assert try { let ignored=docx.Document.from_html("<table><tr><td colspan=3>A</td></tr></table>")?; false } catch { _=>true }
+ let d=docx.Document.from_html("<p>&copy; &lt;b&gt; &amp; &#x1F680;</p>")?
+ assert d.text()=="© <b> & 🚀\n"
+}
+test "editable OMML structures for fractions, grouped exponents, sub and superscripts and radicals" {
+ let d=docx.Document.new()?; d.equation(r#"x_{i}^{2}+\frac{α}{\sqrt{β}}=\pi"#)?
+ let reopened=docx.Document.open(d.bytes()?)?; let z=zip.Archive.from_bytes(reopened.bytes()?)?; let s=xmlpart(z,"word/document.xml")?
+ assert s.contains("<m:oMathPara xmlns:m=") && s.contains("<m:oMath>") && s.contains("<m:sSubSup>") && s.contains("<m:sub>") && s.contains("<m:sup>")
+ assert s.contains("<m:f><m:num>") && s.contains("<m:den>") && s.contains("<m:rad>") && s.contains("<m:t>π</m:t>") && !s.contains("<w:drawing")
+}
+test "equation argument failures do not append half an equation to a document" {
+ let d=docx.Document.new()?; d.paragraph("keep"); let src=d.bytes()?
+ for bad in ["","x^",r#"\frac{1}"#,r#"\unknown{n}"#,"a^2^3","unclosed{","x_{1}}","x_{}"] {
+  assert try { d.equation(bad)?; false } catch { _=>true }; assert std.bytes.eq(d.bytes()?,src)
+ }
+ d.equation(r#"{a+b}^2 = a^2+2ab+b^2"#)?
+}
+test "independent footnote and endnote stores retain reference anchors and preserve before/after open" {
+ let d=docx.Document.new()?; d.paragraph("first"); d.paragraph("second")
+ assert d.footnote(1,"Foot A\nNext line")?==1
+ assert d.endnote(0,"End & Unicode Ж")?==1
+ let reopened=docx.Document.open(d.bytes()?)?; assert reopened.footnote(0,"Foot B")?==2
+ let z=zip.Archive.from_bytes(reopened.bytes()?)?; let f=xmlpart(z,"word/footnotes.xml")?; let e=xmlpart(z,"word/endnotes.xml")?; let m=xmlpart(z,"word/document.xml")?
+ assert f.contains("w:type=\"separator\"") && f.contains("w:type=\"continuationSeparator\"") && std.text.count(f,"<w:footnoteRef/>")==2
+ assert f.contains("Foot A") && f.contains("Next line") && f.contains("Foot B") && e.contains("End &amp; Unicode Ж")
+ assert std.text.count(m,"<w:footnoteReference ")==2 && std.text.count(m,"<w:endnoteReference ")==1
+ assert xmlpart(z,"[Content_Types].xml")?.contains("footnotes+xml") && xmlpart(z,"[Content_Types].xml")?.contains("endnotes+xml")
+ let rel=xmlpart(z,"word/_rels/document.xml.rels")?; assert std.text.count(rel,"/footnotes\"")==1 && std.text.count(rel,"/endnotes\"")==1
+}
+test "note text and paragraph argument validation are non-mutating; a second document containing notes cannot be silently merged" {
+ let d=docx.Document.new()?; d.paragraph("a"); let bytes=d.bytes()?
+ assert try { let id=d.endnote(1,"no paragraph")?; false } catch { _=>true }
+ assert try { let id=d.footnote(0," ") ?; false } catch { _=>true }; assert std.bytes.eq(d.bytes()?,bytes)
+ let other=docx.Document.new()?; other.paragraph("source"); let id=other.footnote(0,"note")?
+ assert try { let result=d.merged(other)?; false } catch { _=>true }
+}
+test "omitted raw text, list paragraphs and preformatted tabs" {
+ let d=docx.Document.from_html("<ol><li><p>one</p><p>two</p></li></ol><script>x='</scripted><p>ignore</p>';</script><i style='display: none'>hidden</i><pre>a\tb</pre>")?
+ assert d.text()=="one\ntwo\na\tb\n"
+ let z=zip.Archive.from_bytes(d.bytes()?)?; let s=xmlpart(z,"word/document.xml")?
+ assert std.text.count(s,"<w:p>")==3 && std.text.count(s,"<w:numPr>")==1 && s.contains("<w:tab/>")
+}
+test "adding to an imported nonstandard footnote target retains unrelated parts and note IDs" {
+ let d=docx.Document.new()?; d.paragraph("first"); let old=d.footnote(0,"initial")?
+ let z=zip.Archive.from_bytes(d.bytes()?)?; let key="word/footnotes.xml"; let renamed="word/custom-notes.xml"
+ let notes=xmlpart(z,key)?.replace("w:id=\"1\"","w:id=\"42\"")
+ let refs=xmlpart(z,"word/_rels/document.xml.rels")?.replace("footnotes.xml","custom-notes.xml")
+ let types=xmlpart(z,"[Content_Types].xml")?.replace(key,renamed)
+ let main=xmlpart(z,"word/document.xml")?.replace("w:id=\"1\"","w:id=\"42\"")
+ let removed=z.remove(key); z.put(renamed,notes,.Deflated)?; z.put("word/_rels/document.xml.rels",refs,.Deflated)?
+ z.put("[Content_Types].xml",types,.Deflated)?; z.put("word/document.xml",main,.Deflated)?; z.put("keep.bin","opaque",.Stored)?
+ let newer=docx.Document.open(z.to_bytes())?; assert newer.footnote(0,"another")?==43
+ let a=zip.Archive.from_bytes(newer.bytes()?)?; assert a.find(key) is .None
+ assert xmlpart(a,renamed)?.contains("w:id=\"42\"") && xmlpart(a,renamed)?.contains("w:id=\"43\"") && xmlpart(a,"keep.bin")?=="opaque"
+}

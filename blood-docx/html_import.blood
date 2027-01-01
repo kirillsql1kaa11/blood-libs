@@ -1,0 +1,241 @@
+namespace docx
+
+// Offline rich-text import. This bounded fragment tokenizer is not a browser:
+// no scripts, CSS cascade, external stylesheets, filesystem access or HTML in the package.
+fn hspace(c:u8)->bool { c==9 || c==10 || c==12 || c==13 || c==32 }
+fn hname(c:u8)->bool { std.text.is_ascii_alnum(c) || c=='-' || c=='_' || c==':' }
+fn happly_close(k:str,p:u64,t:Tree)->u64 {
+ let n=p
+ while n>1 {
+  let name=tag(n,t); if name==k { return t.nodes[n].parent }
+  if (k=="li" && (name=="ul" || name=="ol")) || ((k=="td" || k=="th") && name=="tr") || (k=="tr" && name=="table") { break }
+  n=t.nodes[n].parent
+ }; p
+}
+fn h_void(k:str)->bool {
+ k=="br" || k=="hr" || k=="img" || k=="meta" || k=="link" || k=="input" || k=="source" || k=="area" || k=="base" || k=="col" || k=="embed" || k=="param" || k=="track" || k=="wbr"
+}
+fn h_block(k:str)->bool {
+ k=="p" || k=="div" || k=="article" || k=="section" || k=="header" || k=="footer" || k=="main" || k=="blockquote" || k=="pre" || k=="ul" || k=="ol" || k=="li" || k=="table" || k=="hr" || k=="h1" || k=="h2" || k=="h3" || k=="h4" || k=="h5" || k=="h6"
+}
+fn h_decode(s:str,att:bool)->str fails { Error } {
+ let v=html.decode_entities_in(s,if att { .Attribute } else { .Data })
+ if !xml_chars(v,1048576) { fail Error.InvalidArgument }; v
+}
+fn html_tree(src:str)->Tree fails { Error } {
+ if !xml_chars(src,1048576) { fail Error.InvalidArgument }
+ let t=Tree {}; t.nodes.push(Node {}); t.nodes.push(Node {})
+ let b:[u8]=src; let low=std.text.ascii_lower_str(src)
+ let i:u64=0; let p:u64=1; let link_count:u64=0; let list_count:u64=0
+ while i<b.len {
+  if t.nodes.len()>32768 { fail Error.InvalidArgument }
+  let close_tag=b[i]=='<' && i+1<b.len && b[i+1]=='/'
+  let at=if close_tag { i+2 } else { i+1 }
+  if b[i]=='<' && i+4<=b.len && subtext(src,i,i+4)=="<!--" {
+   let end=src.find_from("-->",i+4) ?? fail Error.InvalidArgument; i=end+3; continue
+  }
+  if b[i]=='<' && i+9<=b.len && subtext(low,i,i+9)=="<!doctype" {
+   let end=src.find_from(">",i+9) ?? fail Error.InvalidArgument
+   if subtext(low,i+9,end).trim()!="html" { fail Error.InvalidArgument }
+   i=end+1; continue
+  }
+  if b[i]=='<' && i+1<b.len && (b[i+1]=='!' || b[i+1]=='?') { fail Error.InvalidArgument }
+  if b[i]!='<' || at>=b.len || !std.text.is_ascii_alpha(b[at]) {
+   let end=src.find_from("<",i+1) ?? b.len
+   let n=element(p,"",mut t); t.nodes[n].text=h_decode(subtext(src,i,end),false)?; i=end; continue
+  }
+  i=at; while i<b.len && hname(b[i]) { i+=1 }; let key=subtext(low,at,i)
+  if close_tag {
+   while i<b.len && hspace(b[i]) { i+=1 }; if i>=b.len || b[i]!='>' { fail Error.InvalidArgument }
+   p=happly_close(key,p,t); i+=1; continue
+  }
+  if h_block(key) { p=happly_close("p",p,t) }
+  if key=="li" || key=="tr" { p=happly_close(key,p,t) }
+  if key=="td" || key=="th" { p=happly_close("td",p,t); p=happly_close("th",p,t) }
+  let node=element(p,key,mut t); let empty=false; let attr_count:u64=0
+  loop {
+   while i<b.len && hspace(b[i]) { i+=1 }; if i>=b.len { fail Error.InvalidArgument }
+   if b[i]=='>' { i+=1; break }
+   if b[i]=='/' && i+1<b.len && b[i+1]=='>' { i+=2; empty=true; break }
+   let st=i; while i<b.len && hname(b[i]) { i+=1 }; if i==st { fail Error.InvalidArgument }
+   let key2=subtext(low,st,i); attr_count+=1; if attr_count>64 { fail Error.InvalidArgument }
+   while i<b.len && hspace(b[i]) { i+=1 }; let val=""
+   if i<b.len && b[i]=='=' {
+    i+=1; while i<b.len && hspace(b[i]) { i+=1 }; if i>=b.len { fail Error.InvalidArgument }
+    if b[i]==34 || b[i]==39 {
+     let q=b[i]; i+=1; let st=i; while i<b.len && b[i]!=q { i+=1 }
+     if i>=b.len { fail Error.InvalidArgument }; val=h_decode(subtext(src,st,i),true)?; i+=1
+    } else {
+     let st=i; while i<b.len && !hspace(b[i]) && b[i]!='>' { i+=1 }; if i==st { fail Error.InvalidArgument }
+     val=h_decode(subtext(src,st,i),true)?
+    }
+   }
+   if key2=="style" || key2=="href" || key2=="alt" || key2=="color" || key2=="face" || key2=="align" || key2=="start" || key2=="rowspan" || key2=="colspan" || key2=="hidden" {
+    if key2=="hidden" { val="yes" }; attribute(node,key2,val,mut t)
+   }
+  }
+  if key=="script" || key=="style" {
+   // Raw-text contents do not enter the output, even when they contain '<'.
+   if !empty {
+    let cursor=i
+    loop {
+     let end=low.find_from("</$key",cursor) ?? b.len
+     if end==b.len { i=end; break }
+     cursor=end+key.len()+2
+     if cursor<b.len && (b[cursor]=='>' || b[cursor]=='/' || hspace(b[cursor])) {
+      i=(src.find_from(">",cursor) ?? fail Error.InvalidArgument)+1; break
+     }
+    }
+   }; continue
+  }
+  if key=="a" { link_count+=1; if link_count>512 { fail Error.InvalidArgument } }
+  if key=="ul" || key=="ol" { list_count+=1; if list_count>256 { fail Error.InvalidArgument } }
+  if !empty && !h_void(key) {
+   p=node; let depth:u64=0; let n=p; while n>1 { depth+=1; n=t.nodes[n].parent }; if depth>64 { fail Error.InvalidArgument }
+  }
+ }; t
+}
+
+struct HtmlStyle { run:RunStyle=RunStyle {}, align:str="", pre:bool=false }
+fn h_color(s:str)->str {
+ let v=s.lower().trim()
+ if v.starts_with("#") {
+  let hex=subtext(v,1,v.len()); if six_hex(hex) { return hex }
+  if hex.len()==3 { let a=subtext(hex,0,1); let b=subtext(hex,1,2); let c=subtext(hex,2,3); let full="$a$a$b$b$c$c"; if six_hex(full) { return full } }
+ }
+ match v { "black"=>"000000","white"=>"ffffff","red"=>"ff0000","green"=>"008000","blue"=>"0000ff","navy"=>"000080","gray"=>"808080","grey"=>"808080","teal"=>"008080","maroon"=>"800000","purple"=>"800080","orange"=>"ffa500",_=>"" }
+}
+fn h_size(s:str)->u64 {
+ if !(s.ends_with("pt") || s.ends_with("px")) || s.len()<3 { return 0 }
+ let n=subtext(s,0,s.len()-2); let whole=n.parse_u64() ?? 0
+ if whole==0 || whole>819 { return 0 }; if s.ends_with("pt") { return whole*2 }; (whole*3+1)/2
+}
+fn h_css(s:str,mut out:HtmlStyle) {
+ for rule in s.split(";") {
+  let pos=rule.find(":") ?? rule.len(); if pos==rule.len() { continue }
+  let k=subtext(rule,0,pos).trim().lower(); let val=subtext(rule,pos+1,rule.len()).trim(); let v=val.lower()
+  if k=="color" { let color=h_color(v); if color!="" { out.run.color=color.clone() } }
+  if k=="font-family" {
+   let first=val.find(",") ?? val.len(); let family=subtext(val,0,first).trim()
+   if family.len()>1 && ((family.starts_with("'") && family.ends_with("'")) || (family.starts_with("\"") && family.ends_with("\""))) { family=subtext(family,1,family.len()-1) }
+   if family!="" && family.len()<=128 { out.run.font=move family }
+  }
+  if k=="font-size" { let size=h_size(v); if size>=2 && size<=1638 { out.run.half_points=size } }
+  if k=="font-weight" { let weight=v.parse_u64() ?? 0; if v=="bold" || v=="bolder" || weight>=600 { out.run.bold=true } else if v=="normal" || weight>0 { out.run.bold=false } }
+  if k=="font-style" { if v=="italic" || v=="oblique" { out.run.italic=true } else if v=="normal" { out.run.italic=false } }
+  if k=="text-decoration" || k=="text-decoration-line" { out.run.underline=v.contains("underline"); out.run.strike=v.contains("line-through") }
+  if k=="text-align" { if v=="left" || v=="center" || v=="right" { out.align=v.clone() } else if v=="justify" { out.align="both" } }
+  if k=="white-space" { if v=="pre" || v=="pre-wrap" { out.pre=true } else if v=="normal" { out.pre=false } }
+ }
+}
+fn h_style(n:u64,src:Tree,base:HtmlStyle)->HtmlStyle {
+ let k=tag(n,src); let out=HtmlStyle { run:RunStyle { font:base.run.font.clone(), color:base.run.color.clone(), half_points:base.run.half_points,
+ bold:base.run.bold,italic:base.run.italic,underline:base.run.underline,strike:base.run.strike },align:base.align.clone(),pre:base.pre }
+ if k=="b" || k=="strong" || k=="th" { out.run.bold=true }; if k=="i" || k=="em" { out.run.italic=true }
+ if k=="u" || k=="ins" { out.run.underline=true }; if k=="del" || k=="s" || k=="strike" { out.run.strike=true }
+ if k=="code" || k=="pre" { out.run.font="Consolas" }; if k=="pre" { out.pre=true }
+ if k=="font" { let color=h_color(attr(n,"color",src)); if color!="" { out.run.color=move color }
+ let face=attr(n,"face",src); if face!="" && face.len()<=128 { out.run.font=move face } }
+ if k=="a" && valid_url(attr(n,"href",src)) { out.run.underline=true; out.run.color="0563C1" }
+ let level=if k.len()==2 && k.starts_with("h") { subtext(k,1,2).parse_u64() ?? 0 } else { 0u64 }
+ if level>=1 && level<=6 { out.run.bold=true; out.run.half_points=40-level*3 }
+ let align=attr(n,"align",src); if align!="" { h_css("text-align:$align",mut out) }
+ h_css(attr(n,"style",src),mut out); out
+}
+struct HtmlFlow { p:u64=0, seen:bool=false, pending:bool=false }
+fn h_para(mut d:Document,mut f:HtmlFlow,s:HtmlStyle,host:u64)->u64 {
+ if f.p==0 {
+  f.p=if host==0 { block(mut d,"w:p") } else { element(host,"w:p",mut d.tree) }
+  if s.align!="" { let pr=element(f.p,"w:pPr",mut d.tree); let a=valnode(pr,"w:jc",s.align,mut d.tree) }
+ }; f.p
+}
+fn h_break(p:u64,mut d:Document) { let r=element(p,"w:r",mut d.tree); let br=element(r,"w:br",mut d.tree) }
+fn h_write(value:str,s:HtmlStyle,mut f:HtmlFlow,host:u64,parent:u64,mut d:Document) {
+ let b:[u8]=value; let buf=""
+ if s.pre {
+  let p=h_para(mut d,mut f,s,host); let dest=if parent==0 { p } else { parent }
+  let lines=value.replace("\r\n","\n").replace("\r","\n"); let first=true
+  for line in lines.split("\n") {
+   if !first { h_break(dest,mut d) }; first=false; let initial=true
+   for segment in line.split("\t") {
+    if !initial { let r=element(dest,"w:r",mut d.tree); let tab=element(r,"w:tab",mut d.tree) }
+    initial=false; if segment!="" { rich_run(dest,segment,s.run,mut d.tree) }
+   }
+  }
+  f.seen=true; f.pending=false; return
+ }
+ let i:u64=0
+ while i<b.len {
+  if hspace(b[i]) { f.pending=f.seen; i+=1; continue }
+  let begin=i; while i<b.len && !hspace(b[i]) { i+=1 }
+  if f.pending { buf.push(" ") }; f.pending=false; buf.push(subtext(value,begin,i)); f.seen=true
+ }
+ if buf!="" { let p=h_para(mut d,mut f,s,host); rich_run(if parent==0 { p } else { parent },buf,s.run,mut d.tree) }
+}
+fn h_rows(n:u64,t:Tree,mut out:Vec<u64>) {
+ let c=t.nodes[n].first
+ while c!=0 { let k=tag(c,t); if k=="tr" { out.push(c) }
+ else if k=="thead" || k=="tbody" || k=="tfoot" { h_rows(c,t,mut out) }; c=t.nodes[c].next }
+}
+fn h_table(n:u64,src:Tree,s:HtmlStyle,host:u64,mut d:Document) fails { Error } {
+ let rows:Vec<u64>=[]; h_rows(n,src,mut rows); if rows.len()==0 { return }
+ let width:u64=0
+ for row in rows { let c=src.nodes[row].first; let count:u64=0
+  while c!=0 { let k=tag(c,src); if k=="td" || k=="th" {
+   let a=attr(c,"colspan",src); let b=attr(c,"rowspan",src); if (a!="" && a!="1") || (b!="" && b!="1") { fail Error.InvalidArgument }; count+=1
+  }; c=src.nodes[c].next }; if count>width { width=count }
+ }
+ if width==0 { return }; if width>63 || rows.len()*width>16384 { fail Error.InvalidArgument }
+ let tb=if host==0 { block(mut d,"w:tbl") } else { element(host,"w:tbl",mut d.tree) }
+ let pr=element(tb,"w:tblPr",mut d.tree); let tw=element(pr,"w:tblW",mut d.tree); set(tw,"w","0",mut d.tree); set(tw,"type","auto",mut d.tree)
+ let grid=element(tb,"w:tblGrid",mut d.tree); for i in 0..width { let col=element(grid,"w:gridCol",mut d.tree); set(col,"w","${8640u64/width}",mut d.tree) }
+ for row in rows {
+  let rowstyle=h_style(row,src,s); let tr=element(tb,"w:tr",mut d.tree); let c=src.nodes[row].first; let count:u64=0
+  while c!=0 { let k=tag(c,src); if k=="td" || k=="th" {
+   let tc=element(tr,"w:tc",mut d.tree); let flow=HtmlFlow {}; h_visit(c,src,rowstyle,mut flow,tc,0,"",mut d)?
+   if d.tree.nodes[tc].last==0 || tag(d.tree.nodes[tc].last,d.tree)!="w:p" { let e=element(tc,"w:p",mut d.tree) }; count+=1
+  }; c=src.nodes[c].next }
+  for i in count..width { let tc=element(tr,"w:tc",mut d.tree); let p=element(tc,"w:p",mut d.tree) }
+ }
+}
+fn h_visit(n:u64,src:Tree,inherit:HtmlStyle,mut flow:HtmlFlow,host:u64,parent:u64,list:str,mut d:Document) fails { Error } {
+ let k=tag(n,src)
+ if k=="" { h_write(src.nodes[n].text,inherit,mut flow,host,parent,mut d); return }
+ if k=="head" || k=="script" || k=="style" || k=="object" || k=="svg" || k=="canvas" || k=="iframe" || k=="template" || attr(n,"hidden",src)!="" { return }
+ for decl in attr(n,"style",src).split(";") {
+  let colon=decl.find(":") ?? decl.len()
+  if colon<decl.len() && subtext(decl,0,colon).trim().lower()=="display" && subtext(decl,colon+1,decl.len()).trim().lower()=="none" { return }
+ }
+ let s=h_style(n,src,inherit); let target=parent; let numbering=list.clone()
+ if k=="table" { flow=HtmlFlow {}; h_table(n,src,s,host,mut d)?; return }
+ if k=="br" { let p=h_para(mut d,mut flow,s,host); h_break(if target==0 { p } else { target },mut d); flow.seen=false; flow.pending=false; return }
+ if k=="img" { h_write(attr(n,"alt",src),s,mut flow,host,target,mut d); return }
+ let boundary=h_block(k) && parent==0
+ let first_list_para=k=="p" && tag(src.nodes[n].parent,src)=="li" && flow.p!=0 && !flow.seen && child(child(flow.p,"w:pPr",d.tree),"w:numPr",d.tree)!=0
+ if boundary && !first_list_para { flow=HtmlFlow {} }
+ if k=="ul" || k=="ol" {
+  let first=attr(n,"start",src).parse_u64() ?? 1; if first>2147483647 { fail Error.InvalidArgument }
+  numbering=new_list(mut d,if k=="ul" { .Bullets } else { .Numbered },first)?
+ }
+ let level=if k.len()==2 && k.starts_with("h") { subtext(k,1,2).parse_u64() ?? 0 } else { 0u64 }
+ if k=="p" || k=="li" || k=="pre" || (level>0 && level<7) {
+  let p=h_para(mut d,mut flow,s,host)
+  if (k=="li" && numbering!="") || (level>0 && level<7) {
+   let pr=ensure(p,"w:pPr",mut d.tree); let jc=child(pr,"w:jc",d.tree)
+   if level>0 && level<7 { let keep=element(0,"w:keepNext",mut d.tree); place(pr,if jc==0 { 1 } else { 0 },jc,keep,mut d.tree); let o=valnode(pr,"w:outlineLvl","${level-1}",mut d.tree) }
+   if k=="li" && numbering!="" { let np=element(0,"w:numPr",mut d.tree); place(pr,if jc==0 { 1 } else { 0 },jc,np,mut d.tree)
+    let lv=valnode(np,"w:ilvl","0",mut d.tree); let id=valnode(np,"w:numId",numbering,mut d.tree) }
+  }
+ }
+ if k=="a" && parent==0 && valid_url(attr(n,"href",src)) { let p=h_para(mut d,mut flow,s,host)
+  let rel=add_rel(mut d,"hyperlink",attr(n,"href",src),true)?; target=element(p,"w:hyperlink",mut d.tree)
+  attribute(target,"xmlns:r",RNS,mut d.tree); attribute(target,"r:id",rel,mut d.tree)
+ }
+ let c=src.nodes[n].first; while c!=0 { h_visit(c,src,s,mut flow,host,target,numbering,mut d)?; c=src.nodes[c].next }
+ if boundary { flow=HtmlFlow {} }
+}
+/// Import common rich HTML into native Word paragraphs, runs, lists, tables and links.
+pub fn Document.from_html(source:str)->Document fails { Error } {
+ let t=html_tree(source)?; let d=Document.new()?; let f=HtmlFlow {}
+ let c=t.nodes[1].first; while c!=0 { h_visit(c,t,HtmlStyle {},mut f,0,0,"",mut d)?; c=t.nodes[c].next }; d
+}

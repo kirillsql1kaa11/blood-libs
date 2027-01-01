@@ -1,0 +1,87 @@
+namespace docx
+
+// This is an intentionally small math input language, not an XML or TeX interpreter.
+// Each expression is parsed into a private tree before the destination is touched.
+const MATH_NS:str="http://schemas.openxmlformats.org/officeDocument/2006/math"
+struct EqCursor { at:u64=0 }
+fn eq_text(p:u64,s:str,mut t:Tree)->u64 {
+ let r=element(p,"m:r",mut t); let n=plain_text_el(r,"m:t",s,mut t)
+ if s.contains(" ") { attribute(n,"xml:space","preserve",mut t) }; r
+}
+fn eq_symbol(s:str)->str {
+ match s {
+ "alpha"=>"α", "beta"=>"β", "gamma"=>"γ", "delta"=>"δ", "theta"=>"θ", "lambda"=>"λ", "mu"=>"μ", "pi"=>"π", "sigma"=>"σ", "phi"=>"φ", "omega"=>"ω",
+ "Delta"=>"Δ", "Sigma"=>"Σ", "Omega"=>"Ω", "times"=>"×", "cdot"=>"·", "pm"=>"±", "le"=>"≤", "ge"=>"≥", "ne"=>"≠", "infty"=>"∞", "to"=>"→", _=>""
+ }
+}
+fn eq_group(s:str,mut st:EqCursor,p:u64,mut t:Tree,depth:u64) fails { Error } {
+ let b:[u8]=s
+ if st.at>=b.len || b[st.at]!='{' || depth>32 { fail Error.InvalidArgument }
+ st.at+=1; let start=st.at
+ eq_seq(s,mut st,p,mut t,depth)?
+ if st.at==start || st.at>=b.len || b[st.at]!='}' { fail Error.InvalidArgument }; st.at+=1
+}
+fn eq_atom(s:str,mut st:EqCursor,p:u64,mut t:Tree,depth:u64)->u64 fails { Error } {
+ let b:[u8]=s; let start=st.at
+ if start>=b.len || depth>32 { fail Error.InvalidArgument }; let c=b[start]
+ if c=='{' {
+  // A grouped base may contain several math children. Use a hidden-delimiter
+  // group, so moving one atom into a sub/sup slot never loses its siblings.
+  let grp=element(p,"m:d",mut t); let pr=element(grp,"m:dPr",mut t)
+  let v=element(pr,"m:begChr",mut t); attribute(v,"m:val","",mut t)
+  let w=element(pr,"m:endChr",mut t); attribute(w,"m:val","",mut t)
+  let e=element(grp,"m:e",mut t); eq_group(s,mut st,e,mut t,depth+1)?; return grp
+ }
+ if c=='^' || c=='_' || c=='}' { fail Error.InvalidArgument }
+ st.at+=1
+ if c==92 {
+  let name_at=st.at; while st.at<b.len && std.text.is_ascii_alpha(b[st.at]) { st.at+=1 }
+  if name_at==st.at {
+   if st.at>=b.len || !(b[st.at]=='{' || b[st.at]=='}' || b[st.at]=='^' || b[st.at]=='_' || b[st.at]==92) { fail Error.InvalidArgument }
+   st.at+=1; return eq_text(p,subtext(s,name_at,st.at),mut t)
+  }
+  let name=subtext(s,name_at,st.at)
+  if name=="frac" {
+   let f=element(p,"m:f",mut t); let num=element(f,"m:num",mut t); eq_group(s,mut st,num,mut t,depth+1)?
+   let den=element(f,"m:den",mut t); eq_group(s,mut st,den,mut t,depth+1)?; return f
+  }
+  if name=="sqrt" {
+   let r=element(p,"m:rad",mut t); let pr=element(r,"m:radPr",mut t); let hide=element(pr,"m:degHide",mut t); attribute(hide,"m:val","1",mut t)
+   let deg=element(r,"m:deg",mut t); let e=element(r,"m:e",mut t); eq_group(s,mut st,e,mut t,depth+1)?; return r
+  }
+  let symbol=eq_symbol(name); if symbol=="" { fail Error.InvalidArgument }; return eq_text(p,symbol,mut t)
+ }
+ while st.at<b.len && (b[st.at]&192u8)==128u8 { st.at+=1 }
+ eq_text(p,subtext(s,start,st.at),mut t)
+}
+fn eq_arg(s:str,mut st:EqCursor,p:u64,mut t:Tree,depth:u64) fails { Error } {
+ let b:[u8]=s; if st.at>=b.len { fail Error.InvalidArgument }
+ if b[st.at]=='{' { eq_group(s,mut st,p,mut t,depth+1)? }
+ else { let n=eq_atom(s,mut st,p,mut t,depth+1)? }
+}
+fn eq_seq(s:str,mut st:EqCursor,p:u64,mut t:Tree,depth:u64) fails { Error } {
+ let b:[u8]=s
+ while st.at<b.len && b[st.at]!='}' {
+  let base=eq_atom(s,mut st,p,mut t,depth)?
+  if st.at<b.len && (b[st.at]=='^' || b[st.at]=='_') {
+   let sub:u64=0; let sup:u64=0
+   while st.at<b.len && (b[st.at]=='^' || b[st.at]=='_') {
+    let c=b[st.at]; st.at+=1
+    if c=='_' { if sub!=0 { fail Error.InvalidArgument }; sub=element(0,"m:sub",mut t); eq_arg(s,mut st,sub,mut t,depth)? }
+    else { if sup!=0 { fail Error.InvalidArgument }; sup=element(0,"m:sup",mut t); eq_arg(s,mut st,sup,mut t,depth)? }
+   }
+   let wrap=element(p,if sub!=0 && sup!=0 { "m:sSubSup" } else if sub!=0 { "m:sSub" } else { "m:sSup" },mut t)
+   let e=element(wrap,"m:e",mut t); place(e,1,0,base,mut t)
+   if sub!=0 { place(wrap,1,0,sub,mut t) }; if sup!=0 { place(wrap,1,0,sup,mut t) }
+  }
+ }
+}
+/// Append an editable display equation (Office Math, not an image).
+pub fn Document.equation(mut d:Document,expression:str) fails { Error } {
+ if expression.trim()=="" || !xml_chars(expression,4096) || expression.contains("\n") || expression.contains("\t") || expression.contains("\r") { fail Error.InvalidArgument }
+ let t=Tree {}; t.nodes.push(Node {}); t.nodes.push(Node {})
+ let root=element(1,"m:oMathPara",mut t); attribute(root,"xmlns:m",MATH_NS,mut t)
+ let body=element(root,"m:oMath",mut t); let st=EqCursor {}; eq_seq(expression,mut st,body,mut t,0)?
+ if st.at!=expression.len() { fail Error.InvalidArgument }
+ let p=block(mut d,"w:p"); let added=clone_tree(root,t,p,mut d.tree)
+}

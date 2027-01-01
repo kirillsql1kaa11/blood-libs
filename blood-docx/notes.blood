@@ -1,0 +1,62 @@
+namespace docx
+
+// Anchor indices count direct body paragraphs only, matching apply_paragraph_style.
+fn body_para(d:Document,index:u64)->u64 fails { Error } {
+ let c=d.tree.nodes[d.body].first; let i:u64=0
+ while c!=0 { if tag(c,d.tree)=="w:p" { if i==index { return c }; i+=1 }; c=d.tree.nodes[c].next }
+ fail Error.InvalidArgument
+}
+fn note_mark(p:u64,kind:str,id:str,mut t:Tree) {
+ let r=element(p,"w:r",mut t); let pr=element(r,"w:rPr",mut t)
+ let a=valnode(pr,"w:vertAlign","superscript",mut t)
+ let n=element(r,kind,mut t); if id!="" { set(n,"id",id,mut t) }
+}
+fn append_note(mut d:Document,kind:str,index:u64,text:str)->u64 fails { Error } {
+ let p=body_para(d,index)?
+ if text.trim()=="" || !xml_chars(text,65536) { fail Error.InvalidArgument }
+ let group="${kind}s"; let type_uri="$RNS/$group"; let mime="${MIME}$group+xml"
+ let rels=getpart(d.archive,DOCRELS,"Relationships",PKGNS,false)?
+ let root=child(1,"Relationships",rels); let link=rels.nodes[root].first; let target=""
+ while link!=0 {
+  if tag(link,rels)=="Relationship" && attr(link,"Type",rels)==type_uri {
+   if target!="" || attr(link,"TargetMode",rels)=="External" { fail Error.InvalidXml }
+   target=attr(link,"Target",rels); if !local_target(target) || d.archive.find("word/$target") is .None { fail Error.InvalidXml }
+  }; link=rels.nodes[link].next
+ }
+ let fresh=target==""
+ if fresh { target="$group.xml"; if d.archive.find("word/$target") is .Some(_) { target=unused(d.archive,group,"xml") } }
+ let path="word/$target"; let story=getpart(d.archive,path,"w:$group",WNS,!fresh)?
+ let nr=child(1,"w:$group",story); let id:u64=1
+ if fresh {
+  let a=element(nr,"w:$kind",mut story); set(a,"id","-1",mut story); set(a,"type","separator",mut story)
+  let ap=element(a,"w:p",mut story); let ar=element(ap,"w:r",mut story); let sep=element(ar,"w:separator",mut story)
+  let b=element(nr,"w:$kind",mut story); set(b,"id","0",mut story); set(b,"type","continuationSeparator",mut story)
+  let bp=element(b,"w:p",mut story); let br=element(bp,"w:r",mut story); let cont=element(br,"w:continuationSeparator",mut story)
+ }
+ let c=story.nodes[nr].first
+ while c!=0 {
+  if tag(c,story)=="w:$kind" {
+   let v=attr(c,"w:id",story); let num=v.parse_i64() ?? fail Error.InvalidXml
+   if num>=2147483647 { fail Error.InvalidArgument }; if num>=0 && num.to_u64()>=id { id=num.to_u64()+1 }
+  }; c=story.nodes[c].next
+ }
+ let note=element(nr,"w:$kind",mut story); set(note,"id","$id",mut story)
+ let first=true
+ for line in text.replace("\r\n","\n").replace("\r","\n").split("\n") {
+  let para=element(note,"w:p",mut story)
+  if first { note_mark(para,"w:${kind}Ref","",mut story); first=false; rich_run(para," ",RunStyle {},mut story) }
+  rich_run(para,line,RunStyle {},mut story)
+ }
+ override_type(mut d.archive,path,mime)?
+ if fresh { let rid=add_rel(mut d,group,target,false)? }
+ savepart(mut d.archive,path,story)?
+ note_mark(p,"w:${kind}Reference","$id",mut d.tree); id
+}
+/// Append an automatically numbered footnote at the end of a top-level body paragraph.
+pub fn Document.footnote(mut d:Document,paragraph_index:u64,text:str)->u64 fails { Error } {
+ append_note(mut d,"footnote",paragraph_index,text)?
+}
+/// Append an automatically numbered endnote; IDs are independent of footnotes.
+pub fn Document.endnote(mut d:Document,paragraph_index:u64,text:str)->u64 fails { Error } {
+ append_note(mut d,"endnote",paragraph_index,text)?
+}

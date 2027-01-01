@@ -1,4 +1,4 @@
-# Blood DOCX 0.4.0
+# Blood DOCX 0.5.0
 
 <img src="../docs/assets/packages/docx.svg" width="48" height="48" alt="">
 
@@ -119,3 +119,18 @@ Batch limits: template 16 MiB, up to 256 records, 256 fields per record, 64 KiB 
 **Editing and interoperability:** charts are inserted with independently editable data rather than rendered screenshots; they can be edited in Word or supported editors. Reopening and saving preserves chart and workbook parts; no API to modify the chart's embedded data from Blood yet. A DOCX containing charts supplied as the **second** document to structural `merged()` explicitly fails with `UnsupportedMerge` rather than dropping relationships. Word 2010+ shapes are editable in the modern representation; older viewers may use the VML vector. Shapes in this release are inline preset geometry; no freeform paths, text boxes, rotation or grouping.
 
 **Independent checks:** `python blood-docx/tools/check_advanced.py` builds a native Blood fixture, independently opens its styles and two batch reports with python-docx, verifies all three embedded XLSX files and chart caches using openpyxl, then round-trips the DOCX through LibreOffice (preserving three native chart parts and two editable vector shapes) and renders PDF. Requires Python packages python-docx/openpyxl and LibreOffice only for this integration test; Microsoft Word's UI has not been tested.
+
+## HTML, editable equations and notes (0.5)
+
+```blood
+let report = docx.Document.from_html(r#"<h1>Experiment</h1><p style="color:#29486b;font-size:12pt">Sample <b>A</b>.</p>"#)?
+let foot_id = report.footnote(1, "Concentration is reported by mass.")?
+let end_id = report.endnote(0, "Study protocol, revision 2.")?
+report.equation(r#"x_{i}^{2}+\frac{a}{\sqrt{b}}=\pi"#)?
+let bytes = report.bytes()?
+```
+
+- **HTML → DOCX:** imports HTML fragments or a simple HTML document directly into editable Word objects. Paragraphs, headings (h1–h6), inline emphasis/underline/strike, code/preformatted text, breaks, ordered/unordered lists, rectangular tables and safe HTTP(S)/mailto hyperlinks. Inline CSS supports inherited font family (first family), integer pt/px size, weight/style, underline/strike, selected named and #RGB/#RRGGBB colors, paragraph alignment and preformatted whitespace. The importer accepts uppercase tags, quoted/unquoted attributes, common omitted closing tags, named/numeric HTML entities. Images become alt text; nothing is fetched. Scripts, stylesheets, embedded objects, templates and hidden content are ignored. This is **not** a browser, a general HTML5/CSS layout engine, an HTML sanitizing service or DOCX → HTML. No CSS classes, merged HTML cells, floating elements, or external fonts. Spanned cells are rejected, short rows padded. Inputs are bounded (1 MiB, 64 levels, ~32K parsed nodes, 512 links and 256 lists).
+- **Editable Office Math:** `d.equation(expression)?` appends a display equation, not an image or field. Unicode letters/operators, braces for grouping, `^` and `_` (both may apply to one base), `\frac{numerator}{denominator}`, `\sqrt{radicand}`, simple symbols such as `\pi`, `\alpha`, `\times`, `\cdot`, `\pm`, `\le`, `\ge`, `\ne` and `\infty`. Use a Blood raw string for backslashes. This small notation does **not** implement full LaTeX or evaluate mathematics. Unknown commands, unbalanced braces, duplicate scripts and inputs beyond 4 KiB/32 nesting levels fail without appending a partial equation.
+- **Footnotes/endnotes:** `d.footnote(index,text)?` and `d.endnote(index,text)?` append a live, automatically numbered reference at the **end** of the selected zero-based top-level body paragraph and return the new ID. Note text is plain Unicode (up to 64 KiB); newlines make separate paragraphs. Each story has its own IDs, separators, content type and relationship. Opening a document and adding notes preserves existing IDs, note bodies, nonstandard local part targets and unrelated ZIP parts. No notes on table cells or editing/deletion of existing note text in this API. Notes and math are not included in the existing plain body-text extraction; merging another document with note references is still refused rather than silently dropping notes.
+- **Independent check:** `python blood-docx/tools/check_publishing.py` builds an actual consumer with a populated Blood package cache, verifies formatting and table content with python-docx, then opens and re-exports the sample through LibreOffice Writer. It checks the surviving fraction/radical/subscript+superscript structure and traces each footnote/endnote reference back to its source paragraph and note body. This does not claim Microsoft Word desktop UI testing.

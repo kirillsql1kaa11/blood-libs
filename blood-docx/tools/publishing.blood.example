@@ -1,0 +1,18 @@
+namespace publishingprobe
+fn author()->Vec<u8> fails { docx.Error } {
+ let d=docx.Document.from_html(r#"<!doctype html><article><h1 style="text-align:center">Lab results</h1><p style="font-family:Calibri;font-size:12pt;color:#29486b">Sample <b>blue</b> and <i>green</i>.</p><table><tr><th>Quantity</th><th>Unit</th></tr><tr><td>12</td><td>cm</td></tr></table><ol><li>Compare values</li><li>Review data</li></ol><p><a href="https://example.org/lab">Dataset</a></p></article>"#)?
+ let a=d.footnote(1,"Footnote: precision to one decimal place.")?
+ let b=d.endnote(0,"Endnote: independently checked.")?
+ d.equation(r#"x_{i}^{2}+\frac{a}{\sqrt{b}}=\pi"#)?
+ let edited=docx.Document.open(d.bytes()?)?
+ let c=edited.footnote(1,"Footnote: follow-up measurement.")?
+ edited.bytes()?
+}
+pub fn main()->u8 {
+ provide { std.sys.SystemFs } {
+  let data=author() ?? return 1
+  let fd=std.sys.Fs.open("publishing.docx",.CreateNew) ?? return 2
+  let op=try std.sys.Fs.write_all(fd,data); std.sys.Fs.close(move fd) ?? return 3
+  match move op { .Ok(_)=>return 0,.Err(_)=>return 4 }
+ }
+}
