@@ -31,7 +31,7 @@ def check(browser,url,lang):
         for slug in PACKAGES:
             page.locator(f'a.pkg[href="packages/{slug}/"]').click()
             assert page.url==url+"packages/"+slug+"/"
-            expect(page.locator(".bookcontent h2").first).to_have_text("blood-"+slug)
+            expect(page.locator(".bookcontent h1").first).to_have_text("blood-"+slug)
             expect(page.locator(".booktabs a[aria-current=page]")).to_have_count(1)
             btn=page.locator("button.copy").first
             s=page.locator("pre code").first.text_content()
@@ -55,7 +55,7 @@ def check(browser,url,lang):
         assert not errors,errors
     with browser.new_context(java_script_enabled=False) as ctx:
         page=ctx.new_page();page.goto(url);page.locator('a.pkg[href="packages/ipc/"]').click()
-        expect(page.locator('section#ipc h2')).to_have_text("blood-ipc")
+        expect(page.locator('section#ipc h1')).to_have_text("blood-ipc")
 
 def main():
     root=Path(__file__).resolve().parents[1]

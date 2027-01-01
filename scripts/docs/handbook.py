@@ -43,16 +43,17 @@ def render_all(lang, sections, releases):
         i=list(catalog).index(name)+1
         asset=route("","assets")
         version=package_version(name)
-        return f'<a class="pkg" data-group="{GROUPS[name]}" data-name="{name}" href="packages/{name}/"><img width="30" height="30" alt="" src="{asset}packages/{name}.svg"><span><small>{i:02} / {t(*LABELS[GROUPS[name]])} · v{html.escape(version)}</small><b class="name">blood-{name}</b><span class="pkgdesc">{html.escape(desc)}</span></span><i aria-hidden="true">→</i></a>'
+        legacy_id = "bui" if name == "ui" else name
+        return f'<a class="pkg" id="{legacy_id}" data-group="{GROUPS[name]}" data-name="{name}" href="packages/{name}/"><img width="30" height="30" alt="" src="{asset}packages/{name}.svg"><span><small>{i:02} / {t(*LABELS[GROUPS[name]])} · v{html.escape(version)}</small><b class="name">blood-{name}</b><span class="pkgdesc">{html.escape(desc)}</span></span><i aria-hidden="true">→</i></a>'
     filters=f'<label>{t("Найти библиотеку","Find a library")}<input type="search" id="search" autocomplete="off" placeholder="{t("Имя или описание","Name or description")}"></label><label>{t("Раздел","Category")}<select id="group"><option value="">{t("Все направления","All categories")}</option>'+''.join(f'<option value="{g}">{t(*labels)}</option>' for g,labels in LABELS.items())+'</select></label>'
-    home=f'''<div class="bookhero"><div class="over">Native library collection / Blood</div><h1 class="wordmark"><span>Blood</span> <b>Libs</b></h1><p>{t("Выбери библиотеку, чтобы открыть инструкции, примеры кода и историю именно её версий.","Choose a library to open its guide, code examples and release history.")}</p><div class="actions"><a class="button" href="guide/start/">{t("Установка","Get started")} →</a><a class="button light" href="guide/demo/">Blood Workbench ↗</a><a class="textlink" href="guide/build/">{t("Сборка и тесты","Build and test")} →</a></div></div>
+    home=f'''<div class="bookhero"><div class="over">Native library collection / Blood</div><h1 class="wordmark"><span>Blood</span> <b>Libs</b></h1><p>{t("Выбери библиотеку, чтобы открыть инструкции, примеры кода и историю именно её версий.","Choose a library to open its guide, code examples and release history.")}</p><div class="actions"><a id="start" class="button" href="guide/start/">{t("Установка","Get started")} →</a><a id="demo" class="button light" href="guide/demo/">Blood Workbench ↗</a><a id="build" class="textlink" href="guide/build/">{t("Сборка и тесты","Build and test")} →</a></div></div>
 <div class="cataloghead"><div><div class="over">Package index / 15</div><h2 id="library-list">{t("Библиотеки","Libraries")}</h2></div><div class="bookfilters" hidden>{filters}<output aria-live="polite" id="matches"></output></div></div>
 <nav id="packages" aria-labelledby="library-list" class="registry bookgrid">{''.join(card(k,v) for k,v in catalog.items())}</nav><p id="nomatch" hidden>{t("Совпадений нет. Измени запрос или сбрось фильтр.","No matches. Change the search or clear the category.")}</p>'''
     yield DOCS/prefix/'index.html',page("",t("Каталог библиотек","Library catalog"),home,True)
     def crumb(path,label):
         return f'<nav class="crumb" aria-label="{t("Путь","Breadcrumb")}"><a href="{route(path,prefix)}#packages">← {t("Все библиотеки","All libraries")}</a><span aria-hidden="true"> / </span>{html.escape(label)}</nav>'
     def body(key,path):
-        return (src/(key+".html")).read_text(encoding="utf-8").replace("{{assets}}",route(path,"assets").rstrip("/")).replace("{{home}}",route(path,prefix).rstrip("/"))
+        return (src/(key+".html")).read_text(encoding="utf-8").replace("<h2>","<h1>",1).replace("</h2>","</h1>",1).replace("{{assets}}",route(path,"assets").rstrip("/")).replace("{{home}}",route(path,prefix).rstrip("/"))
     def tabs(guide,history,is_history):
         def link(url, label, active):
             return f'<a href="{url}"'+(' aria-current="page"' if active else '')+'>'+label+'</a>'

@@ -4,3 +4,5 @@
 @media(max-width:660px){.bookgrid,.bookcontent section,.releasecard{grid-template-columns:minmax(0,1fr)}.bookgrid .pkg{grid-template-columns:24px minmax(0,1fr) 13px}.bookgrid .name{grid-column:auto}.bookfilters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);width:100%}.bookfilters output{grid-column:span 2}.bookgrid .pkg{padding:10px 12px}.cataloghead{margin-top:20px}.bar{gap:12px}.bar nav{gap:10px}.brand{font-size:18px}.bar .brand img{width:20px;height:20px}.cataloghead h2{font-size:26px}}
 
 .bookversion{padding:10px 0 0;text-align:right}.bookversion span{color:var(--ink)}
+
+.bookcontent h1{font-size:clamp(28px,3.8vw,42px);line-height:1.15;letter-spacing:-.06em;overflow-wrap:anywhere;margin:13px 0 16px}.bookgrid .pkg:target{outline:2px solid var(--red);outline-offset:-2px}
