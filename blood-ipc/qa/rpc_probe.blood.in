@@ -10,6 +10,13 @@ fn pid(s:str)->u32 {let n=0u32;for i in 0..s.len(){let c=s.byte(i);if c<'0'||c>'
 pub fn main()->u8 {
  provide {ipc.LocalHost,std.sys.SystemEnv}{
   let args=std.os.args();if args.len()<2{return 64};let mode=args[0];let name=args[1];let policy=ipc.Policy{app_version:9,peer_pid:if args.len()>=3{pid(args[2])}else{0}}
+  if mode=="bus-once"{let b=ipc.Broker.new([topic()]) ?? return 51;for i in 0..2{let r=try b.accept(name,policy,3500);if r is .Err{return 52}};return if b.count()==0{0}else{53}}
+  if mode=="join-leave"{
+   let inbox=ipc.event_inbox("one") ?? return 54;let reply="r-${name}"
+   let sub=ipc.subscribe(name,reply,1,topic(),inbox,policy,3500) ?? return 55
+   if !sub.changed{return 56};let removed=sub.unsubscribe(reply,2,3500) ?? return 57
+   return if removed==ipc.Reply.Success(.Flag(true)){0}else{58}
+  }
   if mode=="waitready" {let msg=ipc.receive_once("ready-${name}",3500) ?? return 15;return if msg==(ipc.Message.Text{value:"joined"}){0}else{16}}
   if mode=="typedserve"{let r=try ipc.serve_typed_once<Qty,Qty>(name,method(),unpack,twice,pack,policy,3500);return if r is .Ok {0}else{17}}
   if mode=="typedcall"{let r=ipc.call_typed<Qty,Qty>(name,"r-${name}",64,method(),Qty{n:20},pack,unpack,policy,3500) ?? return 18;return match r {.Data(q)=>if q.n==40{0}else{19},_=>20}}
@@ -33,10 +40,10 @@ pub fn main()->u8 {
   } else if mode=="sub1"||mode=="sub2" {
     let suffix=if mode=="sub1"{"1"}else{"2"};let inbox=ipc.event_inbox("jobs") ?? return 35
     let reply="r-${name}${suffix}"
-    let res=ipc.subscription(name,reply,1,"jobs",inbox,true,policy,3500) ?? return 31
-    if res!=ipc.Reply.Success(.Flag(true)){return 32}
+    let sub=ipc.subscribe(name,reply,1,topic(),inbox,policy,3500) ?? return 31
+    if !sub.changed{return 32}
     if mode=="sub1" {let result=try ipc.send("ready-${name}",.Text{value:"joined"},3000);if result is .Err{return 36}}
-    let ev=ipc.receive_event(inbox,topic(),policy,3500) ?? return 33
+    let ev=sub.receive(3500) ?? return 33
     if ev.sequence!=11||ev.value!=ipc.Value.Number(43){return 34};0
   } else {
     let spec=if mode=="forbidden"{ipc.Method{name:"other",input:.Number,output:.Number}}else{method()}

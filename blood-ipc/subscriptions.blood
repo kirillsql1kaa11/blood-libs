@@ -83,3 +83,28 @@ pub fn receive_event(inbox:str,topic:Topic,policy:Policy,timeout_ms:u32)->Event 
  if e.op!=4||e.name!=topic.name||e.data.kind()!=topic.kind{fail Error.SchemaMismatch}
  Event{sequence:e.id,topic:move e.name,value:move e.data}
 }
+
+
+/// Keep this handle while its broker process is alive; a reconnect after restart
+/// performs a new registration. A zero PID at registration trusts the initial
+/// same-user broker only; subsequent events and removal are pinned to its PID.
+pub struct Subscription {
+ pub changed:bool
+ priv broker:str
+ priv inbox:str
+ priv topic:Topic
+ priv owner:Policy
+}
+pub fn subscribe(broker:str,reply_inbox:str,id:u32,topic:Topic,inbox:str,policy:Policy,timeout_ms:u32)->Subscription needs {LocalHost} fails {Error} {
+ if !valid_name(topic.name)||!owned_inbox(inbox,LocalHost.process_id()){fail Error.InvalidName}
+ let message="${topic.name} ${inbox}"
+ let e=rpc_exchange(broker,reply_inbox,id,bus_method(true),.Text(message),policy,timeout_ms)?
+ let changed=match e.reply {.Success(v)=>match v {.Flag(f)=>f,_=>fail Error.SchemaMismatch},.Fault{code,detail}=>fail Error.Denied}
+ Subscription{changed,broker:broker.clone(),inbox:inbox.clone(),topic:topic.clone(),owner:Policy{app_version:policy.app_version,peer_pid:e.peer_pid}}
+}
+pub fn Subscription.receive(s:Subscription,timeout_ms:u32)->Event needs {LocalHost} fails {Error} {
+ receive_event(s.inbox,s.topic,s.owner,timeout_ms)?
+}
+pub fn Subscription.unsubscribe(s:Subscription,reply_inbox:str,id:u32,timeout_ms:u32)->Reply needs {LocalHost} fails {Error} {
+ subscription(s.broker,reply_inbox,id,s.topic.name,s.inbox,false,s.owner,timeout_ms)?
+}

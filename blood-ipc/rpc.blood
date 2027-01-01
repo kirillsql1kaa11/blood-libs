@@ -81,15 +81,19 @@ fn get(endpoint:str,end:u64,pid:u32)->Envelope needs {LocalHost} fails {Error} {
  let m=decode(buf.view_range(0,n))?;let e=match move m {.Binary{bytes}=>unwire(bytes)?,_=>fail Error.Malformed};e.sender=observed[0];e
 }
 /// Call one explicitly declared method and verify the reply name, correlation, version and type.
-pub fn rpc_call(endpoint:str,inbox:str,id:u32,method:Method,value:Value,policy:Policy,timeout_ms:u32)->Reply needs {LocalHost} fails {Error} {
+pub struct Exchange { pub peer_pid:u32,pub reply:Reply }
+pub fn rpc_exchange(endpoint:str,inbox:str,id:u32,method:Method,value:Value,policy:Policy,timeout_ms:u32)->Exchange needs {LocalHost} fails {Error} {
  if !valid_name(method.name)||!reply_name(inbox)||endpoint==inbox{fail Error.InvalidName}
  if id==0||policy.app_version==0||value.kind()!=method.input{fail Error.SchemaMismatch};let end=until(timeout_ms)?
  let responder=put(endpoint,Envelope{op:1,version:policy.app_version,id,name:method.name.clone(),inbox:inbox.clone(),code:0,data:value.clone()},end,policy.peer_pid)?
  let e=get(inbox,end,responder)?
  if e.version!=policy.app_version{fail Error.IncompatibleVersion}
  if e.name!=method.name||e.id!=id{fail Error.Malformed}
- if e.op==3 {match move e.data {.Text(s)=>return .Fault{code:e.code,detail:move s},_=>fail Error.Malformed}}
- if e.op!=2||e.data.kind()!=method.output{fail Error.SchemaMismatch};.Success(move e.data)
+ if e.op==3 {match move e.data {.Text(s)=>return Exchange{peer_pid:responder,reply:.Fault{code:e.code,detail:move s}},_=>fail Error.Malformed}}
+ if e.op!=2||e.data.kind()!=method.output{fail Error.SchemaMismatch};Exchange{peer_pid:responder,reply:.Success(move e.data)}
+}
+pub fn rpc_call(endpoint:str,inbox:str,id:u32,method:Method,value:Value,policy:Policy,timeout_ms:u32)->Reply needs {LocalHost} fails {Error} {
+ let exchange=rpc_exchange(endpoint,inbox,id,method,value,policy,timeout_ms)?;move exchange.reply
 }
 fn fault_back(e:Envelope,code:u32,s:str,deadline:u64,pid:u32) needs {LocalHost} fails {Error} {
  let _=put(e.inbox,Envelope{op:3,version:e.version,id:e.id,name:e.name.clone(),inbox:"",code,data:.Text(s.clone())},deadline,pid)?

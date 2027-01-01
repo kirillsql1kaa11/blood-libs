@@ -46,7 +46,7 @@ def run_fixture(args, rpc):
                 with sp.Popen(cli(server), cwd=work) as peer:
                     sp.run(cli(client, peer.pid) if pin else cli(client), cwd=work, timeout=7, check=True)
                     assert peer.wait(timeout=7) == 0, (server, client)
-            one("serve", "call", True); one("serve", "zero"); one("typedserve", "typedcall",True)
+            one("serve", "call", True); one("serve", "zero"); one("typedserve", "typedcall",True); one("bus-once","join-leave")
             one("reject-method", "forbidden"); one("reject-version", "old")
             sp.run(cli("timeout"), cwd=work, timeout=3, check=True)
             # Server expects a different, live OS peer (the Python parent) and rejects the client.
