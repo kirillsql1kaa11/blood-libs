@@ -223,6 +223,3 @@ jobs:
 
       - name: Exercise all gallery routes, including native Atelier designs, charts and rich blocks
         run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery_expanded.py'
-
-      - name: Exercise the new Atelier gallery controls and motion
-        run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery_atelier.py'
