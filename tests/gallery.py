@@ -19,7 +19,7 @@ def check_gallery(browser, origin, prefix):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 else None)
         assert page.goto(f"{origin}/{prefix}").ok
-        page.locator('.bar a[href="gallery/index.html"]').click()
+        page.locator('.bar a[href$="gallery/"]').click()
         expect(page.locator(".at-pane")).to_be_visible()
         page.locator("#card").click()
         expect(page.locator(".g-ui-card")).to_be_visible()
