@@ -24,7 +24,8 @@
   const advanced = window.BloodGalleryAdvanced;
   const workspace = window.BloodGalleryWorkspace;
   const visual = window.BloodVisual05;
-  function providerFor(k) { return visual.has(k) ? visual : workspace.has(k) ? workspace : advanced.has(k) ? advanced : extra; }
+  const atelier = window.BloodAtelier;
+  function providerFor(k) { return atelier.has(k) ? atelier : visual.has(k) ? visual : workspace.has(k) ? workspace : advanced.has(k) ? advanced : extra; }
   let lifecycle = new AbortController();
   const links = [...document.querySelectorAll("[data-select]")];
   const keys = links.map(a => a.dataset.select);
@@ -143,14 +144,14 @@
   }
   function renderRoute() {
     const key = location.hash.slice(1);
-    model.key = keys.includes(key) ? key : 'card';
+    model.key = keys.includes(key) ? key : 'atelier';
     document.querySelectorAll('[data-select]').forEach(a => {
       if(a.dataset.select === model.key) a.setAttribute('aria-current','true'); else a.removeAttribute('aria-current');
     });
     $('g-index').textContent = String(keys.indexOf(model.key)+1).padStart(2,'0')+' / '+keys.length;
     [$('g-title').textContent,$('g-desc').textContent] = text[model.key] || [$(model.key).querySelector('strong').textContent,providerFor(model.key).details(model.key)];
     const keyPart = model.key;
-    const guide = visual.has(keyPart) ? visual.guide(keyPart) : workspace.has(keyPart) ? workspace.guide(keyPart) : ['input','select','checkbox','radio','slider'].includes(keyPart) ? 'forms'
+    const guide = atelier.has(keyPart) ? atelier.guide(keyPart) : visual.has(keyPart) ? visual.guide(keyPart) : workspace.has(keyPart) ? workspace.guide(keyPart) : ['input','select','checkbox','radio','slider'].includes(keyPart) ? 'forms'
       : ['modal','tabs','sidebar','drag','page'].includes(keyPart) ? 'navigation'
       : ['loader','surface','appearance'].includes(keyPart) ? 'effects' : advanced.has(keyPart) ? 'advanced' : 'README';
     $('g-reference').href = 'https://github.com/kirillsql1kaa11/blood-libs/blob/main/blood-ui/'+guide+'.md';

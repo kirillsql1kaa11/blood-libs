@@ -1,0 +1,100 @@
+/// Atelier: authored materials, accessible controls and geometric iconography.
+namespace bui
+@derive(Copy,Eq,Show)
+pub enum House { Press, Relay, Opal }
+@derive(Copy)
+pub struct Material {pub house:House=.Press,pub dark:bool=true,pub motion:bool=true}
+@derive(Copy)
+pub struct InkSet {pub paper:ui.Color,pub ink:ui.Color,pub muted:ui.Color,pub accent:ui.Color,pub rule:ui.Color,pub reverse:ui.Color}
+priv fn rgb(x:u32)->ui.Color {ui.Color.from_rgb(x,1.0)}
+pub fn inks(m:Material)->InkSet {
+    match m.house {
+        .Press=>if m.dark {InkSet{paper:rgb(0x28251fu32),ink:rgb(0xfaf0d4u32),muted:rgb(0xc9beabu32),accent:rgb(0xff9d79u32),rule:rgb(0x6c6251u32),reverse:rgb(0x291e18u32)}}else{InkSet{paper:rgb(0xf6edd8u32),ink:rgb(0x24211au32),muted:rgb(0x60584cu32),accent:rgb(0x943817u32),rule:rgb(0xa69b85u32),reverse:rgb(0xfff8ecu32)}}
+        .Relay=>if m.dark {InkSet{paper:rgb(0x162522u32),ink:rgb(0xe4f6e8u32),muted:rgb(0xa1c0b6u32),accent:rgb(0xc9fb62u32),rule:rgb(0x527168u32),reverse:rgb(0x192509u32)}}else{InkSet{paper:rgb(0xe3f0e2u32),ink:rgb(0x19362au32),muted:rgb(0x466653u32),accent:rgb(0x235c39u32),rule:rgb(0x69957cu32),reverse:rgb(0xf3ffdeu32)}}
+        .Opal=>if m.dark {InkSet{paper:rgb(0x302a48u32),ink:rgb(0xf9f3ffu32),muted:rgb(0xc7b9d8u32),accent:rgb(0xe2bbffu32),rule:rgb(0x8c79a2u32),reverse:rgb(0x332045u32)}}else{InkSet{paper:rgb(0xf1e9fbu32),ink:rgb(0x332540u32),muted:rgb(0x655572u32),accent:rgb(0x683991u32),rule:rgb(0xab92bau32),reverse:rgb(0xfff5ffu32)}}
+    }
+}
+pub fn material_surface(m:Material)->ui.Style {
+    let p=inks(m)
+    let base=ui.Style{bg:.Some(p.paper),border:.Some(p.rule),color:.Some(p.ink),border_w:1.0,pad:ui.Insets.xy(14.0,12.0)}
+    match m.house {
+        .Press=>ui.Style{radius:1.0,..base}
+        .Relay=>ui.Style{radii:.Some(ui.CornerRadii.new(4.0,14.0,4.0,4.0)),border_w:2.0,shadow_alpha:0.38,shadow_blur:1.0,shadow_dy:4.0,..base}
+        .Opal=>ui.Style{radius:18.0,gradient:.Some(ui.Gradient{from:ui.Color.over_srgb(p.paper,p.accent,0.18),to:p.paper,vertical:false,rim_alpha:0.20}),shadow_blur:16.0,shadow_dy:5.0,shadow_alpha:0.22,..base}
+    }
+}
+@derive(Copy,Eq,Show)
+pub enum Glyph { Arrow, Check, Bolt, Sun, Search, Play, Pause, Link, Layers, Sliders, Heart, Download, Pulse, Spark, Compass, Loop }
+/// Stroke icons share a 24×24 grid. Animation uses the host compositor and
+/// obeys reduced motion; no timers or window-global frame loop are installed.
+pub fn glyph<Msg>(mut v:ui.View<Msg>,key:str,shape:Glyph,sz:f32,color:ui.Color,animated:bool){
+    let size=if std.f32.is_finite(sz){std.num.clamp<f32>(sz,8.0,128.0)}else{24.0}
+    let live=animated && v.springs.pref==ui.MotionPref.Full
+    v.canvas(key,ui.Size{w:size,h:size},|mut c,_|{
+        let k=size/24.0
+        let st=ui.canvas.StrokeStyle{ink:color,width:k*1.7,caps:ui.CAP_ROUND,
+            drift:if live && (shape==.Check || shape==.Download || shape==.Pulse){.Fill{period_ns:1850000000u64}}else if live {.Breathe{period_ns:1850000000u64,low:0.54}}else{.Still}}
+        match shape {
+            .Arrow=>{gline(mut c,k,4.0,12.0,20.0,12.0,st);gline(mut c,k,14.0,6.0,20.0,12.0,st);gline(mut c,k,20.0,12.0,14.0,18.0,st)}
+            .Check=>{gline(mut c,k,3.0,12.0,9.0,18.0,st);gline(mut c,k,9.0,18.0,21.0,5.0,st)}
+            .Bolt=>{gline(mut c,k,14.0,2.0,4.0,13.0,st);gline(mut c,k,4.0,13.0,11.0,13.0,st);gline(mut c,k,11.0,13.0,9.0,22.0,st);gline(mut c,k,9.0,22.0,21.0,10.0,st);gline(mut c,k,21.0,10.0,13.0,10.0,st);gline(mut c,k,13.0,10.0,14.0,2.0,st)}
+            .Sun=>{c.arc(ui.canvas.Pt.new(12.0*k,12.0*k),4.0*k,0.0,6.28318,st);for j in 0..8{let a=j.to_f32()*0.785398;let x=std.f32.cos(a);let y=std.f32.sin(a);gline(mut c,k,12.0+7.0*x,12.0+7.0*y,12.0+10.0*x,12.0+10.0*y,st)}}
+            .Search=>{c.arc(ui.canvas.Pt.new(9.5*k,9.5*k),6.5*k,0.0,6.28318,st);gline(mut c,k,14.5,14.5,21.0,21.0,st)}
+            .Play=>{gline(mut c,k,6.0,3.0,20.0,12.0,st);gline(mut c,k,20.0,12.0,6.0,21.0,st);gline(mut c,k,6.0,21.0,6.0,3.0,st)}
+            .Pause=>{gline(mut c,k,8.0,4.0,8.0,20.0,st);gline(mut c,k,16.0,4.0,16.0,20.0,st)}
+            .Link=>{c.arc(ui.canvas.Pt.new(8.0*k,15.0*k),4.0*k,0.5,5.6,st);c.arc(ui.canvas.Pt.new(16.0*k,8.0*k),4.0*k,3.65,8.70,st);gline(mut c,k,8.0,16.0,16.0,8.0,st)}
+            .Layers=>{for j in 0..3{let y=6.0+j.to_f32()*5.0;gline(mut c,k,3.0,y,12.0,y+4.0,st);gline(mut c,k,12.0,y+4.0,21.0,y,st)}}
+            .Sliders=>{for j in 0..3{let x=5.0+j.to_f32()*7.0;let y=if j==1 {15.0}else{7.0};gline(mut c,k,x,3.0,x,21.0,st);gline(mut c,k,x-2.0,y,x+2.0,y,st)}}
+            .Heart=>{c.arc(ui.canvas.Pt.new(7.5*k,8.0*k),4.5*k,3.14,6.28318,st);c.arc(ui.canvas.Pt.new(16.5*k,8.0*k),4.5*k,3.14,6.28318,st);gline(mut c,k,3.0,8.0,12.0,20.0,st);gline(mut c,k,12.0,20.0,21.0,8.0,st)}
+            .Download=>{gline(mut c,k,12.0,2.0,12.0,15.0,st);gline(mut c,k,7.0,10.0,12.0,15.0,st);gline(mut c,k,12.0,15.0,17.0,10.0,st);gline(mut c,k,4.0,20.0,20.0,20.0,st)}
+            .Pulse=>{gline(mut c,k,2.0,13.0,6.0,13.0,st);gline(mut c,k,6.0,13.0,9.0,4.0,st);gline(mut c,k,9.0,4.0,14.0,20.0,st);gline(mut c,k,14.0,20.0,17.0,11.0,st);gline(mut c,k,17.0,11.0,22.0,11.0,st)}
+            .Spark=>{gline(mut c,k,12.0,2.0,14.5,9.5,st);gline(mut c,k,14.5,9.5,22.0,12.0,st);gline(mut c,k,22.0,12.0,14.5,14.5,st);gline(mut c,k,14.5,14.5,12.0,22.0,st);gline(mut c,k,12.0,22.0,9.5,14.5,st);gline(mut c,k,9.5,14.5,2.0,12.0,st);gline(mut c,k,2.0,12.0,9.5,9.5,st);gline(mut c,k,9.5,9.5,12.0,2.0,st)}
+            .Compass=>{c.arc(ui.canvas.Pt.new(12.0*k,12.0*k),9.0*k,0.0,6.28318,st);gline(mut c,k,17.0,6.0,13.0,13.0,st);gline(mut c,k,13.0,13.0,7.0,18.0,st);gline(mut c,k,7.0,18.0,11.0,10.0,st);gline(mut c,k,11.0,10.0,17.0,6.0,st)}
+            .Loop=>{c.arc(ui.canvas.Pt.new(12.0*k,12.0*k),8.0*k,-1.4,3.95,st);gline(mut c,k,5.0,3.0,5.0,8.0,st);gline(mut c,k,5.0,8.0,10.0,8.0,st)}
+        }
+    })
+    v.decorative()
+}
+priv fn gline(mut c:ui.canvas.Ctx,k:f32,x:f32,y:f32,a:f32,b:f32,st:ui.canvas.StrokeStyle){c.line(ui.canvas.Pt.new(x*k,y*k),ui.canvas.Pt.new(a*k,b*k),st)}
+pub fn atelier_button<Msg>(mut v:ui.View<Msg>,key:str,label:str,icon:Glyph,m:Material,held:bool,move msg:Msg){
+    let p=inks(m);let base=material_surface(m)
+    let host=v.open_row(key,ui.Box{w:.Hug,h:.Hug,gap:5.0,align:.Center})
+    let hot=v.is_hovered(v.scope_id().child("action"))
+    let press=if m.motion && v.springs.pref==ui.MotionPref.Full {v.spring("press",if held{1.0}else if hot{0.34}else{0.0},motion.POP)}else{if held{1.0}else{0.0}}
+    let style=ui.Style{bg:.Some(p.accent),gradient:if m.house==.Opal{.Some(ui.Gradient{from:ui.Color.over_srgb(p.accent,p.paper,0.22),to:p.accent,vertical:true,rim_alpha:0.2})}else{.None},
+        color:.Some(p.reverse),hover_bg:.Some(ui.Color.over_srgb(p.accent,p.paper,0.10)),pressed_bg:.Some(ui.Color.over_srgb(p.accent,p.ink,0.12)),
+        scale:1.0-0.045*ui.clamp01(press),shadow_dy:base.shadow_dy*(1.0-ui.clamp01(press)),font:ui.Font.aligned(14.0,ui.FACE_BOLD,.Center),focus_for:v.scope_id().child("action"),..base}
+    let target=v.open_row("action",ui.Box{w:.Hug,h:.Fixed(if m.house==.Press{34.0}else{40.0}),align:.Center,gap:6.0,
+        style:v.style(ui.Style{pad:ui.Insets.xy(12.0,3.0),..style})})
+    glyph(mut v,"glyph",icon,18.0,p.reverse,m.motion && (held || hot))
+    v.text("label",label,v.style(ui.Style{font:ui.Font.sized(14.0,ui.FACE_BOLD),color:.Some(p.reverse)}))
+    v.end(move target);v.on_click(move msg);v.describe_click_label(label)
+    v.end(move host)
+}
+pub fn atelier_field<Msg>(mut v:ui.View<Msg>,key:str,label:str,value:str,m:Material,send:|move str|->Msg){
+    let p=inks(m);let host=v.open_col(key,ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    v.text("label",label,v.style(ui.Style{color:.Some(p.ink),font:ui.Font.sized(12.0,ui.FACE_SEMIBOLD)}))
+    let body=v.open_row("body",ui.Box{w:.Fill,h:.Hug,align:.Center,gap:7.0,style:v.style(material_surface(m))})
+    glyph(mut v,"glyph",if m.house==.Relay{.Sliders}else{.Search},16.0,p.accent,false)
+    v.field("input",label,value,ui.FieldSpec{w:.Fill,h:.Fixed(28.0),style:v.style(ui.Style{bg:.Some(p.paper),color:.Some(p.ink),focus_for:v.scope_id().child("input")})},send)
+    v.end(move body)
+    if m.house==.Press {v.rect("rule",ui.Box{w:.Fill,h:.Fixed(2.0),style:v.style(ui.Style{bg:.Some(p.ink)})});v.decorative()}
+    v.end(move host)
+}
+pub fn atelier_card<Msg>(mut v:ui.View<Msg>,key:str,kicker:str,title:str,description:str,icon:Glyph,m:Material,body:|mut ui.View<Msg>|->()){
+    let p=inks(m);let b=material_surface(m)
+    let host=v.open_col(key,ui.Box{w:.Fill,h:.Hug,gap:9.0,style:v.style(b)})
+    let top=v.open_row("signature",ui.Box{w:.Fill,h:.Hug,gap:7.0,align:.Center})
+    glyph(mut v,"seal",icon,22.0,p.accent,m.motion && m.house==.Opal)
+    v.text("kicker",kicker,v.style(ui.Style{color:.Some(p.muted),font:ui.Font.sized(11.0,ui.FACE_SEMIBOLD)}))
+    v.end(move top)
+    if m.house!=.Opal {
+        let rule=v.open_row("ruler",ui.Box{w:.Fill,h:.Hug,gap:3.0})
+        if m.house==.Relay {for j in 0..8 {v.rect("tick$j",ui.Box{w:.Fixed(if j%4==0{9.0}else{3.0}),h:.Fixed(3.0),style:v.style(ui.Style{bg:.Some(p.accent)})})}}
+        else {v.rect("line",ui.Box{w:.Fill,h:.Fixed(2.0),style:v.style(ui.Style{bg:.Some(p.rule)})})}
+        v.end(move rule)
+    }
+    v.text("title",title,v.style(ui.Style{color:.Some(p.ink),font:ui.Font.sized(if m.house==.Press{23.0}else{20.0},ui.FACE_BOLD)}))
+    v.text("description",description,v.style(ui.Style{color:.Some(p.muted),font:ui.Font.sized(13.0,ui.FACE_REGULAR)}))
+    body(mut v);v.end(move host)
+}

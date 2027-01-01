@@ -3,11 +3,11 @@
 namespace workbench
 
 priv enum Lab05Msg {
-    Page(u64), Rich(bui.RichAction), Chart(bui.ChartAction), OpenInspector, 
+    ArtPress(u64), Chapter(u64), Reveal06, Quiet06, Block(bui.BlockEdit), Plot(bui.PlotEdit), AddPicture, Page(u64), Rich(bui.RichAction), Chart(bui.ChartAction), OpenInspector,
     Press, Switch, Check, Pick(u64), Change(str), Slide(f32), Updater(bui.UpdaterAction)
 }
 priv struct Lab05 {
-    page:u64=0, rich:bui.RichText, chart:bui.ChartState,
+    page:u64=3, sheet:bui.RichSheet, trend:bui.SeriesPlot, art:ui.ImageId=ui.ImageId.none(), reveal06:bool=true, quiet06:bool=false, chapter:u64=0, pressed:Option<u64>=.None, link_note:str="Links return an intent; preview never opens URLs.", rich:bui.RichText, chart:bui.ChartState,
     want_inspector:bool=false, inspector_open:bool=false, fonts:bool=false,
     presses:u64=0, switched:bool=true, checked:bool=false, pick:u64=0, query:str="Native component", value:f32=62.0,
     updater:bui.UpdaterPanelState=bui.UpdaterPanelState {current:"1.2.0",available:"1.3.0",status:.Downloading,received:12,total:50}
@@ -23,7 +23,7 @@ priv fn lab05() -> Lab05 {
     rich.apply(.Edit(.Select(ui.doc.Selection {anchor:0,caret:0})))
     let chart=bui.ChartState.new(.Bar,["Draft","Review","Ready","Shipped"],[16.0f32,27.0,41.0,34.0])
     chart.apply(.Select(2))
-    Lab05 {rich:move rich,chart:move chart}
+    Lab05 {rich:move rich,chart:move chart,sheet:atelier_demo_doc(),trend:atelier_demo_series()}
 }
 priv fn lab05_title(mut v:ui.View<Lab05Msg>,key:str,text:str,size:f32) {
     v.text(key,text,v.style(ui.Style {color:.Some(ui.Color.from_rgb(0xf4eeefu32,1.0)),font:ui.Font.sized(size,ui.FACE_BOLD)}))
@@ -36,13 +36,13 @@ priv fn lab05_draw(s:Lab05,mut v:ui.View<Lab05Msg>) {
     let root=v.open_col("ui05",ui.Box {w:.Fill,h:.Fill,style:background,gap:12.0})
     let top=v.open_row("header",ui.Box {w:.Fill,h:.Hug,align:.Center,gap:8.0})
     let title=v.open_col("title",ui.Box {w:.Fill,h:.Hug,gap:3.0})
-    lab05_title(mut v,"name","BLOOD UI 0.5 · native showcase",24.0)
-    lab05_note(mut v,"desc","Rich text  /  editable visualizations  /  reusable surfaces")
+    lab05_title(mut v,"name","BLOOD UI 0.6 · Atelier",24.0)
+    lab05_note(mut v,"desc","Native components   /   Editorial · Instrument · Optical")
     v.end(move title)
     bui.visual_button(mut v,"inspector",if s.inspector_open {"Inspector open"}else{"Open inspector ↗"},.Solid,
         bui.VisualSpec {look:.Depth,dark:true,animate:true},!s.inspector_open,.OpenInspector)
     v.end(move top)
-    bui.tabs(mut v,"pages",["Editor & charts","Visual styles","Updater fixture"],s.page,.Pill,true,|i|Lab05Msg.Page(i))
+    bui.tabs(mut v,"pages",["Editor & charts","Visual styles","Updater fixture","Atelier","Rich blocks & data"],s.page,.Pill,true,|i|Lab05Msg.Page(i))
     let scroll=v.open_scroll("scroll",ui.Box {w:.Fill,h:.Fill,gap:12.0})
     let main=v.open_col("main",ui.Box {w:.Fill,h:.Hug,gap:12.0})
     if s.page==0 {
@@ -81,6 +81,10 @@ priv fn lab05_draw(s:Lab05,mut v:ui.View<Lab05Msg>) {
         }
         v.end(move cards)
         lab05_note(mut v,"status","${s.presses} button activation(s) · editing controls are connected to the state")
+    } else if s.page==3 {
+        atelier_lab(s,mut v)
+    } else if s.page==4 {
+        document_lab(s,mut v)
     } else {
         lab05_title(mut v,"fixture","Updater UI · local synthetic fixture",18.0)
         lab05_note(mut v,"guard","No downloads, updates, or installations occur. This panel demonstrates the controlled state machine.")
@@ -91,6 +95,17 @@ priv fn lab05_draw(s:Lab05,mut v:ui.View<Lab05Msg>) {
 priv fn lab05_on(mut s:Lab05,move m:Lab05Msg,move cmd:ui.Cmds<Lab05Msg>) -> ui.Cmds<Lab05Msg> {
     match move m {
         .Page(p)=>s.page=p
+        .ArtPress(i)=>{s.presses+=1;s.pressed=if s.pressed==.Some(i){.None}else{.Some(i)}}
+        .Chapter(i)=>s.chapter=i
+        .Reveal06=>s.reveal06=!s.reveal06
+        .Quiet06=>s.quiet06=!s.quiet06
+        .Block(a)=>{
+            if a is .Paragraph(i,e) && (e is .Toggle(_) || e is .Edit(.Undo) || e is .Edit(.Redo)) {
+                cmd.focus(bui.rich_sheet_input_id(ui.key("ui05").child("scroll").child("main").child("document-lab").child("doc"),"sheet",i))
+            }
+            if a is .Open(i) {s.link_note=s.sheet.link(i) ?? "Unsupported link"}else{let _=s.sheet.apply(move a)}}
+        .Plot(e)=>s.trend.apply(e)
+        .AddPicture=>{if !s.art.is_none(){let _=s.sheet.add_image(s.art,ui.Size{w:160.0,h:80.0},"Diagonal signal bands")}}
         .Rich(a)=>{
             if a is .Toggle(_) {cmd.focus(bui.rich_input_id(ui.key("ui05").child("scroll").child("main").child("work").child("rich"),"editor"))}
             s.rich.apply(move a)
@@ -137,9 +152,9 @@ priv fn lab05_fonts(mut w:bui.WindowDeck<Lab05,Lab05Msg>) needs {ui.WindowHost,s
 /// Real desktop windows; explicit actions alone open an inspector.
 pub fn ui05_showcase() -> u8 needs {ui.WindowHost,std.sys.Env} {
     if !(std.os.target() is .Windows) {return 3}
-    let main=bui.WindowDeck.open<Lab05,Lab05Msg>(1501,1080.0,740.0,"Blood UI 0.5 / Showcase",lab05(),true)
+    let main=bui.WindowDeck.open<Lab05,Lab05Msg>(1501,1080.0,740.0,"Blood UI 0.6 / Atelier",lab05(),true)
     if !main.is_open() {return 4}
-    lab05_fonts(mut main)
+    lab05_fonts(mut main);atelier_fixture(mut main)
     let inspectors:Vec<bui.WindowDeck<Inspector05,Inspector05Msg>> = []
     let next_id=1502u64
     defer {
@@ -170,11 +185,23 @@ pub fn ui05_showcase() -> u8 needs {ui.WindowHost,std.sys.Env} {
 /// CI opens two independent real offscreen host surfaces, not fake popups.
 pub fn ui05_test() -> u8 needs {ui.WindowHost,std.sys.Env} {
     if !(std.os.target() is .Windows) {return 3}
-    let a=bui.WindowDeck.offscreen<Lab05,Lab05Msg>(1601,1080.0,740.0,"Blood UI 0.5 test",lab05(),true)
+    let a=bui.WindowDeck.offscreen<Lab05,Lab05Msg>(1601,1080.0,740.0,"Blood UI 0.6 test",lab05(),true)
     let b=bui.WindowDeck.offscreen<Inspector05,Inspector05Msg>(1602,420.0,320.0,"Blood inspector test",Inspector05 {},true)
     defer {a.close();b.close()}
     if !a.is_open() || !b.is_open() || a.host_handle()==0 || b.host_handle()==0 || a.host_handle()==b.host_handle() {return 41}
-    lab05_fonts(mut a)
+    lab05_fonts(mut a);atelier_fixture(mut a)
+    if a.state.art.is_none() || !a.render(lab05_draw){return 61}
+    let area=ui.key("ui05").child("scroll").child("main")
+    let blocks=area.child("atelier").child("samples").index(1).child("piece")
+    a.input(.Activate{id:blocks.child("action").child("action")},lab05_draw,lab05_on)
+    if a.state.presses!=1{return 62}
+    a.state.page=4;a.invalidate()
+    if !a.render(lab05_draw){return 63}
+    let pl=area.child("document-lab").child("data").child("series")
+    if a.rect(pl.child("plot")).is_none(){return 64}
+    a.input(.Activate{id:pl.child("tools").index(2).child("action")},lab05_draw,lab05_on)
+    if a.state.trend.window().last-a.state.trend.window().first>=11{return 65}
+    a.state.page=0;a.invalidate()
     if !a.render(lab05_draw) || !b.render(inspector05_draw) {return 42}
     let work=ui.key("ui05").child("scroll").child("main").child("work")
     let rich=work.child("rich").child("editor").child("editor")
@@ -195,7 +222,7 @@ pub fn ui05_test() -> u8 needs {ui.WindowHost,std.sys.Env} {
 /// Authentic GPU-rendered image of the showcase. Exclusive local output only.
 pub fn ui05_preview() -> u8 needs {ui.WindowHost,std.sys.Env,std.sys.Fs} {
     if !(std.os.target() is .Windows) {return 3}
-    let a=bui.WindowDeck.offscreen<Lab05,Lab05Msg>(1603,1080.0,740.0,"Blood UI 0.5 preview",lab05(),true)
+    let a=bui.WindowDeck.offscreen<Lab05,Lab05Msg>(1603,1080.0,740.0,"Blood UI 0.6 preview",lab05(),true)
     defer a.close()
     if !a.is_open() {return 51}
     lab05_fonts(mut a)

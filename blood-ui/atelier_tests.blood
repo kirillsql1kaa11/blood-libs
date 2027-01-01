@@ -1,0 +1,85 @@
+namespace bui.atelier_tests
+test "bui.atelier samples and motion cues bound inputs and honor reduced motion"{
+    let press=bui.material_surface(bui.Material{house:.Press});let relay=bui.material_surface(bui.Material{house:.Relay});let opal=bui.material_surface(bui.Material{house:.Opal})
+    assert press.radius==1.0 && relay.radii.is_some() && relay.shadow_dy>0.0 && opal.gradient.is_some()
+    let track=[bui.MotionCue{duration_ms:100,to:1.0,curve:.Linear},bui.MotionCue{duration_ms:0,to:2.0},bui.MotionCue{duration_ms:100,to:0.0,curve:.Spring}]
+    assert bui.cue_value(0.0,track,50,false)==0.5
+    assert bui.cue_value(0.0,track,100,false)==2.0
+    assert bui.cue_value(0.0,track,250,false)==0.0 && bui.cue_value(0.0,track,0,true)==0.0
+    assert bui.dial_ratio(56.0,56.0,112.0,0.3)==0.3
+    assert std.f32.abs(bui.dial_ratio(56.0,0.0,112.0,0.0)-0.5)<0.001
+}
+test "bui.atelier rich blocks preserve editable structure and never open links"{
+    let d=bui.RichSheet{}
+    assert d.add_text("A") && d.add_list(["One"],true) && d.add_link("Project","file:///tmp/no")
+    assert d.link(2).is_none() && !d.apply(.Open(2))
+    assert d.apply(.Target(2,"https://example.org/doc")) && d.link(2)==.Some("https://example.org/doc")
+    assert d.add_table(2,["A","B","C","D"]) && !d.add_table(0,["bad"])
+    assert d.apply(.Cell(3,2,"Ω")) && d.blocks[3].items[2]=="Ω"
+    assert d.apply(.AddItem(3)) && d.blocks[3].items.len()==6
+    assert d.apply(.RemoveItem(3)) && d.blocks[3].items.len()==4
+    assert d.apply(.AddItem(1)) && d.blocks[1].items.len()==2 && d.blocks[1].kind==.Numbers
+    assert d.apply(.Paragraph(0,.Edit(.All))) && d.apply(.Paragraph(0,.Toggle(.Bold))) && d.blocks[0].paragraph.active(.Bold)
+    assert !d.add_image(ui.ImageId.none(),ui.Size{w:20.0,h:30.0},"empty")
+    assert d.add_image(ui.ImageId{raw:7},ui.Size{w:20.0,h:30.0},"pattern")
+    assert d.apply(.Label(4,"new description")) && d.blocks[4].label=="new description"
+    assert d.apply(.Remove(1)) && d.blocks.len()==4 && d.blocks[1].kind==.Link
+}
+test "bui.atelier multi-series brush zoom pan and legend preserve real source indices"{
+    let s=bui.SeriesPlot.new(["A","B","C","D","E","F","G","H"])
+    assert !s.add("short",[0.0f32,1.0])
+    assert s.add("one",[0.0f32,-1.0,3.0,5.0,2.0,-2.0,4.0,7.0])
+    assert s.add("two",[1.0f32,2.0,0.0,2.0,0.0,-1.0,-3.0,9.0])
+    assert s.visible(0) && s.visible(1)
+    s.apply(.Toggle(0));assert !s.visible(0) && s.visible(1)
+    s.apply(.Hover(.Some(4)));s.apply(.Zoom(true))
+    assert s.window()==bui.IndexRange{first:2,last:5}
+    assert s.hit(12.0,200.0)==.Some(2u64) && s.hit(188.0,200.0)==.Some(5u64)
+    s.apply(.Anchor(5));s.apply(.Extend(2));assert s.range()==.Some(bui.IndexRange{first:2,last:5})
+    s.apply(.Pan(true));assert s.window()==bui.IndexRange{first:3,last:6}
+    s.apply(.Reset);assert s.window()==bui.IndexRange{first:0,last:7}
+    s.apply(.Clear);assert s.range().is_none()
+}
+priv enum M{Tap,Value(str),Dial(f32),Chapter(u64),Block(bui.BlockEdit),Series(bui.PlotEdit)}
+priv struct A{count:u64=0,value:str="X",dial:f32=0.25,chapter:u64=1,doc:bui.RichSheet,series:bui.SeriesPlot}
+priv fn init()->A{let d=bui.RichSheet{};let _=d.add_table(2,["A","B"]);let _=d.add_image(ui.ImageId{raw:4},ui.Size{w:20.0,h:12.0},"Pattern");let s=bui.SeriesPlot.new(["Q1","Q2","Q3","Q4"]);let _=s.add("One",[1.0f32,2.0,3.0,4.0]);A{doc:move d,series:move s}}
+priv fn draw(s:A,mut v:ui.View<M>){
+    let g=v.open_col("root",ui.Box.fill());let m=bui.Material{house:.Relay}
+    bui.atelier_card(mut v,"card","Series 06","Relay","Proof",.Bolt,m,|mut v|{
+        bui.atelier_field(mut v,"field","Title",s.value,m,|move x|M.Value(move x))
+        bui.atelier_button(mut v,"run","Run",.Arrow,m,false,.Tap)
+    })
+    bui.orbit_dial(mut v,"dial","Intensity",s.dial,m,|x|M.Dial(x))
+    bui.chapter_rail(mut v,"rail",["A","B","C"],s.chapter,m,|i|M.Chapter(i))
+    bui.rich_sheet(mut v,"document",s.doc,m,|move e|M.Block(move e))
+    bui.series_plot(mut v,"series",s.series,m,|e|M.Series(e))
+    bui.stagger_reveal(mut v,"animate",true,1,3,m,|mut v|{v.label("Visible")})
+    v.end(move g)
+}
+priv fn on(mut s:A,move msg:M,move cmd:ui.Cmds<M>)->ui.Cmds<M>{
+    match move msg{.Tap=>s.count+=1,.Value(x)=>s.value=move x,.Dial(x)=>s.dial=x,.Chapter(i)=>s.chapter=i,.Block(e)=>{let _=s.doc.apply(move e)},.Series(e)=>s.series.apply(e)}
+    move cmd
+}
+test "bui.atelier native inputs and accessible controls dispatch through actual scene"{
+    let s=init();let w=ui.Scene.open<M>(606,780.0,1100.0);w.prefer(.Instant)
+    let sh=ui.Window.headless(.Dark);let root=ui.key("root")
+    let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut s,.Activate{id:root.child("card").child("run").child("action")},draw,on);assert s.count==1
+    let field=root.child("card").child("field").child("body").child("input")
+    w.input_with(mut s,.Focus{id:field},draw,on);w.input_with(mut s,.Key{key:.Char{ch:'a'},mods:ui.Mods{cmd:true}},draw,on)
+    w.input_with(mut s,.Commit{text:"Studio"},draw,on);assert s.value=="Studio"
+    let action=root.child("dial").child("dial").child("action");w.input_with(mut s,.Focus{id:action},draw,on)
+    w.input_with(mut s,.Key{key:.End},draw,on);assert s.dial==1.0
+    w.input_with(mut s,.Activate{id:root.child("rail").child("rail").index(2).child("step")},draw,on);assert s.chapter==2
+    let endpoints=root.child("series").child("select")
+    w.input_with(mut s,.Focus{id:endpoints.child("to").child("action")},draw,on)
+    w.input_with(mut s,.Key{key:.Left},draw,on);assert s.series.range()==.Some(bui.IndexRange{first:0,last:2})
+    let _=w.step_with(s,mut sh,ui.OutlineText{},draw)
+    w.input_with(mut s,.Focus{id:endpoints.child("from").child("action")},draw,on)
+    w.input_with(mut s,.Key{key:.Right},draw,on);assert s.series.range()==.Some(bui.IndexRange{first:1,last:2})
+    let cell=root.child("document").index(0).index(0).child("cell1")
+    w.input_with(mut s,.Focus{id:cell},draw,on);w.input_with(mut s,.Key{key:.Char{ch:'a'},mods:ui.Mods{cmd:true}},draw,on)
+    w.input_with(mut s,.Commit{text:"New"},draw,on);assert s.doc.blocks[0].items[1]=="New"
+    assert w.rect_of(root.child("document").index(1).child("picture")).is_some()
+    w.input_with(mut s,.Activate{id:root.child("series").child("legend").index(0).child("toggle")},draw,on);assert !s.series.visible(0)
+}

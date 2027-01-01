@@ -1,5 +1,7 @@
 # Blood UI 0.5.0
 
+**0.6 · Atelier:** [art-directed materials, vector marks, motion, structured rich text and multiseries charts / новые компоненты](atelier.md).
+
 <img src="../docs/assets/packages/ui.svg" width="48" height="48" alt="">
 
 Native, typed components for the official [Blood UI](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/ui) view. Blood UI 0.5.0 adds native rich text editing, interactive charts, independent windows, distinct control looks and an update panel, on top of editable data grids, form validation, docking and the existing native components. Pass stable keys, the current appearance and your own typed messages; the application owns state.

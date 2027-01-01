@@ -31,7 +31,7 @@ def examples(base):
             url = base + ("/en" if lang == "en" else "") + "/gallery/index.html"
             assert page.goto(url).ok
             keys = page.locator("[data-select]").evaluate_all("(nodes) => nodes.map(n => n.dataset.select)")
-            assert len(keys) == len(set(keys)) == 54
+            assert len(keys) == len(set(keys)) == 61
             for key in keys:
                 page.locator(f'[data-select="{key}"]').click()
                 if key == "searchbar":
@@ -70,7 +70,7 @@ enum Msg {
     Close, Open, Save, Transfer, Clear, Preview, Date(bui.CalendarDate), Color(bui.RgbEdit),
     Sort(bui.TableSort), Query(str), Grid(bui.GridEdit), Tree(bui.TreeEdit),
     Range(bui.RangeEdit), Time(bui.ClockTime), Dismiss(u64), Dock(bui.DockAction), Editor(bui.EditorAction),
-    Gesture(bui.ButtonGesture), Rich(bui.RichAction), ChartEdit(bui.ChartAction), Updater(bui.UpdaterAction)
+    Gesture(bui.ButtonGesture), Rich(bui.RichAction), ChartEdit(bui.ChartAction), Updater(bui.UpdaterAction), Block(bui.BlockEdit), Series(bui.PlotEdit)
 }
 
 """

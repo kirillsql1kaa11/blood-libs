@@ -1,0 +1,99 @@
+namespace bui
+@derive(Copy,Eq,Show)
+pub enum Ease { Linear, Smooth, Spring, Hold }
+@derive(Copy)
+pub struct MotionCue {pub duration_ms:u64,pub to:f32,pub curve:Ease=.Smooth}
+/// Pure and seekable. Each segment starts at the preceding endpoint; zero
+/// duration is an instant cut. A reduced-motion consumer lands at the endpoint.
+pub fn cue_value(initial:f32,track:[MotionCue],elapsed_ms:u64,reduced:bool)->f32{
+    let start=if std.f32.is_finite(initial){initial}else{0.0};let time=elapsed_ms
+    for cue in track{
+        if !std.f32.is_finite(cue.to){continue}
+        if reduced || time>=cue.duration_ms{if !reduced{time-=cue.duration_ms};start=cue.to;continue}
+        let p=time.to_f32()/cue.duration_ms.to_f32()
+        let phase=match cue.curve{
+            .Linear=>p,.Hold=>0.0,.Smooth=>p*p*(3.0-2.0*p),
+            .Spring=>1.0-(1.0-p)*(1.0-p)*(1.0-p)*std.f32.cos(10.0*p)
+        }
+        return start+(cue.to-start)*phase
+    };start
+}
+/// Ease tracks can be staggered with no extra schedulers. Clock is owned by host.
+pub fn cue_style(m:Material,track:[MotionCue],elapsed_ms:u64,delay_ms:u64)->ui.Style{
+    let p=cue_value(0.0,track,elapsed_ms.saturating_sub(delay_ms),!m.motion)
+    ui.Style{opacity:ui.clamp01(p),scale:std.num.clamp<f32>(0.91+0.09*p,0.75,1.15),group_opacity:true}
+}
+/// Unit dial, 270° from bottom-left to bottom-right. The unpainted dead zone
+/// chooses the nearest endpoint. Pointer origin / inner dead zone preserves value.
+pub fn dial_ratio(x:f32,y:f32,size:f32,previous:f32)->f32{
+    let prev=if std.f32.is_finite(previous){ui.clamp01(previous)}else{0.0}
+    if !std.f32.is_finite(x)|| !std.f32.is_finite(y)|| !std.f32.is_finite(size)||size<=0.0{return prev}
+    let dx=x-size*0.5;let dy=y-size*0.5
+    if dx*dx+dy*dy<size*size*0.008{return prev}
+    let angle=std.f32.atan2(dy,dx)
+    let diff=angle-2.35619449
+    if diff<0.0 {diff+=6.2831853}
+    if diff>4.712389 {if diff<5.497787 {1.0}else{0.0}}else{ui.clamp01(diff/4.712389)}
+}
+pub fn orbit_dial<Msg>(mut v:ui.View<Msg>,key:str,label:str,ratio:f32,m:Material,send:|f32|->Msg){
+    let p=inks(m);let val=if std.f32.is_finite(ratio){ui.clamp01(ratio)}else{0.0}
+    let shown=if m.motion && v.springs.pref==ui.MotionPref.Full{ui.clamp01(v.spring(key,val,motion.POP))}else{val}
+    let g=v.open_col(key,ui.Box{w:.Hug,h:.Hug,gap:3.0,align:.Center})
+    let box=v.open_stack("dial",ui.Box.fixed(112.0,112.0))
+    let st=v.style(ui.Style{bg:.Some(p.paper),border:.Some(p.rule),border_w:1.0,radius:56.0})
+    v.button_box("action",label,.Fill,.Fill,st,send(ui.clamp01(val+0.01)))
+    v.describe_range(val,0.0,1.0,true,true)
+    v.on_drag(|e|->Option<Msg>{
+        if e.kind is .Cancel {return .None}
+        .Some(send(dial_ratio(e.x-e.rect.x,e.y-e.rect.y,e.rect.w,val)))
+    })
+    v.on_key(.Left,ui.Mods{},send(ui.clamp01(val-0.01)))
+    v.on_key(.Right,ui.Mods{},send(ui.clamp01(val+0.01)))
+    v.on_key(.Home,ui.Mods{},send(0.0));v.on_key(.End,ui.Mods{},send(1.0))
+    v.canvas("face",ui.Size{w:112.0,h:112.0},|mut c,_|{
+        let center=ui.canvas.Pt.new(56.0,56.0)
+        c.arc(center,39.0,2.35619449,7.06858349,ui.canvas.StrokeStyle{ink:p.rule,width:6.0})
+        if shown>0.0{c.arc(center,39.0,2.35619449,2.35619449+shown*4.712389,ui.canvas.StrokeStyle{ink:p.accent,width:6.0,caps:ui.CAP_ROUND})}
+        for j in 0..21{let a=2.35619449+j.to_f32()*4.712389/20.0;let x=std.f32.cos(a);let y=std.f32.sin(a)
+            let inner=if j%5==0{44.0}else{46.0};gline(mut c,1.0,56.0+inner*x,56.0+inner*y,56.0+49.0*x,56.0+49.0*y,ui.canvas.StrokeStyle{ink:p.muted,width:1.0})}
+        let a=2.35619449+shown*4.712389;let x=std.f32.cos(a);let y=std.f32.sin(a)
+        gline(mut c,1.0,56.0+27.0*x,56.0+27.0*y,56.0+34.0*x,56.0+34.0*y,ui.canvas.StrokeStyle{ink:p.accent,width:3.0,caps:ui.CAP_ROUND})
+    });v.decorative();v.end(move box)
+    let pc=(val*100.0+0.5).to_u64()
+    v.text("value","$label · $pc%",v.style(ui.Style{color:.Some(p.ink),font:ui.Font.sized(13.0,ui.FACE_MEDIUM)}));v.end(move g)
+}
+/// Interactive chapter rail: linked numbered stops, active chapter detail,
+/// keyboard navigation. Explicit empty state; no fabricated steps.
+pub fn chapter_rail<Msg>(mut v:ui.View<Msg>,key:str,labels:[str],active:u64,m:Material,send:|u64|->Msg){
+    let p=inks(m);let n=std.num.min<u64>(labels.len(),16)
+    let root=v.open_col(key,ui.Box{w:.Fill,h:.Hug,gap:8.0,style:v.style(material_surface(m))})
+    if n==0{v.text("empty","—",v.style(ui.Style{color:.Some(p.muted)}));v.end(move root);return}
+    let i0=std.num.min<u64>(active,n-1)
+    let row=v.open_row("rail",ui.Box{w:.Fill,h:.Hug,align:.Center,gap:2.0})
+    for i in 0..n{
+        let item=v.open_row_ix(i,ui.Box{w:.Hug,h:.Hug,align:.Center,gap:2.0})
+        if i>0 {v.rect("bridge",ui.Box{w:.Fixed(9.0),h:.Fixed(2.0),style:v.style(ui.Style{bg:.Some(if i<=i0{p.accent}else{p.rule})})});v.decorative()}
+        let selected=i==i0;let k=i+1
+        v.button_box("step","$k",.Fixed(26.0),.Fixed(26.0),v.style(ui.Style{radius:13.0,color:.Some(if selected{p.reverse}else{p.ink}),
+            bg:.Some(if selected{p.accent}else{p.paper}),border:.Some(p.rule),border_w:1.0,font:ui.Font.aligned(12.0,ui.FACE_BOLD,.Center)}),send(i))
+        v.describe_click_label(labels[i]);v.describe_radio(selected)
+        v.on_key(.Left,ui.Mods{},send(i.saturating_sub(1)));v.on_key(.Right,ui.Mods{},send(std.num.min<u64>(i+1,n-1)))
+        v.end(move item)
+    }
+    v.end(move row)
+    v.text("caption",labels[i0],v.style(ui.Style{color:.Some(p.ink),font:ui.Font.sized(16.0,ui.FACE_BOLD)}));v.describe_live_polite()
+    v.end(move root)
+}
+
+/// Clock-free staggered reveal. A reversible scene spring supplies the timebase
+/// and wakes the renderer; siblings at different indices follow the same track.
+pub fn stagger_reveal<Msg>(mut v:ui.View<Msg>,key:str,visible:bool,index:u64,count:u64,m:Material,body:|mut ui.View<Msg>|->()){
+    let goal=if visible{1.0}else{0.0};let animated=m.motion && v.springs.pref==ui.MotionPref.Full
+    let time=if animated {v.spring(key,goal,motion.POP)}else{goal}
+    let n=std.num.clamp<u64>(count,1,16);let i=std.num.min<u64>(index,n-1)
+    let off=if n>1{i.to_f32()/(n-1).to_f32()*0.36}else{0.0}
+    let t=if animated{ui.clamp01((time-off)/(1.0-off))}else{goal}
+    let k=t*t*(3.0-2.0*t)
+    let ctx=v.open_col(key,ui.Box{w:.Hug,h:.Hug,style:v.style(ui.Style{opacity:k,scale:0.91+k*0.09,group_opacity:true})})
+    body(mut v);v.end(move ctx)
+}

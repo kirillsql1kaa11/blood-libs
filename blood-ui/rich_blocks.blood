@@ -1,0 +1,100 @@
+/// Block-structured native rich editor. It never follows a link or reads a file.
+namespace bui
+@derive(Copy,Eq,Show)
+pub enum BlockKind { Paragraph, Bullets, Numbers, Link, Image, Table }
+pub struct RichBlock {
+    pub kind:BlockKind
+    pub paragraph:RichText
+    pub items:Vec<str>=[]
+    pub label:str="",pub target:str=""
+    pub image:ui.ImageId=ui.ImageId.none(),pub size:ui.Size=ui.Size{w:160.0,h:90.0}
+    priv cols:u64=1
+}
+pub fn RichBlock.columns(b:RichBlock)->u64{b.cols}
+pub enum BlockEdit { Paragraph(u64,RichAction), Label(u64,str), Target(u64,str),
+    Cell(u64,u64,str), AddItem(u64), RemoveItem(u64), Add(BlockKind), Remove(u64), Open(u64) }
+pub struct RichSheet {pub blocks:Vec<RichBlock>=[]}
+priv fn blank_block(k:BlockKind)->RichBlock{RichBlock{kind:k,paragraph:RichText.new("")}}
+pub fn RichSheet.add_text(mut d:RichSheet,move text:str)->bool {
+    if d.blocks.len()>=32{return false}
+    let b=blank_block(.Paragraph);b.paragraph=RichText.new(move text);d.blocks.push(move b);true
+}
+pub fn RichSheet.add_list(mut d:RichSheet,items:[str],numbered:bool)->bool{
+    if d.blocks.len()>=32 || items.len()==0 || items.len()>32{return false}
+    let b=blank_block(if numbered{.Numbers}else{.Bullets});for s in items {b.items.push(s.clone())};d.blocks.push(move b);true
+}
+/// Only app-selected, already-uploaded images; no decoding or I/O inside draw.
+pub fn RichSheet.add_image(mut d:RichSheet,image:ui.ImageId,size:ui.Size,move alt:str)->bool{
+    if d.blocks.len()>=32 || image.raw==0 || !std.f32.is_finite(size.w)|| !std.f32.is_finite(size.h)||size.w<1.0||size.h<1.0||size.w>1024.0||size.h>1024.0{return false}
+    let b=blank_block(.Image);b.image=image;b.size=size;b.label=move alt;d.blocks.push(move b);true
+}
+pub fn RichSheet.add_link(mut d:RichSheet,move label:str,move target:str)->bool{
+    if d.blocks.len()>=32{return false};let b=blank_block(.Link);b.label=move label;b.target=move target;d.blocks.push(move b);true
+}
+pub fn RichSheet.add_table(mut d:RichSheet,cols:u64,cells:[str])->bool{
+    if d.blocks.len()>=32 || cols==0 || cols>6 || cells.len()==0||cells.len()%cols!=0||cells.len()/cols>12{return false}
+    let b=blank_block(.Table);b.cols=cols;for s in cells{b.items.push(s.clone())};d.blocks.push(move b);true
+}
+pub fn RichSheet.link(d:RichSheet,i:u64)->Option<str>{
+    if i>=d.blocks.len(){return .None};let b=d.blocks[i]
+    if b.kind!=.Link || !(b.target.starts_with("https://") || b.target.starts_with("http://"))||(b.target.starts_with("https://") && b.target.len()<=8)||(b.target.starts_with("http://") && b.target.len()<=7)||b.target.contains("\n")||b.target.contains("\r")||b.target.contains(" "){return .None}
+    .Some(b.target.clone())
+}
+/// Returns false on invalid index, inappropriate operation, host-only picture
+/// insertion or activation. Open is an intent for the host, never execution.
+pub fn RichSheet.apply(mut d:RichSheet,move a:BlockEdit)->bool{
+    match move a {
+        .Add(k)=>match k{.Paragraph=>d.add_text(""),.Bullets=>d.add_list([""],false),.Numbers=>d.add_list([""],true),.Link=>d.add_link("Link","https://"),.Table=>d.add_table(2,["","","",""]),.Image=>false}
+        .Remove(i)=>{if i>=d.blocks.len(){return false};let _=d.blocks.try_remove(i);true}
+        .Open(_)=>false
+        .Paragraph(i,e)=>{if i>=d.blocks.len()||d.blocks[i].kind!=.Paragraph{return false};d.blocks[i].paragraph.apply(move e);true}
+        .Label(i,x)=>{if i>=d.blocks.len() || (d.blocks[i].kind!=.Link && d.blocks[i].kind!=.Image){return false};d.blocks[i].label=move x;true}
+        .Target(i,x)=>{if i>=d.blocks.len()||d.blocks[i].kind!=.Link{return false};d.blocks[i].target=move x;true}
+        .Cell(i,j,x)=>{if i>=d.blocks.len()||j>=d.blocks[i].items.len(){return false};d.blocks[i].items[j]=move x;true}
+        .AddItem(i)=>{
+            if i>=d.blocks.len(){return false};let k=d.blocks[i].kind
+            let count=if k==.Table{d.blocks[i].cols}else if k==.Bullets||k==.Numbers{1u64}else{return false}
+            if count<1||count>6{return false};if (k==.Table && d.blocks[i].items.len()/count>=12) || (k!=.Table && d.blocks[i].items.len()>=32){return false}
+            for _j in 0..count{d.blocks[i].items.push("")};true
+        }
+        .RemoveItem(i)=>{
+            if i>=d.blocks.len(){return false};let k=d.blocks[i].kind
+            let count=if k==.Table{d.blocks[i].cols}else if k==.Bullets||k==.Numbers{1u64}else{return false}
+            if count<1||count>6{return false};if d.blocks[i].items.len()<=count{return false};for _j in 0..count{let _=d.blocks[i].items.pop() ?? ""};true
+        }
+    }
+}
+pub fn rich_sheet<Msg>(mut v:ui.View<Msg>,key:str,d:RichSheet,m:Material,send:|move BlockEdit|->Msg from {}){
+    let p=inks(m);let root=v.open_col(key,ui.Box{w:.Fill,h:.Hug,gap:8.0})
+    let tools=v.open_row("tools",ui.Box{w:.Fill,h:.Hug,gap:4.0})
+    let types=[BlockKind.Paragraph,.Bullets,.Numbers,.Link,.Table];let names=["¶","• List","1. List","Link","Table"]
+    for k in 0..types.len(){let cell=v.open_col_ix(k,ui.Box.hug())
+        ui.kit.button(mut v,"add",names[k],ui.kit.ButtonStyle{kind:.Secondary,size:.Sm,disabled:d.blocks.len()>=32},if m.dark{.Dark}else{.Light},send(.Add(types[k])));v.end(move cell)}
+    v.end(move tools)
+    for i in 0..d.blocks.len(){
+        let b=d.blocks[i];let card=v.open_col_ix(i,ui.Box{w:.Fill,h:.Hug,gap:4.0,style:v.style(material_surface(m))})
+        match b.kind {
+            .Paragraph=>rich_text_editor(mut v,"text",b.paragraph,m.dark,|move e|send(.Paragraph(i,move e)))
+            .Image=>{v.image("picture",b.size,b.image);v.describe_image(b.label);v.field("alt","Image description",b.label,ui.FieldSpec{w:.Fill},|move x|send(.Label(i,move x)))}
+            .Link=>{
+                v.field("label","Link text",b.label,ui.FieldSpec{w:.Fill},|move x|send(.Label(i,move x)))
+                v.field("url","Target URL",b.target,ui.FieldSpec{w:.Fill},|move x|send(.Target(i,move x)))
+                ui.kit.button(mut v,"open","Follow link",ui.kit.ButtonStyle{kind:.Ghost,size:.Sm,disabled:d.link(i).is_none()},if m.dark{.Dark}else{.Light},send(.Open(i)))
+            }
+            .Table=>{if b.cols>0{for row in 0..b.items.len()/b.cols{let rr=v.open_row_ix(row,ui.Box{w:.Fill,h:.Hug,gap:2.0})
+                for col in 0..b.cols{let cell=row*b.cols+col;v.field("cell$col","R${row+1} C${col+1}",b.items[cell],ui.FieldSpec{w:.Fill},|move x|send(.Cell(i,cell,move x)))};v.end(move rr)}}}
+            _=>{for j in 0..b.items.len(){let rr=v.open_row_ix(j,ui.Box{w:.Fill,h:.Hug,align:.Center,gap:5.0})
+                v.text("mark",if b.kind==.Numbers{"${j+1}."}else{"•"},v.style(ui.Style{color:.Some(p.accent)}))
+                v.field("text","List item ${j+1}",b.items[j],ui.FieldSpec{w:.Fill},|move x|send(.Cell(i,j,move x)));v.end(move rr)}}
+        }
+        let foot=v.open_row("foot",ui.Box{w:.Fill,h:.Hug,gap:5.0})
+        if b.kind==.Table||b.kind==.Bullets||b.kind==.Numbers{
+            ui.kit.button(mut v,"plus",if b.kind==.Table{"+ Row"}else{"+ Item"},ui.kit.ButtonStyle{kind:.Ghost,size:.Sm},if m.dark{.Dark}else{.Light},send(.AddItem(i)))
+            ui.kit.button(mut v,"minus","− Last",ui.kit.ButtonStyle{kind:.Ghost,size:.Sm,disabled:b.items.len()<=b.cols},if m.dark{.Dark}else{.Light},send(.RemoveItem(i)))}
+        ui.kit.button(mut v,"remove","Remove block",ui.kit.ButtonStyle{kind:.Ghost,size:.Sm},if m.dark{.Dark}else{.Light},send(.Remove(i)))
+        v.end(move foot);v.end(move card)
+    };v.end(move root)
+}
+
+/// Native focus target for an existing paragraph after a formatting toolbar action.
+pub fn rich_sheet_input_id(parent:ui.Id,key:str,block:u64)->ui.Id {parent.child(key).index(block).child("text").child("editor")}

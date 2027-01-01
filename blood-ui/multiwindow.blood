@@ -96,3 +96,13 @@ pub fn WindowDeck.close<S,Msg>(mut d:WindowDeck<S,Msg>) needs {ui.WindowHost} {
     if d.native {d.shell.close()}
     d.alive=false
 }
+
+/// Register caller-owned RGBA pixels in this deck only. Window close also frees
+/// its images. Use release_rgba for an earlier release after removing UI nodes.
+pub fn WindowDeck.upload_rgba<S,Msg>(mut d:WindowDeck<S,Msg>,rgba:[u8],w:u64,h:u64)->ui.ImageId needs {ui.WindowHost}{
+    if !d.native || !d.alive || w==0 || h==0 || w>4096 || h>4096 || rgba.len()!=w*h*4{return ui.ImageId.none()}
+    d.shell.upload_image(rgba,w,h)
+}
+pub fn WindowDeck.release_rgba<S,Msg>(mut d:WindowDeck<S,Msg>,image:ui.ImageId) needs {ui.WindowHost}{
+    if d.native && d.alive {d.shell.release_image(image)}
+}

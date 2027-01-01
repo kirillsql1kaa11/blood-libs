@@ -1,0 +1,75 @@
+namespace workbench
+
+priv fn atelier_demo_series()->bui.SeriesPlot{
+    let s=bui.SeriesPlot.new(["01","02","03","04","05","06","07","08","09","10","11","12"])
+    let _=s.add("Orbit",[21.0f32,18.0,26.0,22.0,32.0,30.0,42.0,39.0,48.0,43.0,51.0,56.0])
+    let _=s.add("Echo",[13.0f32,16.0,13.0,18.0,16.0,21.0,26.0,24.0,29.0,31.0,28.0,34.0])
+    move s
+}
+priv fn atelier_demo_doc()->bui.RichSheet{
+    let s=bui.RichSheet{}
+    let _=s.add_text("A field journal\nSelect this line, then apply a format.")
+    let _=s.add_list(["Identify the signal","Compare the traces"],true)
+    let _=s.add_link("Project documentation","https://kirillsql1kaa11.github.io/blood-libs/")
+    let _=s.add_table(2,["Marker","Value","A","24"]);move s
+}
+priv fn atelier_fixture(mut d:bui.WindowDeck<Lab05,Lab05Msg>) needs {ui.WindowHost}{
+    let bytes=Vec.with_capacity_u8(80*40*4)
+    for y in 0..40{for x in 0..80{
+        let stripe=(x+y*2)%23<7
+        bytes.push(if stripe {220u8}else{(36+x).to_u8()});bytes.push(if stripe {250u8}else{(56+y).to_u8()})
+        bytes.push(if stripe {111u8}else{(86+x/2).to_u8()});bytes.push(255u8)
+    }}
+    let image=d.upload_rgba(bytes.view_of(),80,40)
+    if !image.is_none(){let _=d.state.sheet.add_image(image,ui.Size{w:160.0,h:80.0},"Diagonal signal bands");d.state.art=image}
+}
+priv fn atelier_lab(s:Lab05,mut v:ui.View<Lab05Msg>){
+    let h=v.open_col("atelier",ui.Box{w:.Fill,h:.Hug,gap:12.0})
+    let title=v.open_row("headline",ui.Box{w:.Fill,h:.Hug,align:.Center,gap:10.0})
+    lab05_title(mut v,"title","ATELIER  /  MATERIAL STUDIES",20.0)
+    lab05_note(mut v,"tag","Series 06    •    Three independent material systems")
+    v.end(move title)
+    let sample=v.open_row("samples",ui.Box{w:.Fill,h:.Hug,align:.Start,gap:10.0})
+    let houses=[bui.House.Press,.Relay,.Opal];let caps=["TYPE  /  01","INSTRUMENT  /  02","OPTICS  /  03"]
+    let titles=["Letterpress","Signal relay","Opal glass"]
+    let body=["Warm stock, ink rules, sharp edges.","Stepped keys and an acid-green index.","Prismatic gradients and soft glints."]
+    let icons=[bui.Glyph.Layers,.Pulse,.Spark]
+    for i in 0..3{
+        let col=v.open_col_ix(i,ui.Box{w:.Fill,h:.Hug});let m=bui.Material{house:houses[i],motion:!s.quiet06}
+        bui.atelier_card(mut v,"piece",caps[i],titles[i],body[i],icons[i],m,|mut v|{
+            bui.atelier_field(mut v,"field","Label",s.query,m,|move x|Lab05Msg.Change(move x))
+            bui.atelier_button(mut v,"action",if i==0{"Print proof"}else if i==1{"Arm signal"}else{"Refract"},icons[i],m,s.pressed==.Some(i),.ArtPress(i))
+        })
+        v.end(move col)
+    };v.end(move sample)
+    let tools=v.open_row("tools",ui.Box{w:.Fill,h:.Hug,gap:12.0,align:.Start})
+    let dial=bui.Material{house:.Relay,motion:!s.quiet06}
+    let left=v.open_col("dial-box",ui.Box{w:.Fixed(170.0),h:.Hug})
+    bui.orbit_dial(mut v,"dial","Intensity",s.value/100.0,dial,|x|Lab05Msg.Slide(x*100.0));v.end(move left)
+    let right=v.open_col("collection",ui.Box{w:.Fill,h:.Hug,gap:7.0})
+    bui.chapter_rail(mut v,"chapters",["Capture","Measure","Compare","Publish"],s.chapter,bui.Material{house:.Opal},|i|Lab05Msg.Chapter(i))
+    let iconrow=v.open_row("marks",ui.Box{w:.Fill,h:.Hug,gap:8.0,align:.Center})
+    let marks=[bui.Glyph.Arrow,.Check,.Bolt,.Sun,.Search,.Play,.Pause,.Link,.Layers,.Sliders,.Heart,.Download,.Pulse,.Spark,.Compass,.Loop]
+    for i in 0..marks.len(){bui.stagger_reveal(mut v,"sequence$i",s.reveal06,i,marks.len(),dial,|mut v|{
+        bui.glyph(mut v,"mark",marks[i],20.0,bui.inks(dial).accent,i==s.chapter*4 && !s.quiet06)
+    })}
+    v.end(move iconrow)
+    bui.visual_button(mut v,"reveal",if s.reveal06{"Hide marks"}else{"Reveal marks"},.Outline,bui.VisualSpec{},true,.Reveal06)
+    bui.visual_toggle(mut v,"quiet","Reduce motion",s.quiet06,bui.VisualSpec{look:.Flat},.Quiet06)
+    v.end(move right);v.end(move tools)
+    lab05_note(mut v,"status","Three treatments, sixteen vector marks; ${s.presses} activation(s).")
+    v.end(move h)
+}
+priv fn document_lab(s:Lab05,mut v:ui.View<Lab05Msg>){
+    let work=v.open_row("document-lab",ui.Box{w:.Fill,h:.Hug,gap:12.0,align:.Start})
+    let left=v.open_col("doc",ui.Box{w:.Fill,h:.Hug,gap:5.0})
+    lab05_title(mut v,"title","Block editor",18.0)
+    lab05_note(mut v,"url",s.link_note)
+    if !s.art.is_none(){bui.visual_button(mut v,"add-picture","Insert sample picture",.Outline,bui.VisualSpec{},true,.AddPicture)}
+    bui.rich_sheet(mut v,"sheet",s.sheet,bui.Material{house:.Press},|move a|Lab05Msg.Block(move a));v.end(move left)
+    let right=v.open_col("data",ui.Box{w:.Fixed(478.0),h:.Hug,gap:5.0})
+    lab05_title(mut v,"title","Series explorer",18.0)
+    lab05_note(mut v,"description","Zoom, pan, toggle traces; Shift+click selects an interval.")
+    bui.series_plot(mut v,"series",s.trend,bui.Material{house:.Relay},|a|Lab05Msg.Plot(a));v.end(move right)
+    v.end(move work)
+}

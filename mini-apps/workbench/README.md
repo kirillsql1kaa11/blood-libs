@@ -38,3 +38,5 @@ For automated, offscreen visuals only, run `Demo.exe --render-demo` from an empt
 ### Blood UI 0.5 laboratory
 
 With the independent Blood UI 0.5 release build, run `.\Demo.exe --showcase` to explore the native rich text editor, editable charts, distinct visual looks and the separate inspector window. `--test-ui05` exercises the independent native offscreen surfaces and scene input, and `--render-ui05` renders a genuine synthetic PNG of the showcase to a fresh `workbench-ui05.png`. The original v0.2.0 release remains unchanged.
+
+In the Blood UI 0.6 release, `Demo.exe --showcase` starts in Atelier. Open **Rich blocks & data** to edit a document or inspect two traces. Existing --test-ui05 and --render-ui05 command names are retained for automation compatibility and exercise/render the current showcase.

@@ -9,6 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 from gallery_advanced import check_advanced
 from gallery_workspace import check_workspace
 from gallery_visual05 import check_visual05
+from gallery_atelier import check_atelier
 
 
 class Static(SimpleHTTPRequestHandler):
@@ -29,7 +30,7 @@ def check(browser, base, en):
             page.locator(f'[data-select="{key}"]').click()
             expect(page.locator(f'[data-select="{key}"]')).to_have_attribute("aria-current", "true")
 
-        expect(page.locator("[data-select]")).to_have_count(54)
+        expect(page.locator("[data-select]")).to_have_count(61)
         search = page.locator("#g-search")
         search.fill("bui.text_input")
         expect(page.locator("[data-select]:visible")).to_have_count(1)
@@ -38,7 +39,7 @@ def check(browser, base, en):
         search.fill("no-result-xxxx")
         expect(page.locator("#g-total")).to_have_text("/ 0")
         search.press("Escape")
-        expect(page.locator("[data-select]:visible")).to_have_count(54)
+        expect(page.locator("[data-select]:visible")).to_have_count(61)
         for appearance in ("Outlined", "Filled", "Plain"):
             page.locator("#gx-variant").select_option(appearance)
             expect(page.locator(".gx-form")).to_have_attribute("data-variant", appearance)
@@ -169,10 +170,11 @@ def main():
                     check_advanced(browser, base, en)
                     check_workspace(browser, base, en)
                     check_visual05(browser, base, en)
+                    check_atelier(browser, base, en)
                 browser.close()
         finally:
             server.shutdown()
-    print("Interactive gallery passed in RU/EN: 54 sections, keyboard controls, snippets, themes, reduced motion and mobile width.")
+    print("Interactive gallery passed in RU/EN: 61 sections, keyboard controls, snippets, themes, reduced motion and mobile width.")
 
 
 if __name__ == "__main__":
