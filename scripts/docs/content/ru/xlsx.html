@@ -17,7 +17,7 @@
     w.set_locked(0,&quot;C2&quot;,false)?
     w.protect_sheet(0,&quot;&quot;)?
     w.bytes()?
-}</code></pre></div><h3>Новое в 0.4.0</h3><p>Вычисление поддерживаемых формул, зависимости между листами, выборочный пересчёт, ошибки циклических ссылок. Нативные спарклайны Excel и сопоставление колонок при импорте/экспорте JSON.</p><div class="code"><div class="codehead"><span>Blood · xlsx</span><button class="copy" type="button" aria-live="polite">Скопировать</button></div><pre tabindex="0"><code data-wave-example="xlsx">fn calculate_sheet() -&gt; Vec&lt;u8&gt; fails { xlsx.Error } {
+}</code></pre></div><h3>Новое в 0.4.0</h3><p>Вычисление поддерживаемых формул, зависимости между листами, выборочный пересчёт, ошибки циклических ссылок. Нативные спарклайны Excel и сопоставление колонок при импорте/экспорте JSON.</p><p>Поддерживается ограниченный набор функций и операций, не полный Excel; смешанные числовые/текстовые COUNTIF и неподдерживаемые функции явно отклоняются. Автоматический пересчёт включается приложением.</p><div class="code"><div class="codehead"><span>Blood · xlsx</span><button class="copy" type="button" aria-live="polite">Скопировать</button></div><pre tabindex="0"><code data-wave-example="xlsx">fn calculate_sheet() -&gt; Vec&lt;u8&gt; fails { xlsx.Error } {
     let w = xlsx.Workbook.from_json_rows(&quot;Data&quot;, r#&quot;[{&quot;amount&quot;:10},{&quot;amount&quot;:20}]&quot;#, [xlsx.JsonColumn {key:&quot;amount&quot;,header:&quot;Amount&quot;}])?
     w.auto_calculate(true)
     w.set_formula(0, &quot;B2&quot;, &quot;SUM(A2:A3)&quot;)?
