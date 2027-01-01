@@ -9,8 +9,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 WIN_C_TESTS = {
-    "blood-sysinfo": ("unknown readings", "typed snapshot", "CPU usage"),
-    "blood-display": ("hardware modes", "edge ownership", "malformed snapshots"),
+    "blood-sysinfo": ("unknown readings", "typed snapshot", "CPU usage", "load counters", "nonfinite or invalid"),
+    "blood-display": ("hardware modes", "edge ownership", "malformed snapshots", "observe logical", "restore at different DPI"),
     "blood-capture": ("copies caller", "rejects zero dimensions", "PNG header"),
     "blood-ipc": (),
     "blood-gdi": (),
