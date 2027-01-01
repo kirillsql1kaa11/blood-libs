@@ -271,7 +271,7 @@ class RealBloodTests(unittest.TestCase):
         self.install("notify", "bui", *self.offline)
         n = json.loads(self.native("pkg", "info", "notify", "--json"))
         self.assertEqual(n.get("caps"), ["Process"])
-        source = (SCRIPT.parents[1] / "docs/en/index.html").read_text(encoding="utf-8")
+        source = (SCRIPT.parents[1] / "docs/en/packages/notify/index.html").read_text(encoding="utf-8")
         section = source.split('<section id="notify">', 1)[1].split('</section>', 1)[0]
         code = html.unescape(re.findall(r'<pre tabindex="0"><code>(.*?)</code></pre>', section, re.S)[0])
         (self.project / "main.blood").write_text('namespace consumer\n' + code + '\n'
@@ -289,10 +289,10 @@ class RealBloodTests(unittest.TestCase):
     def test_expanded_documentation_examples_compile(self):
         keys = ("docx", "xlsx", "tray", "clipboard", "gamepad", "updater", "sysinfo", "shortcut", "capture", "ipc", "display", "gdi", "geoip")
         self.install(*keys, *self.offline)
-        docs = SCRIPT.parents[1] / "docs" / "en" / "index.html"
-        source = docs.read_text(encoding="utf-8")
+        docs = SCRIPT.parents[1] / "docs" / "en" / "packages"
         functions = []
         for key in keys:
+            source = (docs / key / "index.html").read_text(encoding="utf-8")
             section = source.split(f'<section id="{key}">', 1)[1].split('</section>', 1)[0]
             blocks = re.findall(r'<pre tabindex="0"><code>(.*?)</code></pre>', section, re.S)
             code = blocks[1] if key == "docx" else blocks[0]
@@ -306,7 +306,7 @@ class RealBloodTests(unittest.TestCase):
             self.skipTest("new independent tags not yet published")
         self.install(*expected, *self.offline)
         for lang,filepath in [("ru","docs/index.html"),("en","docs/en/index.html")]:
-            source=(SCRIPT.parents[1] / filepath).read_text(encoding="utf-8")
+            source="\n".join(path.read_text(encoding="utf-8") for path in sorted((SCRIPT.parents[1] / filepath).parent.glob("packages/*/index.html")))
             samples=re.findall(r'<code data-release-example="([^"]+)">(.*?)</code>',source,re.S)
             self.assertEqual({name for name,_ in samples},set(expected))
             (self.project / f"{lang}.blood").write_text(f"namespace consumer.{lang}\n"+"\n\n".join(html.unescape(code) for _,code in samples),encoding="utf-8")

@@ -1,0 +1,17 @@
+{
+  "docx": "In-memory documents",
+  "notify": "System notifications",
+  "ui": "Blood UI components",
+  "xlsx": "Workbooks and cells",
+  "tray": "System tray",
+  "clipboard": "Clipboard",
+  "gamepad": "Xbox controllers",
+  "updater": "Application updates",
+  "sysinfo": "Read CPU, RAM, disk space and battery",
+  "shortcut": "Windows shortcuts",
+  "capture": "Own-window capture",
+  "ipc": "Local IPC",
+  "display": "Display information",
+  "gdi": "GDI drawing",
+  "geoip": "Offline GeoIP"
+}

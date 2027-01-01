@@ -22,9 +22,9 @@ def main():
         deps = ','.join('Dep { name:"'+name+'", '+('caps:[.Fs],allow_ffi:true' if name == 'shortcut' else '' if name == 'geoip' else 'allow_ffi:true')+' }' for name in NAMES)
         (probe / "package.blood").write_text('Package { name:"probes", deps:['+deps+'] }')
         for lang, file in (("en", "docs/en/index.html"),("ru", "docs/index.html")):
-            text = (ROOT / file).read_text(encoding="utf-8")
             snippets=[]
             for name in NAMES:
+                text = (ROOT / file).parent.joinpath("packages",name,"index.html").read_text(encoding="utf-8")
                 section=text.split(f'<section id="{name}">',1)[1].split('</section>',1)[0]
                 snippets.append(html.unescape(re.findall(r'<pre tabindex="0"><code>(.*?)</code></pre>',section,re.S)[0]))
             (probe / f"{lang}.blood").write_text(f"namespace probes.{lang}\n"+"\n\n".join(snippets),encoding="utf-8")

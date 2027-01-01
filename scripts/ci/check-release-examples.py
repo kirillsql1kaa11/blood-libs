@@ -21,7 +21,7 @@ def main():
         probe = project / "probes"; probe.mkdir()
         (probe / "package.blood").write_text('Package {name:"probes",deps:[Dep{name:"docx"},Dep{name:"xlsx"},Dep{name:"bui",allow_ffi:true},Dep{name:"ui",source:.Blood,allow_ffi:true,allow_callbacks:["blood_ui_live_relayout_cb"]},Dep{name:"updater",allow_ffi:true,caps:[.Fs,.Process]}]}')
         for lang,file in [("ru","docs/index.html"),("en","docs/en/index.html")]:
-            source=(ROOT / file).read_text(encoding="utf-8")
+            source="\n".join(path.read_text(encoding="utf-8") for path in sorted((ROOT / file).parent.glob("packages/*/index.html")))
             snippets=re.findall(r'<code data-release-example="([^"]+)">(.*?)</code>',source,re.S)
             assert {k for k,_ in snippets}==set(PACKAGES) and len(snippets)==len(PACKAGES)
             (probe / f"{lang}.blood").write_text(f"namespace probes.{lang}\n"+"\n\n".join(html.unescape(s) for _,s in snippets),encoding="utf-8")
