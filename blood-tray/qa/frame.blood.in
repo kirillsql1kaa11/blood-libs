@@ -1,0 +1,18 @@
+namespace fixture
+
+pub fn main()->u8 {
+ provide {std.sys.SystemFs,tray.Win32} {
+  let .Some(image)=(try tray.badge_resource(.Count {value:42},0)).ok() else {return 1}
+  let .Some(fd)=(try std.sys.Fs.open("frame.dib",.CreateNew)).ok() else {return 2}
+  let done=try std.sys.Fs.write_all(fd,image.view_of()); let closed=try std.sys.Fs.close(move fd)
+  if !done.is_ok() || !closed.is_ok() {return 3}
+  let model=tray.MenuTree {nodes:[tray.submenu(0,20,"Mode"),tray.command_node(20,1,"Quiet",true,false),tray.divider(0),tray.command_node(0,2,"Quit",true,false)]}
+  if !model.checked(1,true) || !(try model.validate()).is_ok() {return 4}
+  // No valid window is provided; this validates creation and rejects the invalid owner without displaying UI.
+  if std.os.target() is .Windows {
+   if !((try tray.add_badge(tray.Icon {hwnd:0,id:1},.Busy,100,"test")) is .Err(.InvalidWindow)) {return 5}
+   if !((try tray.show_tree_at(tray.Icon {hwnd:0,id:1},tray.Point {},model)) is .Err(.InvalidWindow)) {return 6}
+  }
+  0
+ }
+}

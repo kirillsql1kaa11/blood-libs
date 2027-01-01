@@ -74,6 +74,11 @@ pub struct WinRect { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 
 pub struct Point { pub x: i32 = 0, pub y: i32 = 0 }
 
 pub extern service Win32 {
+    @target(os: "windows") fn icon_resource(@ptr bits:[u8],size:u32,icon:i32,version:u32,w:i32,h:i32,flags:u32)->u64 = "CreateIconFromResourceEx"
+    @target(os: "windows") fn free_icon(icon:u64)->i32 = "DestroyIcon"
+    @target(os: "windows") fn count_items(menu:u64)->i32 = "GetMenuItemCount"
+    @target(os: "windows") fn child_menu(menu:u64,position:i32)->u64 = "GetSubMenu"
+    @target(os: "windows") fn menu_state(menu:u64,item:u32,flags:u32)->u32 = "GetMenuState"
     @target(os: "windows") fn load_icon(instance: u64, resource: u64) -> u64 = "LoadIconW"
     @target(os: "windows") fn is_window(hwnd: u64) -> i32 = "IsWindow"
     @target(os: "windows") fn shell(action: u32, data: WinData) -> i32 = "Shell_NotifyIconW"

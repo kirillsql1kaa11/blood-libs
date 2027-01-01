@@ -100,3 +100,43 @@ test "notify queue retains failed deliveries and never sends before deadline" {
  }
  assert q.len() == 1 && q.cancel(id)
 }
+
+test "templates share explicit routes, escape Windows URI, reject arbitrary arguments" {
+ let d=TemplateSpec {app_id:"Blood.Test",content:.Download {file:"Report.xlsx",percent:80,status:"Saving"},
+ destination:.Some(Destination {screen:"downloads",argument:"report-12"}),scheme:"blood-reports",action_label:"View report"}
+ let p=prepare_template(d,Support {desktop:.Windows,basic:true,navigation:true,progress_hint:true},.Strict,["downloads"])?
+ let xml=windows_xml(p.notice)?
+ assert xml.contains("blood-reports://notify/open?screen=downloads&amp;arg=report-12") && xml.contains("value=\"0.80\"")
+ let uri="blood-reports://notify/view?screen=downloads&arg=report-12"
+ let .Some(target)=resolve_uri(p.notice,uri,["downloads"]) else {assert false;return}
+ assert target.screen=="downloads" && target.argument=="report-12"
+ assert resolve_uri(p.notice,uri,["other"]) is .None
+ assert resolve_uri(p.notice,"blood-reports://notify/view?screen=downloads&arg=cmd",["downloads"]) is .None
+ d.destination=.Some(Destination {screen:"downloads",argument:"../etc"})
+ assert (try prepare_template(d,Support {desktop:.Mac,basic:true},.TextOnly,["downloads"])).is_err()
+}
+test "template capabilities negotiate explicitly on Linux and macOS" {
+ let s=TemplateSpec {app_id:"Blood.Test",content:.Download {file:"report",percent:0,status:"Starting"},destination:.Some(Destination {screen:"jobs"}),scheme:"blood-test"}
+ let linux=prepare_template(s,Support {desktop:.Linux,basic:true,navigation:true,progress_hint:true},.Strict,["jobs"])?
+ assert linux.wait_for_action && linux.notice.scheme=="" && resolve_action(linux.notice,"view",["jobs"]) is .Some
+ assert resolve_action(linux.notice,"test",["jobs"]) is .None
+ assert linux_wait_cmd(linux.notice,10)?.args[4]=="--hint=int:value:0"
+ let mac=Support {desktop:.Mac,basic:true}
+ assert (try prepare_template(s,mac,.Strict,["jobs"])).is_err()
+ let plain=prepare_template(s,mac,.TextOnly,["jobs"])?;assert plain.used_fallback && plain.notice.body=="Starting (0%)"
+ let command=mac_cmd(plain.notice)?;assert command.args[3]=="report"
+}
+test "message and system templates preserve caller text without inventing features" {
+ let s=TemplateSpec {app_id:"Blood.Test",content:.Message {sender:"Ada",preview:"Hello"}}
+ let support=Support {desktop:.Mac,basic:true}
+ let m=prepare_template(s,support,.Strict,[])?;assert !m.used_fallback && m.notice.title=="Ada" && m.notice.body=="Hello"
+ s.content=.SystemEvent {title:"Storage",details:"Low space"}
+ let e=prepare_template(s,support,.Strict,[])?;assert e.notice.title=="Storage" && e.notice.body=="Low space"
+}
+
+test "byte-count download template does not overflow or mark near-complete as complete" {
+ let d=download_template("Blood.App","data",0xfffffffffffffffe,0xffffffffffffffff)?
+ assert d.content is .Download {percent:99,..}
+ assert download_template("Blood.App","data",8,8)?.content is .Download {percent:100,..}
+ assert (try download_template("Blood.App","data",3,2)).is_err()
+}

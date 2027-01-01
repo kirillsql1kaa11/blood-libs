@@ -1,0 +1,114 @@
+namespace gamepad
+
+// Logical controls are independent of their physical XInput source.
+@derive(Copy)
+pub enum Axis { LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger }
+@derive(Copy)
+pub enum Curve { Linear, Gentle, Fine }
+@derive(Copy)
+pub struct AxisBinding {
+    pub source: Axis
+    pub inverted: bool = false
+    pub curve: Curve = .Linear
+    pub gain_percent: u8 = 100
+}
+
+@derive(Copy)
+pub struct Profile {
+    pub zones: DeadZones = DeadZones {}
+    pub buttons: [Button;14] = [.DpadUp,.DpadDown,.DpadLeft,.DpadRight,.Start,.Back,.LeftStick,.RightStick,.LeftShoulder,.RightShoulder,.A,.B,.X,.Y]
+    pub axes: [AxisBinding;6] = [AxisBinding {source:.LeftX},AxisBinding {source:.LeftY},AxisBinding {source:.RightX},AxisBinding {source:.RightY},AxisBinding {source:.LeftTrigger},AxisBinding {source:.RightTrigger}]
+}
+
+fn logical_buttons() -> [Button;14] {
+    [.DpadUp,.DpadDown,.DpadLeft,.DpadRight,.Start,.Back,.LeftStick,.RightStick,.LeftShoulder,.RightShoulder,.A,.B,.X,.Y]
+}
+fn logical_axes() -> [Axis;6] { [.LeftX,.LeftY,.RightX,.RightY,.LeftTrigger,.RightTrigger] }
+
+pub fn Axis.index(a:Axis)->u64 {
+    match a {.LeftX=>0,.LeftY=>1,.RightX=>2,.RightY=>3,.LeftTrigger=>4,.RightTrigger=>5}
+}
+pub fn Profile.bind_button(mut p:Profile, logical:Button, physical:Button) {
+    let keys=logical_buttons()
+    for i in 0u64..14u64 { if keys[i].mask()==logical.mask() { p.buttons[i]=physical; return } }
+}
+pub fn Profile.bind_axis(mut p:Profile, logical:Axis, binding:AxisBinding) {
+    p.axes[logical.index()] = binding
+}
+
+@derive(Copy)
+pub struct Mapped { pub physical:State, pub buttons:u16, pub axes:[f32;6] }
+pub fn Mapped.down(m:Mapped,b:Button)->bool { (m.buttons & b.mask()) != 0 }
+pub fn Mapped.value(m:Mapped,a:Axis)->f32 { m.axes[a.index()] }
+
+pub fn apply_profile(raw:Raw,p:Profile)->Mapped {
+    let s=normalize(raw,p.zones)
+    let values=[s.left.x,s.left.y,s.right.x,s.right.y,s.left_trigger,s.right_trigger]
+    let mapped=Mapped { physical:s, buttons:0, axes:[0.0f32;6] }
+    let keys=logical_buttons()
+    for i in 0u64..14u64 { if s.down(p.buttons[i]) { mapped.buttons = mapped.buttons | keys[i].mask() } }
+    for i in 0u64..6u64 {
+        let binding=p.axes[i]; let v=values[binding.source.index()]
+        let abs=if v<0.0 {-v} else {v}
+        let curved=match binding.curve {.Linear=>abs,.Gentle=>abs*abs,.Fine=>abs*abs*abs}
+        let scaled=std.num.min(1.0f32,curved*(binding.gain_percent.to_f32()/100.0))
+        mapped.axes[i]=if (v<0.0) != binding.inverted {-scaled} else {scaled}
+    }
+    mapped
+}
+
+@derive(Copy)
+pub enum InputEvent {
+    Connected {slot:Slot}, Disconnected {slot:Slot},
+    Pressed {slot:Slot,button:Button}, Released {slot:Slot,button:Button},
+    AxisMoved {slot:Slot,axis:Axis,value:f32}
+}
+pub struct Hub {
+    priv slots:[Option<Mapped>;4]=[.None,.None,.None,.None]
+    priv reported:[[f32;6];4]=[[0.0f32;6];4]
+}
+pub fn Hub.state(h:Hub,slot:Slot)->Option<Mapped> { h.slots[slot.index().to_u64()] }
+
+// A hardware edge is recorded before exposing the new state. Connection is a fresh
+// baseline: held controls do not generate ghost presses on reconnect.
+pub fn Hub.sample(mut h:Hub,slot:Slot,raw:Option<Raw>,p:Profile)->Vec<InputEvent> {
+    let i=slot.index().to_u64(); let events=Vec.new<InputEvent>()
+    let prev=h.slots[i]
+    let .Some(r)=raw else {
+        if prev is .Some { events.push(.Disconnected {slot}) }
+        h.slots[i]=.None
+        return events
+    }
+    let current=apply_profile(r,p)
+    h.slots[i]=.Some(current)
+    let .Some(old)=prev else {
+        h.reported[i]=current.axes; events.push(.Connected {slot}); return events
+    }
+    let keys=logical_buttons()
+    for key in keys {
+        if current.down(key) && !old.down(key) {events.push(.Pressed {slot,button:key})}
+        if old.down(key) && !current.down(key) {events.push(.Released {slot,button:key})}
+    }
+    let axes=logical_axes()
+    for j in 0u64..6u64 {
+        let v=current.axes[j]; let previous=h.reported[i][j]; let diff=v-previous
+        if diff >= 0.005 || diff <= -0.005 || (v==0.0 && previous!=0.0) {
+            events.push(.AxisMoved {slot,axis:axes[j],value:v}); h.reported[i][j]=v
+        }
+    }
+    events
+}
+
+// One caller-driven poll of all four slots. An OS failure does not commit a partial frame.
+pub fn Hub.poll_all(mut h:Hub,profiles:[Profile;4])->Vec<InputEvent> needs {XInput} fails {Error} {
+    let slots:[Slot;4]=[.One,.Two,.Three,.Four]
+    let raw:[Option<Raw>;4]=[.None,.None,.None,.None]
+    for i in 0u64..4u64 {
+        if poll(slots[i],profiles[i].zones)? is .Some(s) {raw[i]=.Some(s.raw)}
+    }
+    let events=Vec.new<InputEvent>()
+    for i in 0u64..4u64 {
+        let batch=h.sample(slots[i],raw[i],profiles[i]); for e in batch {events.push(e)}
+    }
+    events
+}

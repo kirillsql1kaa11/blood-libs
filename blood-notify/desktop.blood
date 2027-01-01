@@ -14,6 +14,7 @@ pub struct Notice {
  pub tag:str = ""
  pub group:str = ""
  pub scheme:str = ""
+ pub destination:Option<Destination> = .None
  pub actions:Vec<Action> = []
  pub progress:Option<Progress> = .None
  pub duration:Duration = .Default
@@ -69,6 +70,7 @@ pub fn validate(n:Notice) fails { NoticeError } {
  if n.tag != "" && !id_ok(n.tag,16) { fail NoticeError.Invalid }
  if n.group != "" && (!id_ok(n.group,16) || n.tag == "") { fail NoticeError.Invalid }
  if n.scheme != "" && !valid_scheme(n.scheme) { fail NoticeError.Invalid }
+ if n.destination is .Some(d) { if !destination_ok(d) {fail NoticeError.Invalid} }
  if n.quiet && n.sound is .Chime { fail NoticeError.Invalid }
  if n.actions.len() > 5 { fail NoticeError.Invalid }
  for i in 0..n.actions.len() {
@@ -79,7 +81,14 @@ pub fn validate(n:Notice) fails { NoticeError } {
  if n.progress is .Some(p) { if p.percent > 100 || p.status.trim() == "" || !text_ok(p.status,128) { fail NoticeError.Invalid } }
 }
 
-fn route(n:Notice,id:str)->str { "${n.scheme}://notify/$id" }
+fn route(n:Notice,id:str)->str {
+ let uri="${n.scheme}://notify/$id"
+ if n.destination is .Some(d) {
+  uri.push("?screen=${d.screen}")
+  if d.argument!="" {uri.push("&arg=${d.argument}")}
+ }
+ uri
+}
 pub fn activation_action(n:Notice,uri:str)->Option<str> {
  if (try validate(n)).is_err() || !valid_scheme(n.scheme) { return .None }
  if uri == route(n,"open") { return .Some("open") }
@@ -92,9 +101,9 @@ fn progress_value(p:u32)->str {
 }
 pub fn windows_xml(n:Notice)->str fails { NoticeError } {
  validate(n)?
- if !n.actions.is_empty() && n.scheme == "" { fail NoticeError.Invalid }
+ if (!n.actions.is_empty() || n.destination is .Some) && n.scheme == "" { fail NoticeError.Invalid }
  let xml = "<toast"
- if n.scheme != "" { xml.push(" activationType=\"protocol\" launch=\"${route(n,"open")}\"") }
+ if n.scheme != "" { xml.push(" activationType=\"protocol\" launch=\"${esc(route(n,"open"))}\"") }
  if n.duration is .Short { xml.push(" duration=\"short\"") }; if n.duration is .Long { xml.push(" duration=\"long\"") }
  xml.push("><visual><binding template=\"ToastGeneric\"><text>${esc(n.title)}</text>")
  if n.body != "" { xml.push("<text>${esc(n.body)}</text>") }
@@ -104,7 +113,7 @@ pub fn windows_xml(n:Notice)->str fails { NoticeError } {
  xml.push("</binding></visual>")
  if !n.actions.is_empty() {
   xml.push("<actions>")
-  for a in n.actions { xml.push("<action content=\"${esc(a.label)}\" activationType=\"protocol\" arguments=\"${route(n,a.id)}\"/>") }
+  for a in n.actions { xml.push("<action content=\"${esc(a.label)}\" activationType=\"protocol\" arguments=\"${esc(route(n,a.id))}\"/>") }
   xml.push("</actions>")
  }
  if n.quiet || n.sound is .Silent { xml.push("<audio silent=\"true\"/>") }

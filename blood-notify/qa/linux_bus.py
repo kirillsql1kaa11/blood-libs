@@ -8,6 +8,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 INTERFACE = """<node><interface name="org.freedesktop.Notifications">
+<method name="GetCapabilities"><arg type="as" direction="out"/></method>
 <method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/>
 <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
 <arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/>
@@ -29,10 +30,22 @@ def isolated(executable):
         raise AssertionError("private notification name unavailable")
     reports = []
     errors = []
+    probes = []
 
     def notify(_conn, sender, path, iface, method, params, invocation):
         try:
+            if method == "GetCapabilities":
+                probes.append(True)
+                # Our fixture explicitly has no action support. Require clients to negotiate.
+                invocation.return_value(GLib.Variant("(as)", (["body", "body-markup"],)))
+                return
             app, replacement, icon, title, body, actions, hints, expiry = params.unpack()
+            if title == "download.zip":
+                assert app == "Blood.QA" and replacement == 0 and not actions and not icon
+                assert body == "5 / 10 B (50%)" and hints.get("value") == 50 and expiry == -1
+                reports.append("template")
+                invocation.return_value(GLib.Variant("(u)", (73,)))
+                return
             assert app == "Blood.QA" and title == "Отчёт '<&>" and expiry == 4000
             assert actions == [] and icon == "file:///tmp/icon.png"
             assert hints["image-path"] == "file:///tmp/hero.png" and hints["suppress-sound"] is True
@@ -61,9 +74,9 @@ def isolated(executable):
 
     GLib.timeout_add(25, check)
     loop.run()
-    if child.wait() != 0 or errors or reports != [0, 72]:
+    if child.wait() != 0 or errors or reports != [0, 72, "template"] or len(probes) != 2:
         raise RuntimeError(f"consumer={child.returncode}; calls={reports}; failure={errors}")
-    print("Real Blood -> gdbus -> isolated D-Bus daemon: send and replace passed.")
+    print("Real Blood -> gdbus -> isolated D-Bus daemon: send, replace, capability negotiation and template delivery passed.")
 
 
 def build_and_run():

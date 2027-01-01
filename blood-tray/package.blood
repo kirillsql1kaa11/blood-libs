@@ -1,8 +1,8 @@
 Package {
     name: "tray",
-    version: "0.1.0",
+    version: "0.2.0",
     ffi: Ffi {
-        symbols: ["LoadIconW", "IsWindow", "Shell_NotifyIconW", "Shell_NotifyIconGetRect", "GetCursorPos", "CreatePopupMenu", "AppendMenuW", "DestroyMenu", "SetForegroundWindow", "TrackPopupMenu", "PostMessageW", "RegisterWindowMessageW"],
+        symbols: ["CreateIconFromResourceEx","DestroyIcon","GetMenuItemCount","GetSubMenu","GetMenuState","LoadIconW", "IsWindow", "Shell_NotifyIconW", "Shell_NotifyIconGetRect", "GetCursorPos", "CreatePopupMenu", "AppendMenuW", "DestroyMenu", "SetForegroundWindow", "TrackPopupMenu", "PostMessageW", "RegisterWindowMessageW"],
         windows: Link { libs: ["shell32", "user32"] }
     }
 }

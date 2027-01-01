@@ -1,0 +1,140 @@
+namespace notify
+
+pub enum Template {
+ Download {file:str,percent:u32,status:str},
+ Message {sender:str,preview:str},
+ SystemEvent {title:str,details:str}
+}
+pub struct Destination { pub screen:str, pub argument:str="" }
+pub struct TemplateSpec {
+ pub app_id:str, pub content:Template, pub destination:Option<Destination> = .None,
+ pub scheme:str="", pub action_label:str="Open"
+}
+@derive(Copy,Eq) pub enum Desktop { Windows, Linux, Mac, Other }
+@derive(Copy,Eq) pub enum Fallback { Strict, TextOnly }
+@derive(Copy) pub struct Support {
+ pub desktop:Desktop, pub basic:bool=false, pub progress_hint:bool=false, pub navigation:bool=false
+}
+pub struct Prepared {pub notice:Notice, pub wait_for_action:bool=false, pub used_fallback:bool=false}
+pub enum Presentation {
+ Delivered {receipt:Receipt,used_fallback:bool},
+ Activated {destination:Destination}, Dismissed
+}
+
+fn destination_ok(d:Destination)->bool {
+ if !id_ok(d.screen,40) || d.argument.len()>64 {return false}
+ for c in std.bytes.of_str(d.argument) {if !letter(c) && !(c>='0' && c<='9') && c!='-' && c!='_' {return false}}
+ true
+}
+fn allowed_destination(d:Destination,screens:[str])->bool {
+ if !destination_ok(d) {return false}
+ for screen in screens {if screen==d.screen {return true}}
+ false
+}
+
+// A destination is data only. Callers explicitly switch on screen and argument.
+// Windows dispatch accepts exactly the URI issued for this notice, never arbitrary URI input.
+pub fn resolve_uri(n:Notice,received:str,screens:[str])->Option<Destination> {
+ if activation_action(n,received) is .None {return .None}
+ let .Some(d)=n.destination else {return .None}
+ if allowed_destination(d,screens) {.Some(d.clone())} else {.None}
+}
+pub fn resolve_action(n:Notice,id:str,screens:[str])->Option<Destination> {
+ if (try validate(n)).is_err() {return .None}
+ for a in n.actions {if a.id==id {
+  let .Some(d)=n.destination else {return .None}
+  if allowed_destination(d,screens) {return .Some(d.clone())}
+ }}
+ .None
+}
+
+// Prepare an inspectable native notice for a concrete backend. Unsupported functionality
+// is not silently discarded; TextOnly explicitly permits a noninteractive/percentage-text fallback.
+pub fn prepare_template(s:TemplateSpec,features:Support,policy:Fallback,screens:[str])->Prepared fails {NoticeError} {
+ if !features.basic || features.desktop is .Other {fail NoticeError.Unsupported}
+ if s.scheme!="" && !valid_scheme(s.scheme) {fail NoticeError.Invalid}
+ let n=Notice {app_id:s.app_id.clone(),title:""}
+ let reduced=false
+ match s.content {
+  .Download {file,percent,status}=>{
+   if percent>100 || status.trim()=="" || !text_ok(status,128) {fail NoticeError.Invalid}
+   n.title=file.clone()
+   if features.progress_hint {n.progress=.Some(Progress {percent,status:status.clone()})}
+   else if policy is .TextOnly {n.body="$status ($percent%)";reduced=true}
+   else {fail NoticeError.Unsupported}
+  },
+  .Message {sender,preview}=>{n.title=sender.clone();n.body=preview.clone()},
+  .SystemEvent {title,details}=>{n.title=title.clone();n.body=details.clone()}
+ }
+ let wait=false
+ if s.destination is .Some(d) {
+  if !allowed_destination(d,screens) || s.action_label.trim()=="" || s.action_label.len()>100 || !text_ok(s.action_label,100) || s.action_label.contains("\n") {fail NoticeError.Invalid}
+  if features.navigation && (features.desktop is .Windows || features.desktop is .Linux) {
+   n.destination=.Some(d.clone())
+   n.actions.push(Action {id:"view",label:s.action_label.clone()})
+   if features.desktop is .Windows {
+    if !valid_scheme(s.scheme) {fail NoticeError.Invalid}; n.scheme=s.scheme.clone()
+   } else {wait=true}
+  } else if policy is .TextOnly {reduced=true}
+  else {fail NoticeError.Unsupported}
+ }
+ validate(n)?
+ Prepared {notice:move n,wait_for_action:wait,used_fallback:reduced}
+}
+
+fn dbus_capabilities()->std.sys.Command {
+ let c=std.sys.command("/usr/bin/gdbus");c.cwd="/";c.timeout_ns=3000000000
+ c.args=["call","--session","--dest","org.freedesktop.Notifications","--object-path","/org/freedesktop/Notifications","--method","org.freedesktop.Notifications.GetCapabilities"];c
+}
+
+// A read-only probe; no sample banner or registration. Linux checks both the daemon
+// and helper before claiming interactive support. Visual progress is a hint, not a guarantee.
+pub fn probe(app_id:str)->Support needs {std.sys.Process} fails {NoticeError} {
+ if !id_ok(app_id,128) {fail NoticeError.Invalid}
+ match std.os.target() {
+  .Windows=>{
+   let c=std.sys.command("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+   c.cwd="C:\\Windows\\System32";c.env=.Some(["SystemRoot=C:\\Windows","WINDIR=C:\\Windows","BLOOD_NOTICE_APP=$app_id"])
+   c.args=["-NoLogo","-NoProfile","-NonInteractive","-Command",r#"$ErrorActionPreference='Stop'; $null=[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]; [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:BLOOD_NOTICE_APP).Setting.ToString()"#]
+   c.timeout_ns=10000000000;let setting=run_plan(c)?.trim();let enabled=setting=="Enabled"
+   Support {desktop:.Windows,basic:enabled,progress_hint:enabled,navigation:enabled}
+  },
+  .Linux=>{
+   let response=run_plan(dbus_capabilities())?
+   let actions=false
+   if response.contains("'actions'") {
+    let c=std.sys.command("/usr/bin/notify-send");c.cwd="/";c.timeout_ns=2000000000;c.args=["--help"]
+    if (try run_plan(c)) is .Ok(help) {actions=help.contains("--action") && help.contains("--wait")}
+   }
+   Support {desktop:.Linux,basic:true,progress_hint:true,navigation:actions}
+  },
+  .MacOs=>{
+   let c=std.sys.command("/usr/bin/osascript");c.cwd="/";c.args=["-e","return 1"];c.timeout_ns=3000000000
+   let ready=run_plan(c)?.trim()=="1";Support {desktop:.Mac,basic:ready}
+  },
+  _=>fail NoticeError.Unsupported
+ }
+}
+
+pub fn present_template(s:TemplateSpec,policy:Fallback,screens:[str],wait_seconds:u32)->Presentation needs {std.sys.Process} fails {NoticeError} {
+ let prepared=prepare_template(s,probe(s.app_id)?,policy,screens)?
+ if prepared.wait_for_action {
+  let .Some(id)=send_wait_linux(prepared.notice,wait_seconds)? else {return .Dismissed}
+  let .Some(d)=resolve_action(prepared.notice,id,screens) else {fail NoticeError.InvalidReply}
+  return .Activated {destination:move d}
+ }
+ .Delivered {receipt:send(prepared.notice)?,used_fallback:prepared.used_fallback}
+}
+
+// Construct a progress notice from byte counts without requiring percentage math in every app.
+// The final 100% is reserved for an exact, complete transfer.
+pub fn download_template(app_id:str,file:str,received:u64,total:u64)->TemplateSpec fails {NoticeError} {
+ if total==0 || received>total || file.trim()=="" || !text_ok(file,256) || !id_ok(app_id,128) {fail NoticeError.Invalid}
+ let percent=if received==total {100u32} else {std.num.min(99u32,(received.to_f64()/total.to_f64()*100.0).to_u32())}
+ TemplateSpec {app_id:app_id.clone(),content:.Download {file:file.clone(),percent,status:"$received / $total B"}}
+}
+pub fn resolve_template_uri(s:TemplateSpec,uri:str,screens:[str])->Option<Destination> {
+ let support=Support {desktop:.Windows,basic:true,progress_hint:true,navigation:true}
+ let .Some(p)=(try prepare_template(s,support,.Strict,screens)).ok() else {return .None}
+ resolve_uri(p.notice,uri,screens)
+}

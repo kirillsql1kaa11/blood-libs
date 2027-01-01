@@ -43,7 +43,7 @@ fn gstr(s:str)->str { let x = s.replace("\\","\\\\").replace("'","\\'").replace(
 
 fn linux_cmd(n:Notice,previous:u32)->std.sys.Command fails { NoticeError } {
  validate(n)?
- if n.quiet || !n.actions.is_empty() || n.scheme != "" || n.group != "" || n.tag != "" { fail NoticeError.Unsupported }
+ if n.quiet || n.destination is .Some || !n.actions.is_empty() || n.scheme != "" || n.group != "" || n.tag != "" { fail NoticeError.Unsupported }
  let cmd = std.sys.command("/usr/bin/gdbus")
  cmd.cwd = "/"
  let hints = "{"
@@ -78,7 +78,7 @@ pub fn send_wait_linux(n:Notice,wait_seconds:u32)->Option<str> needs { std.sys.P
 fn linux_wait_cmd(n:Notice,wait_seconds:u32)->std.sys.Command fails { NoticeError } {
  validate(n)?
  if n.actions.is_empty() || wait_seconds == 0 || wait_seconds > 300 { fail NoticeError.Invalid }
- if n.quiet || n.tag != "" || n.group != "" || n.scheme != "" || n.progress is .Some { fail NoticeError.Unsupported }
+ if n.quiet || n.tag != "" || n.group != "" || n.scheme != "" { fail NoticeError.Unsupported }
  let cmd = std.sys.command("/usr/bin/notify-send")
  cmd.cwd = "/"
  cmd.args = ["--wait","--app-name",n.app_id.clone()]
@@ -88,7 +88,9 @@ fn linux_wait_cmd(n:Notice,wait_seconds:u32)->std.sys.Command fails { NoticeErro
  if n.image_uri != "" { cmd.args.push("--hint=string:image-path:${n.image_uri}") }
  if n.sound is .Silent { cmd.args.push("--hint=boolean:suppress-sound:true") }
  if n.sound is .Chime { cmd.args.push("--hint=string:sound-name:message-new-instant") }
- cmd.args.push("--"); cmd.args.push(n.title.clone()); cmd.args.push(esc(n.body))
+ let body=esc(n.body)
+ if n.progress is .Some(p) {cmd.args.push("--hint=int:value:${p.percent}"); if body!="" {body.push("\n")}; body.push("${esc(p.status)} (${p.percent}%)")}
+ cmd.args.push("--"); cmd.args.push(n.title.clone()); cmd.args.push(move body)
  cmd.timeout_ns = wait_seconds.to_u64()*1000000000
  cmd
 }
@@ -104,7 +106,7 @@ end if
 end run"#
 fn mac_cmd(n:Notice)->std.sys.Command fails { NoticeError } {
  validate(n)?
- if n.quiet || n.tag != "" || n.group != "" || !n.actions.is_empty() || n.scheme != "" || n.icon_uri != "" || n.image_uri != "" || n.progress is .Some || !(n.duration is .Default) || n.sound is .Silent { fail NoticeError.Unsupported }
+ if n.quiet || n.destination is .Some || n.tag != "" || n.group != "" || !n.actions.is_empty() || n.scheme != "" || n.icon_uri != "" || n.image_uri != "" || n.progress is .Some || !(n.duration is .Default) || n.sound is .Silent { fail NoticeError.Unsupported }
  let cmd = std.sys.command("/usr/bin/osascript")
  cmd.cwd = "/"; cmd.args = ["-e",MAC_SCRIPT,"--",n.title.clone(),n.body.clone(),if n.sound is .Chime { "chime" } else { "none" }]
  cmd.timeout_ns = 10000000000; cmd

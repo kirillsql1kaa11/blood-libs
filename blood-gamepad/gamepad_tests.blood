@@ -67,3 +67,37 @@ test "native backend is read only during smoke test" {
         }
     }
 }
+
+test "profiles remap buttons and axes after dead zones and curve" {
+    let p=Profile {zones:DeadZones {left:0,right:0,trigger:0}}
+    p.bind_button(.A,.Y); p.bind_axis(.LeftY,AxisBinding {source:.RightTrigger,curve:.Gentle,inverted:true})
+    let m=apply_profile(Raw {buttons:0x8000,right_trigger:128},p)
+    assert m.down(.A) && m.down(.Y) && !m.down(.B)
+    assert m.value(.LeftY) < -0.25 && m.value(.LeftY) > -0.26
+    p.bind_axis(.RightX,AxisBinding {source:.RightTrigger,gain_percent:255})
+    assert apply_profile(Raw {right_trigger:255},p).value(.RightX)==1.0
+}
+test "hub isolates four slots and starts reconnects with a fresh baseline" {
+    let hub=Hub {}; let p=Profile {}
+    assert hub.sample(.Four,.Some(Raw {buttons:0x1000}),p)[0] is .Connected {slot:.Four}
+    assert hub.sample(.One,.Some(Raw {}),p)[0] is .Connected {slot:.One}
+    let a=hub.sample(.One,.Some(Raw {buttons:0x2000,ry:32767}),p)
+    assert a.len()==2 && a[0] is .Pressed {slot:.One,button:.B} && a[1] is .AxisMoved {slot:.One,axis:.RightY,..}
+    assert hub.sample(.Four,.None,p)[0] is .Disconnected {slot:.Four}
+    assert hub.sample(.Four,.None,p).len()==0
+    assert hub.sample(.Four,.Some(Raw {buttons:0x2000}),p).len()==1
+    assert hub.sample(.One,.Some(Raw {ry:32767}),p)[0] is .Released {slot:.One,button:.B}
+    let .Some(m)=hub.state(.Four) else {assert false; return}; assert m.down(.B)
+}
+test "axis event accumulates small moves and reports exact center" {
+    let hub=Hub {}; let p=Profile {zones:DeadZones {left:0}}
+    let _=hub.sample(.Two,.Some(Raw {}),p)
+    assert hub.sample(.Two,.Some(Raw {lx:60}),p).len()==0
+    assert hub.sample(.Two,.Some(Raw {lx:120}),p).len()==0
+    assert hub.sample(.Two,.Some(Raw {lx:180}),p).len()==1
+    assert hub.sample(.Two,.Some(Raw {}),p).len()==1
+    provide {XInput} {
+        if std.os.target() is .Windows {let _ = hub.poll_all([p;4])?}
+        else {assert (try hub.poll_all([p;4])) is .Err(.UnsupportedPlatform)}
+    }
+}

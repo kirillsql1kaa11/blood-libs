@@ -1,0 +1,93 @@
+namespace tray
+
+@derive(Copy,Eq)
+pub enum NodeKind { Command, Submenu, Separator }
+pub struct Node {
+    pub kind:NodeKind
+    pub parent:u16=0
+    pub id:u16=0
+    pub label:str=""
+    pub enabled:bool=true
+    pub checked:bool=false
+}
+pub struct MenuTree { pub nodes:Vec<Node> = [] }
+pub fn submenu(parent:u16,id:u16,label:str)->Node { Node {kind:.Submenu,parent,id,label:label.clone()} }
+pub fn command_node(parent:u16,id:u16,label:str,enabled:bool,checked:bool)->Node {
+    Node {kind:.Command,parent,id,label:label.clone(),enabled,checked}
+}
+pub fn divider(parent:u16)->Node { Node {kind:.Separator,parent} }
+
+fn parent_index(tree:MenuTree,upto:u64,id:u16)->u64 fails {Error} {
+    if id==0 {return 256}
+    for j in 0u64..upto {
+        if tree.nodes[j].id==id && tree.nodes[j].kind is .Submenu {return j}
+    }
+    fail Error.InvalidMenu
+}
+pub fn MenuTree.validate(tree:MenuTree) fails {Error} {
+    if tree.nodes.len()==0 || tree.nodes.len()>256 {fail Error.InvalidMenu}
+    let depth=[0u32;257]; let children=[0u32;257]; let commands=0u32
+    for i in 0u64..tree.nodes.len() {
+        let n=tree.nodes[i]
+        let pi=parent_index(tree,i,n.parent)?; depth[i]=depth[pi]+1; children[pi]+=1
+        if depth[i]>9 {fail Error.InvalidMenu}
+        if n.kind is .Separator {
+            if n.id!=0 || n.label!="" || n.checked || !n.enabled {fail Error.InvalidMenu}
+        } else {
+            if n.id==0 || n.label.trim()=="" || n.label.len()>4096 || n.label.contains("\0") {fail Error.InvalidMenu}
+            for j in 0u64..i {if tree.nodes[j].id==n.id {fail Error.InvalidMenu}}
+            if n.kind is .Command {commands+=1} else if n.checked {fail Error.InvalidMenu}
+        }
+    }
+    for i in 0u64..tree.nodes.len() {if tree.nodes[i].kind is .Submenu && children[i]==0 {fail Error.InvalidMenu}}
+    if commands==0 {fail Error.InvalidMenu}
+}
+pub fn MenuTree.checked(mut tree:MenuTree,id:u16,on:bool)->bool {
+    for i in 0u64..tree.nodes.len() {if tree.nodes[i].kind is .Command && tree.nodes[i].id==id {tree.nodes[i].checked=on; return true}}
+    false
+}
+pub fn MenuTree.enable(mut tree:MenuTree,id:u16,on:bool)->bool {
+    if id==0 {return false}
+    for i in 0u64..tree.nodes.len() {if tree.nodes[i].id==id {tree.nodes[i].enabled=on; return true}}
+    false
+}
+fn selectable(tree:MenuTree,id:u32)->Option<Command> fails {Error} {
+    let effective=[true;257]
+    for i in 0u64..tree.nodes.len() {
+        let n=tree.nodes[i]; effective[i]=n.enabled && effective[parent_index(tree,i,n.parent)?]
+        if n.kind is .Command && n.id.to_u32()==id && effective[i] {return .Some(Command {id:n.id})}
+    }
+    .None
+}
+
+// The root menu owns attached submenus recursively; only unattached handles need a separate destroy.
+fn populate_tree(root:u64,tree:MenuTree) needs {Win32} fails {Error} {
+    tree.validate()?
+    let handles=[0u64;257]; handles[256]=root
+    for i in 0u64..tree.nodes.len() {
+        let n=tree.nodes[i]; let parent=handles[parent_index(tree,i,n.parent)?]
+        let flags=if n.enabled {0u32} else {1u32}
+        match n.kind {
+            .Separator=>{if Win32.append(parent,0x800,0,[0u16])==0 {fail Error.MenuFailed}},
+            .Command=>{let text=std.sys.utf8_to_utf16_nul(n.label); let mark=if n.checked {8u32}else{0u32}
+                if Win32.append(parent,flags|mark,n.id.to_u64(),text)==0 {fail Error.MenuFailed}},
+            .Submenu=>{let text=std.sys.utf8_to_utf16_nul(n.label); let child=Win32.new_menu()
+                if child==0 {fail Error.MenuFailed}
+                if Win32.append(parent,flags|0x10,child,text)==0 {let _ = Win32.destroy_menu(child); fail Error.MenuFailed}
+                handles[i]=child}
+        }
+    }
+}
+pub fn show_tree_at(key:Icon,pos:Point,tree:MenuTree)->Option<Command> needs {Win32} fails {Error} {
+    if std.os.target_os()!=2 {fail Error.Unsupported}
+    let data=key_data(key)?; if Win32.is_window(key.hwnd)==0 {fail Error.InvalidWindow}
+    let root=Win32.new_menu(); if root==0 {fail Error.MenuFailed}; defer {let _ = Win32.destroy_menu(root)}
+    populate_tree(root,tree)?
+    let _ = Win32.foreground(key.hwnd); let picked=Win32.track(root,0x182,pos.x,pos.y,0,key.hwnd,0)
+    let _ = Win32.post(key.hwnd,0,0,0); let _ = Win32.shell(3,data)
+    if picked==0 {return .None}
+    let result=selectable(tree,picked)?; if result is .None {fail Error.MenuFailed}; result
+}
+pub fn show_tree(key:Icon,tree:MenuTree)->Option<Command> needs {Win32} fails {Error} {
+    show_tree_at(key,anchor(key)?,tree)?
+}

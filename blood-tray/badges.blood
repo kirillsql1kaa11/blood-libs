@@ -1,0 +1,81 @@
+namespace tray
+
+@derive(Copy)
+pub enum Health { Ready, Paused, Error }
+@derive(Copy)
+pub enum Badge { Progress {percent:u8}, Busy, Status {health:Health}, Count {value:u32} }
+fn dot(mut pixels:[u32;256],x:u64,y:u64,color:u32) { pixels[y*16+x]=color }
+// 3x5 glyphs, top left in bit 14.
+fn digit(mut pixels:[u32;256],x:u64,n:u32) {
+    let bits:[u32;11]=[0x7b6f,0x2c97,0x73e7,0x73cf,0x5bc9,0x79cf,0x79ef,0x7249,0x7bef,0x7bcf,0x05d0]
+    for y in 0u64..5u64 {for col in 0u64..3u64 {
+        if (bits[n.to_u64()] & (1u32 << (14-(y*3+col)).to_u32()))!=0 {dot(mut pixels,x+col,y+5,0xffffffff)}
+    }}
+}
+// Independent of the taskbar: pure 16px ARGB preview, driven by the host clock.
+pub fn badge_pixels(b:Badge,elapsed_ms:u64)->[u32;256] fails {Error} {
+    let px=[0u32;256]; let bg=0xff252a36u32; let accent=0xff6ed999u32
+    for y in 1u64..15u64 {for x in 1u64..15u64 {
+        if (x>1 && x<14) || (y>1 && y<14) {dot(mut px,x,y,bg)}
+    }}
+    match b {
+        .Progress {percent}=>{
+            if percent>100 {fail Error.InvalidIcon}
+            let width=(percent.to_u64()*12+50)/100
+            for y in 6u64..10u64 {for x in 2u64..14u64 {
+                let fill=if (x+(elapsed_ms/160)%4)%4==0 {0xffacffc9u32} else {accent}
+                dot(mut px,x,y,if x-2<width {fill} else {0xff52586au32})
+            }}
+        },
+        .Busy=>{
+            let xs:[u64;8]=[7,10,12,10,7,4,2,4]; let ys:[u64;8]=[2,4,7,10,12,10,7,4]
+            let active=(elapsed_ms/100)%8
+            for j in 0u64..8u64 {let c=if j==active {0xffffffffu32} else if (j+1)%8==active {accent} else {0xff526677u32}
+                for dx in 0u64..2u64 {for dy in 0u64..2u64 {dot(mut px,xs[j]+dx,ys[j]+dy,c)}}}
+        },
+        .Status {health}=>match health {
+            .Ready=>{for k in 0u64..4u64 {dot(mut px,3+k,7+k,accent);dot(mut px,3+k,8+k,accent)}
+                for k in 0u64..7u64 {dot(mut px,6+k,10-k,accent);dot(mut px,6+k,11-k,accent)}},
+            .Paused=>{for y in 4u64..12u64 {for x in [5u64,6,9,10] {dot(mut px,x,y,0xffffc45c)}}},
+            .Error=>{for k in 0u64..8u64 {dot(mut px,4+k,4+k,0xffff707a);dot(mut px,11-k,4+k,0xffff707a)}}
+        },
+        .Count {value}=>{
+            if value<10 {digit(mut px,6,value)} else if value<100 {digit(mut px,4,value/10);digit(mut px,9,value%10)}
+            else {digit(mut px,2,9);digit(mut px,6,9);digit(mut px,10,10)}
+        }
+    }
+    // A small state lamp pulses, keeping the count and the status glyph readable.
+    if b is .Status || b is .Count {
+        let lamp=if (elapsed_ms/450)%2==0 {0xff68758bu32} else {0xffb0c1d9u32}
+        dot(mut px,7,13,lamp);dot(mut px,8,13,lamp)
+    }
+    px
+}
+fn little(mut buf:Vec<u8>,n:u32) {
+    for shift in [0u32,8,16,24] {buf.push(((n >> shift) & 255).to_u8())}
+}
+// RT_ICON resource: BITMAPINFOHEADER, bottom-up BGRA, DWORD-aligned 1-bit AND mask.
+pub fn badge_resource(b:Badge,elapsed_ms:u64)->Vec<u8> fails {Error} {
+    let px=badge_pixels(b,elapsed_ms)?; let out=Vec.with_capacity<u8>(1128)
+    for n in [40u32,16,32,0x00200001,0,1024,0,0,0,0] {little(mut out,n)}
+    for row in 0u64..16u64 {for x in 0u64..16u64 {little(mut out,px[(15-row)*16+x])}}
+    for row in 0u64..16u64 {
+        for col in 0u64..2u64 {let mask=0u32; for bit in 0u64..8u64 {
+            if px[(15-row)*16+col*8+bit]==0 {mask=mask | (128u32 >> bit.to_u32())}
+        };out.push(mask.to_u8())}
+        out.push(0);out.push(0)
+    }
+    out
+}
+fn make_badge(b:Badge,time:u64)->u64 needs {Win32} fails {Error} {
+    if std.os.target_os()!=2 {fail Error.Unsupported}
+    let dib=badge_resource(b,time)?
+    let handle=Win32.icon_resource(dib,dib.len().to_u32(),1,0x30000,16,16,0)
+    if handle==0 {fail Error.InvalidIcon}; handle
+}
+pub fn add_badge(key:Icon,b:Badge,elapsed_ms:u64,tip:str) needs {Win32} fails {Error} {
+    let h=make_badge(b,elapsed_ms)?; defer {let _ = Win32.free_icon(h)}; add(key,h,tip)?
+}
+pub fn update_badge(key:Icon,b:Badge,elapsed_ms:u64,tip:str) needs {Win32} fails {Error} {
+    let h=make_badge(b,elapsed_ms)?; defer {let _ = Win32.free_icon(h)}; update(key,h,tip)?
+}

@@ -1,4 +1,4 @@
-# Blood Notify 0.2.0
+# Blood Notify 0.3.0
 
 <img src="../docs/assets/packages/notify.svg" width="48" height="48" alt="">
 
@@ -81,3 +81,21 @@ The queue holds up to 256 notices in memory, ordered by deadline then insertion 
 ### Checks
 
 Native package tests exercise input limits, XML, command/data separation, action allowlisting, platform payloads, and queue failure semantics. A Windows-only test constructs actual WinRT objects without posting to a desktop. `python3 blood-notify/qa/linux_bus.py` from the repository root builds a clean external Blood consumer and tests send/replace against an **isolated D-Bus test server**, not the user's desktop. Requires Blood, Clang, gdbus, dbus-run-session and system Python with PyGObject. For end-to-end UI acceptance, use your own registered Windows app, a Linux desktop, and a logged-in Mac; banners and clicks depend on their settings.
+
+## 0.3: one template API and explicit in-app navigation
+
+```blood
+let spec = notify.download_template("Example.Export","report.xlsx",5,10)?
+spec.scheme = "blood-export"  // an app-owned scheme installed by the app on Windows
+spec.destination = .Some(notify.Destination {screen:"downloads",argument:"report-42"})
+spec.action_label = "View downloads"
+let result = notify.present_template(spec,.Strict,["downloads"],30)?
+```
+
+Other templates: `Template.Message {sender,preview}`, `Template.SystemEvent {title,details}` and `Template.Download {file,percent,status}` in a `TemplateSpec`. Text is application-supplied for localization. `download_template` handles u64 byte counts and rejects zero totals and overrun. Set a destination only if you want interaction.
+
+- `probe(app_id)` checks the user's current backend without posting: Windows queries WinRT's per-app notification setting; Linux calls the session daemon's GetCapabilities and verifies an action-capable notify-send is available; macOS checks the fixed script host, **not** per-app notification permission. No probe can guarantee that the OS will display a banner.
+- `prepare_template(spec,support,policy,allowed_screens)` returns a pure inspectable Notice. `present_template` probes, prepares and sends it. Strict refuses an unsupported feature rather than silently dropping it. TextOnly permits the **specific unavailable part** to be downgraded: macOS gets percentage text, and a backend without actions may omit navigation. Delivered reports `used_fallback`. Linux progress always has readable text; whether the daemon shows a visual bar remains a desktop choice.
+- Windows body/button activation is a canonical app-owned URI. Pass the single URI from the **registered** app to `resolve_template_uri(spec,uri,["downloads"])`; it resolves only an exact match to the original notification and a known screen. If you have the prepared Notice, use `resolve_uri`. A returned destination is plain data: switch explicitly on the screen and interpret the optional argument as an ID (never as an executable, path or URL). The application owns protocol registration and must retain the matching spec if it needs cold-start navigation. An app with many notices should use unique opaque argument IDs and remember their specs; URI matching is not a substitute for application authorization.
+- On Linux an interactive call waits on notify-send (1–300 seconds, run off the UI thread) and returns Activated with the same typed destination, Dismissed, or a timeout error. Fire-and-forget delivery does not promise a later event. macOS does not implement click routing via osascript.
+- Screen IDs: up to 40 ASCII identifier characters starting with a letter. Arguments: at most 64 ASCII letters, digits, hyphens and underscores; paths, commands, query injection and arbitrary external protocol URLs are not accepted. The library never executes route arguments.

@@ -1,4 +1,4 @@
-# Blood Gamepad 0.1.0
+# Blood Gamepad 0.2.0
 
 <img src="../docs/assets/packages/gamepad.svg" width="48" height="48" alt="">
 
@@ -45,3 +45,23 @@ Use `down`, `just_pressed` and `just_released` for the 14 documented digital but
 **Test / Проверка:** `blood test --frozen -k 'gamepad.' --engine native`. Tests exercise recorded state layout, thresholds, button edges and errors. On Windows the smoke test polls all four slots without sending vibration; if none is connected it verifies the disconnected path. To verify actual button inputs and motor operation, run your app on a Windows machine with a controller.
 
 [Microsoft: XINPUT_GAMEPAD](https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_gamepad) · [GetState](https://learn.microsoft.com/en-us/windows/win32/api/xinput/nf-xinput-xinputgetstate) · [SetState](https://learn.microsoft.com/en-us/windows/win32/api/xinput/nf-xinput-xinputsetstate)
+
+## 0.2: profiles and four-controller events / Профили и события
+
+```blood
+let pilot = gamepad.Profile { zones:gamepad.DeadZones {right:4000} }
+pilot.bind_button(.A,.RightShoulder)
+pilot.bind_axis(.RightY, gamepad.AxisBinding {source:.RightY,inverted:true,curve:.Gentle,gain_percent:90})
+let hub = gamepad.Hub {}
+// Retain the hub across game-loop frames. Every slot can have a different profile.
+let events = hub.poll_all([pilot,gamepad.Profile {},gamepad.Profile {},gamepad.Profile {}])?
+for event in events {
+    if event is .Pressed {slot:.One,button:.A} { /* confirm */ }
+}
+```
+
+A profile maps each of 14 logical buttons and six logical axes to a physical input. The default profile is identity. Dead zones are applied first; each axis then uses linear, quadratic (Gentle), or cubic (Fine) response, gain (0–255 percent, clipped to one), and optional sign inversion. An inverted trigger is negative; mapping an axis does not impose a new trigger range. Multiple logical controls can share a physical source. Use `apply_profile(raw,profile)` without device access.
+
+`Hub.poll_all` reads the four XInput 9.1.0 slots once, then publishes a complete frame. If an OS poll fails, the previous hub state stays intact. A newly connected device emits Connected and sets its baseline even when a button is held; unplugging emits Disconnected, not phantom release/press events. Changes in later frames yield Pressed, Released, AxisMoved tagged with slot. Movement accumulates against the last reported axis value (threshold 0.005), and return to exactly zero is reported. `hub.state(slot)` retains precise values. For replay and deterministic tests call `hub.sample(slot, optional_raw, profile)`. A slot is not a permanent physical ID; XInput polling cannot detect a press/release pair entirely between samples.
+
+По-русски: задайте отдельный профиль для каждого игрока, храните один Hub между кадрами и опрашивайте все четыре слота за вызов. События подключения, отключения, кнопок и осей всегда содержат слот. Проверки без физического геймпада используют записанные состояния: они не проверяют реальную вибрацию или переподключение железа.

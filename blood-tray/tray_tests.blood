@@ -69,3 +69,31 @@ test "platform guard or real Windows shared icon and popup handle lifecycle" {
         populate(handle, entries)?
     }
 }
+
+test "dynamic menu tree validates nesting and resolves only effective enabled leaves" {
+    let t=MenuTree {nodes:[submenu(0,20,"Options"),submenu(20,21,"Mode"),command_node(21,3,"Quiet",true,false),divider(0),command_node(0,4,"Quit",true,false)]}
+    t.validate()?; assert t.checked(3,true) && t.nodes[2].checked
+    assert selectable(t,3)? is .Some(Command {id:3})
+    assert t.enable(20,false) && selectable(t,3)? is .None && selectable(t,4)? is .Some
+    assert !t.checked(20,true) && !t.enable(0,false)
+    let bad=MenuTree {nodes:[command_node(5,2,"Missing",true,false)]}; assert (try bad.validate()).is_err()
+    let duplicate=MenuTree {nodes:[submenu(0,2,"Menu"),command_node(2,2,"Same",true,true)]}; assert (try duplicate.validate()).is_err()
+    provide {Win32} {
+        if std.os.target_os()==2 {
+            let root=Win32.new_menu(); assert root!=0; defer {let _ = Win32.destroy_menu(root)}
+            populate_tree(root,t)?; assert Win32.count_items(root)==3
+            let sub=Win32.child_menu(root,0); assert sub!=0 && Win32.count_items(sub)==1
+            let leaf=Win32.child_menu(sub,0); assert leaf!=0; let flags=Win32.menu_state(leaf,3,0); assert flags!=0xffffffff && (flags&8)!=0
+        }
+    }
+}
+test "real badge pixels animate, distinguish states and encode a native icon resource" {
+    let a=badge_pixels(.Busy,0)?; let b=badge_pixels(.Busy,100)?; assert a[2*16+7]!=b[2*16+7]
+    assert badge_pixels(.Progress {percent:0},0)?[6*16+2]!=badge_pixels(.Progress {percent:100},0)?[6*16+2]
+    assert (try badge_pixels(.Progress {percent:101},0)).is_err()
+    let count=badge_resource(.Count {value:123},0)?; assert count.len()==1128 && count[0]==40 && count[4]==16 && count[8]==32
+    provide {Win32} {
+        if std.os.target_os()==2 {let icon=make_badge(.Status {health:.Ready},0)?; assert Win32.free_icon(icon)!=0}
+        else {assert (try make_badge(.Busy,10)).is_err()}
+    }
+}

@@ -8,6 +8,11 @@ pub fn main()->u8 {
   n.progress = .Some(notify.Progress {percent:100,status:"done"})
   let .Some(changed) = (try notify.replace(receipt,n)).ok() else { return 4 }
   let .Linux { id:new_id } = changed else { return 5 }; if new_id != 72 { return 6 }
+  let .Some(sample)=(try notify.download_template("Blood.QA","download.zip",5,10)).ok() else {return 7}
+  sample.destination=.Some(notify.Destination {screen:"downloads",argument:"sample-42"})
+  if !((try notify.present_template(sample,.Strict,["downloads"],2)) is .Err(.Unsupported)) {return 8}
+  let .Some(reply)=(try notify.present_template(sample,.TextOnly,["downloads"],2)).ok() else {return 9}
+  if !(reply is .Delivered {receipt:.Linux {id:73},used_fallback:true}) {return 10}
   0
  }
 }

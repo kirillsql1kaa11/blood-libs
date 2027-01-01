@@ -1,4 +1,4 @@
-# Blood Tray 0.1.0
+# Blood Tray 0.2.0
 
 <img src="../docs/assets/packages/tray.svg" width="48" height="48" alt="">
 
@@ -54,3 +54,32 @@ fn on_message(key: tray.Icon, message: u32, lparam: u64) -> u16 needs { tray.Win
 `blood test -k 'tray.' --engine native` from the workspace. Tests cover record sizes, Unicode boundaries, version-4 message decoding and menu validation. On Windows the platform test loads a shared icon, registers the Explorer-restart message and builds a real HMENU without showing an interactive popup. On other hosts it checks the explicit unsupported-platform error instead. For manual integration on a Windows desktop: open the menu by mouse and keyboard, select a command, cancel with Escape, and close the app; the icon should disappear. The Linux tests are not a visual Windows test.
 
 Win32 references: [NOTIFYICONDATAW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-notifyicondataw), [Shell_NotifyIconW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw), [TrackPopupMenu](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-trackpopupmenu).
+
+## 0.2: nested menus and animated shell badges / Вложенные меню и иконки
+
+```blood
+let menu = tray.MenuTree { nodes:[
+    tray.submenu(0,20,"Notifications"),
+    tray.command_node(20,1,"Quiet",true,false),
+    tray.divider(0),
+    tray.command_node(0,2,"Quit",true,false)
+] }
+let _ = menu.checked(1,true)
+let command = tray.show_tree(key,menu)?
+```
+
+The root parent is 0. Declare a submenu before its children, with a unique, nonzero ID shared across submenus and commands. You can rebuild the tree on each context event, alter its nodes, or use `checked`/`enable` on an existing tree. Disabled ancestors block selection. Up to 256 nodes and eight submenu levels plus a leaf; empty submenus, ambiguous IDs and malformed labels are rejected. The real Win32 HMENU hierarchy is built from current values, owns its children and is destroyed on dismissal. Keyboard input and dismissal work the same as the plain menu. No callback or application code is run automatically.
+
+```blood
+tray.add_badge(key,.Progress {percent:0},0,"Starting")?
+// Call on changes or tick from your existing UI timer.
+tray.update_badge(key,.Busy,300,"Loading")?
+tray.update_badge(key,.Count {value:42},900,"42 unread")?
+tray.update_badge(key,.Status {health:.Ready},900,"Ready")?
+```
+
+Progress 0–100 fills a striped bar; Busy rotates in eight steps; Ready/Paused/Error use different glyphs; counters show 0–99 or 99+. The status lamp pulses with elapsed time. Supply a constant timestamp for reduced motion. The renderer produces 16×16 ARGB pixels and a valid 32-bit Windows icon resource with alpha/mask. Use `badge_pixels` or `badge_resource` for preview even outside Windows. Windows may scale the small icon for display DPI. `add_badge` and `update_badge` create temporary HICONs, submit them to Shell, then destroy them; the library starts no animation thread or timer.
+
+По-русски: динамически соберите дерево из подменю, галочек и разделителей, затем откройте его по событию и обработайте возвращённый ID. Для кадров анимации передавайте миллисекунды из своего UI-таймера. Очистка значка по-прежнему через `tray.remove`. Как выглядит иконка в живом трее, зависит от Windows Explorer и настроек пользователя.
+
+Independent check: `python blood-tray/qa/check_badges.py` (Blood + Pillow). It compiles a fresh public client and decodes the rendered “42” as an actual ICO, including pixel orientation and alpha. With `--cc /path/to/x86_64-w64-mingw32-clang` the script cross-links instead of executing. The Windows native unit test separately inspects the actual submenu/check mark and HICON; no interactive popup is shown in CI.
