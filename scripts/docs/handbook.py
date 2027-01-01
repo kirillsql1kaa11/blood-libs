@@ -37,10 +37,12 @@ def render_all(lang, sections, releases):
 <body{' data-catalog' if directory else ''}><a class="skip" href="#main">{t("К содержанию","Skip to content")}</a><header id="top"><div class="wrap bar"><a class="brand" href="{home}"><img src="{assets}logo.svg" width="34" height="34" alt="">Blood Libs</a><nav aria-label="{t("Навигация","Main navigation")}"><a href="{index}">{t("Каталог","Catalog")}</a><a href="{home}gallery/">{t("Галерея","Gallery")}</a><a href="{home}changelog/" class="longnav">{t("Изменения","Changelog")}</a><a class="locale" lang="{t("en","ru")}" hreflang="{t("en","ru")}" href="{local}">{t("EN","RU")}</a></nav></div></header>
 <main id="main" class="wrap">{main}</main><footer><div class="wrap foot"><b>Blood Libs</b><a href="{home}guide/start/">{t("Установка","Installation")}</a><a href="{home}benchmarks/">{t("Замеры","Benchmarks")}</a><a href="{BASE}">GitHub ↗</a></div></footer></body></html>
 '''
+    def package_version(name):
+        return re.search(r'version\s*:\s*"([^"\n]+)"',(ROOT/("blood-"+name)/"package.blood").read_text(encoding="utf-8"))[1]
     def card(name,desc):
         i=list(catalog).index(name)+1
         asset=route("","assets")
-        version=re.search(r'version\s*:\s*"([^"\n]+)"',(ROOT/("blood-"+name)/"package.blood").read_text(encoding="utf-8"))[1]
+        version=package_version(name)
         return f'<a class="pkg" data-group="{GROUPS[name]}" data-name="{name}" href="packages/{name}/"><img width="30" height="30" alt="" src="{asset}packages/{name}.svg"><span><small>{i:02} / {t(*LABELS[GROUPS[name]])} · v{html.escape(version)}</small><b class="name">blood-{name}</b><span class="pkgdesc">{html.escape(desc)}</span></span><i aria-hidden="true">→</i></a>'
     filters=f'<label>{t("Найти библиотеку","Find a library")}<input type="search" id="search" autocomplete="off" placeholder="{t("Имя или описание","Name or description")}"></label><label>{t("Раздел","Category")}<select id="group"><option value="">{t("Все направления","All categories")}</option>'+''.join(f'<option value="{g}">{t(*labels)}</option>' for g,labels in LABELS.items())+'</select></label>'
     home=f'''<div class="bookhero"><div class="over">Native library collection / Blood</div><h1 class="wordmark"><span>Blood</span> <b>Libs</b></h1><p>{t("Выбери библиотеку, чтобы открыть инструкции, примеры кода и историю именно её версий.","Choose a library to open its guide, code examples and release history.")}</p><div class="actions"><a class="button" href="guide/start/">{t("Установка","Get started")} →</a><a class="button light" href="guide/demo/">Blood Workbench ↗</a><a class="textlink" href="guide/build/">{t("Сборка и тесты","Build and test")} →</a></div></div>
@@ -58,8 +60,10 @@ def render_all(lang, sections, releases):
     for slug,desc in catalog.items():
         name="blood-"+slug;path=f"packages/{slug}/";hp=path+"changes/"
         extra=f' · <a href="{route(path,prefix)}gallery/">{t("Галерея UI","UI gallery")} ↗</a>' if slug=="ui" else ""
+        version=package_version(slug)
+        release_badge=f'<div class="booktools bookversion"><span>v{html.escape(version)}</span> · <a href="{BASE}/releases/tag/{name}-v{version}">{t("Текущий релиз","Current release")} ↗</a></div>'
         package_links=f'<div class="booktools"><a href="{BASE}/tree/main/{name}">GitHub / {name} ↗</a>{extra}</div>'
-        yield DOCS/prefix/path/'index.html',page(path,name,crumb(path,name)+tabs("./","changes/",False)+f'<div class="content bookcontent">{body(slug,path)}</div>'+package_links)
+        yield DOCS/prefix/path/'index.html',page(path,name,crumb(path,name)+tabs("./","changes/",False)+release_badge+f'<div class="content bookcontent">{body(slug,path)}</div>'+package_links)
         entries=[]
         for section in sections:
             version=section["version"]
