@@ -4,10 +4,10 @@
   <p>Create Word and Excel documents, build desktop interfaces, integrate with Windows and update applications in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
   <p><a href="https://kirillsql1kaa11.github.io/blood-libs/">Documentation (RU)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/en/">Documentation (EN)</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/gallery/">UI gallery</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/benchmarks/">Benchmarks</a> · <a href="https://kirillsql1kaa11.github.io/blood-libs/changelog/">Changelog</a> · <a href="CONTRIBUTING.md">Contributing · Участие</a> · <a href="CHANGELOG.md">Change log source</a></p>
   <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/v0.2.0/Demo.exe"><img src="https://img.shields.io/badge/Workbench_0.2.0-Windows_x64-e32948?style=for-the-badge" alt="Download Blood Workbench 0.2.0 for Windows x64"></a>
-  <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.5.0/Demo.exe"><img src="https://img.shields.io/badge/UI_showcase-0.5.0-e32948?style=for-the-badge" alt="Download UI showcase 0.5.0 for Windows x64"></a>
+  <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.6.0/Demo.exe"><img src="https://img.shields.io/badge/UI_showcase-0.6.0-e32948?style=for-the-badge" alt="Download UI showcase 0.6.0 for Windows x64"></a>
   <p>
     <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/demo-v0.2.0-24242e" alt="Demo release v0.2.0"></a>
-    <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.5.0"><img src="https://img.shields.io/badge/blood--ui-v0.5.0-e32948" alt="Blood UI v0.5.0"></a>
+    <a href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.6.0"><img src="https://img.shields.io/badge/blood--ui-v0.6.0-e32948" alt="Blood UI v0.6.0"></a>
     <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25"><img src="https://img.shields.io/badge/Blood-0.0.25-e32948" alt="Tested with Blood 0.0.25"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-18745b" alt="MIT license"></a>
     <a href="https://github.com/kirillsql1kaa11/blood-libs/actions/workflows/ci.yml"><img src="https://github.com/kirillsql1kaa11/blood-libs/actions/workflows/ci.yml/badge.svg?branch=main" alt="Automated checks"></a>
@@ -56,17 +56,17 @@ The new native demo brings all fifteen libraries together: create actual Word an
 
 Run from a writable folder on Windows x64 with Direct3D 12; no Blood installation is required. The original [v0.1.0 sample](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/v0.1.0) and its [screenshots](assets/dark.jpg) remain available for comparison. The previous UI showcase is still distributed under the UI package release.
 
-## Native UI showcase 0.5.0
+## Native UI showcase 0.6.0 · Atelier
 
-<p align="center"><img src="assets/ui05-preview.png" width="880" alt="Actual native Blood UI 0.5 showcase rendered on Windows: rich text and editable chart"></p>
+<p align="center"><img src="assets/ui06-preview.png" width="880" alt="Actual native Blood UI 0.6 Atelier showcase rendered on Windows"></p>
 
-[Download the prebuilt UI 0.5.0 Demo.exe](https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.5.0/Demo.exe) for Windows x64. Open PowerShell in its folder and run:
+[Download the prebuilt UI 0.6.0 Demo.exe](https://github.com/kirillsql1kaa11/blood-libs/releases/download/blood-ui-v0.6.0/Demo.exe) for Windows x64. Open PowerShell in its folder and run:
 
 ```powershell
 .\Demo.exe --showcase
 ```
 
-Try the native rich text editor, editable charts, four visual looks and the independent inspector window. The standard Workbench opens without arguments. The earlier [UI 0.4.0 showcase](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.4.0) remains available, including advanced tables, forms and docking. [Release notes](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.5.0) · [Interactive web gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/)
+Try the three visual materials, 16 vector glyphs, structured editor, multi-series plot, orbit dial and chapter rail. The standard Workbench opens without arguments. The earlier showcases remain available: [0.5.0](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.5.0) · [0.4.0](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.4.0). [Release notes](https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.6.0) · [Interactive web gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/#atelier)
 
 ## Mini-apps / Мини-приложения
 
@@ -162,7 +162,7 @@ Dep {
 }
 ```
 
-For Windows integration packages use the namespace and path in the table, with `allow_ffi: true`. For Notify 0.2.0, grant `caps: [.Process]`. For Shortcut, grant `caps: [.Fs]` and `allow_ffi: true`. For Updater, grant `caps: [.Fs,.Process]` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.5.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). Application APIs are written in Blood. Native platform integrations and the official UI backend require FFI; system appearance detection uses small host-native sources.
+For Windows integration packages use the namespace and path in the table, with `allow_ffi: true`. For Notify 0.2.0, grant `caps: [.Process]`. For Shortcut, grant `caps: [.Fs]` and `allow_ffi: true`. For Updater, grant `caps: [.Fs,.Process]` and `allow_ffi: true`. For the current UI components use `name: "bui"`, `path: "blood-ui"` and `tag: "blood-ui-v0.6.0"`, and include the official `ui` dependency as in the [demo manifest](examples/package.blood). Application APIs are written in Blood. Native platform integrations and the official UI backend require FFI; system appearance detection uses small host-native sources.
 
 ## Build and test
 
