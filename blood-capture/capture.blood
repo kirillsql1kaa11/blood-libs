@@ -8,7 +8,12 @@ pub const MAX_PIXELS:u64=16777216
 
 @repr(C)
 priv struct Extent {pub width:u32=0,pub height:u32=0}
+@derive(Copy)
+@repr(C)
+priv struct RawRegion {priv x:u32=0,priv y:u32=0,priv width:u32=0,priv height:u32=0}
 pub extern service Host {
+    priv fn pick(hwnd:u64,width:u32,height:u32,mut out:RawRegion)->u32 = "blood_capture_pick"
+    priv fn review(hwnd:u64,@ptr pixels:[u8],w:u32,h:u32,n:u64)->u32 = "blood_capture_review"
     priv fn extent(hwnd:u64,mut out:Extent)->u32 = "blood_capture_extent"
     priv fn shot(hwnd:u64,x:u32,y:u32,w:u32,h:u32,expect_w:u32,expect_h:u32,@ptr mut pixels:[u8],length:u64)->u32 = "blood_capture_once"
 }
@@ -99,4 +104,18 @@ pub fn png(frame:Frame)->Vec<u8> fails {Error} {
     out.push_bytes(b"\x89PNG\r\n\x1a\n")
     block(mut out,b"IHDR",head.view_of());block(mut out,b"IDAT",z.view_of());block(mut out,b"IEND",b"")
     move out
+}
+
+/// Show a client-only drag selector, ask for one capture and preview it. No bytes escape until Use image.
+/// Call on your own foreground HWND's UI thread. Esc, loss of focus or Discard aborts the operation.
+pub fn select_and_preview(hwnd:u64)->Frame needs {Host} fails {Error} {
+    if std.os.target()!=.Windows {fail Error.Unsupported}
+    let s=Extent{};check(Host.extent(hwnd,mut s))?
+    let pick=RawRegion{};check(Host.pick(hwnd,s.width,s.height,mut pick))?
+    let r=Region{x:pick.x,y:pick.y,width:pick.width,height:pick.height}
+    bounds(s.width,s.height,r)?
+    let n=length(r.width,r.height)?;let pixels=Vec.filled<u8>(n,0)
+    check(Host.shot(hwnd,r.x,r.y,r.width,r.height,s.width,s.height,mut pixels,n))?
+    check(Host.review(hwnd,pixels.view_of(),r.width,r.height,n))?
+    Frame{width:r.width,height:r.height,rgba:move pixels}
 }

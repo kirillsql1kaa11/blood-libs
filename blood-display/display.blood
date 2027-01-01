@@ -1,6 +1,6 @@
 namespace display
 
-pub enum Error { UnsupportedPlatform, QueryFailed, TooManyMonitors, InvalidSnapshot }
+pub enum Error { UnsupportedPlatform, QueryFailed, TooManyMonitors, InvalidSnapshot, InvalidWindow, DpiContext, StaleDisplay }
 
 /// Desktop coordinates are signed; right and bottom edges are exclusive.
 @derive(Copy, Eq)
@@ -19,7 +19,7 @@ pub struct Mode { pub width_px:u32, pub height_px:u32, pub refresh_hz:Option<u32
 @derive(Copy, Eq)
 pub struct Monitor {
  pub bounds:Rect, pub work_area:Rect, pub primary:bool,
- pub mode:Option<Mode>, pub scale_percent:Option<u32>
+ pub mode:Option<Mode>, pub scale_percent:Option<u32>,pub session_slot:u32=0
 }
 
 /// Logical DPI corresponding to the OS-reported UI scale. Not a physical pixel-density measurement.
@@ -28,7 +28,10 @@ pub fn Monitor.ui_dpi(m:Monitor)->Option<f64> {
  .None
 }
 
-pub extern service Host {priv fn read(@ptr mut out:[i32],words:u32)->i32="blood_display_read"}
+pub extern service Host {
+priv fn details(slot:i32,@ptr mut fields:[u32],words:u32,@ptr mut profile:[u8],bytes:u32)->i32="blood_display_details"
+priv fn window(handle:u64,op:u32,@ptr mut args:[i32],words:u32)->i32="blood_display_window"
+priv fn read(@ptr mut out:[i32],words:u32)->i32="blood_display_read"}
 priv const STRIDE:u64=16
 priv const LIMIT:u64=256
 
@@ -41,7 +44,7 @@ priv fn record(words:[i32],at:u64)->Monitor fails {Error} {
  let mode:Option<Mode>=if words[at+9]>0 && words[at+10]>0 {
   .Some(Mode{width_px:words[at+9].to_u32(),height_px:words[at+10].to_u32(),refresh_hz:if words[at+11]>1 {positive(words[at+11])} else {.None},orientation:rotation,bits_per_pixel:positive(words[at+13])})
  } else { .None }
- Monitor{bounds:r,work_area:w,primary:words[at+8]!=0,mode,scale_percent:positive(words[at+14])}
+ Monitor{bounds:r,work_area:w,primary:words[at+8]!=0,mode,scale_percent:positive(words[at+14]),session_slot:positive(words[at+15]) ?? 0}
 }
 
 priv fn decode(words:[i32],count:i32)->Vec<Monitor> fails {Error} {
@@ -77,4 +80,78 @@ pub fn nearest(items:[Monitor],x:i32,y:i32)->Option<Monitor> {
  for m in items {let dx=axis_delta(x,m.bounds.left,m.bounds.right);let dy=axis_delta(y,m.bounds.top,m.bounds.bottom);let d=dx*dx+dy*dy
   if distance<0.0 || d<distance || (d==distance && m.primary && !best.primary) {best=m;distance=d}
  };.Some(best)
+}
+
+pub enum Change { Attached(Monitor), Detached(Monitor), Updated(Monitor,Monitor) }
+priv fn slot(items:[Monitor],key:u32)->Option<Monitor>{if key!=0 {for m in items {if m.session_slot==key{return .Some(m)}}};.None}
+priv fn validate_slots(items:[Monitor]) fails {Error}{
+ if items.len()>LIMIT {fail Error.TooManyMonitors}
+ for i in 0u64..items.len(){let key=items[i].session_slot
+  if key==0 || key>2147483647 || slot(items[0..i],key).is_some(){fail Error.InvalidSnapshot}
+ }
+}
+/// Compare logical desktop sources, independent of OS order. Sample again on WM_DISPLAYCHANGE or a timer.
+pub fn changes(before:[Monitor],after:[Monitor])->Vec<Change> fails {Error} {
+ validate_slots(before)?;validate_slots(after)?;let result:Vec<Change>=[]
+ for m in before {if slot(after,m.session_slot).is_none(){result.push(.Detached(m))}}
+ for m in after {if slot(before,m.session_slot) is .Some(old){if old!=m{result.push(.Updated(old,m))}}else{result.push(.Attached(m))}}
+ move result
+}
+@derive(Copy)
+pub struct RefreshRate {pub numerator:u32,pub denominator:u32}
+pub struct ColorInfo {pub refresh:Option<RefreshRate>,pub hdr_supported:Option<bool>,pub hdr_active:Option<bool>,pub bits_per_channel:Option<u32>,pub profile_name:Option<str>}
+priv fn host_ok(rc:i32) fails {Error}{
+ match rc {0=>(),-1=>fail Error.UnsupportedPlatform,-4=>fail Error.InvalidWindow,-5=>fail Error.DpiContext,-6=>fail Error.StaleDisplay,_=>fail Error.QueryFailed}
+}
+/// Current exact refresh ratio, HDR capabilities/state and ICM profile basename, when the driver reports them.
+pub fn details(m:Monitor)->ColorInfo needs {Host} fails {Error} {
+ if std.os.target()!=.Windows{fail Error.UnsupportedPlatform}
+ if m.session_slot==0 || m.session_slot>2147483647{fail Error.StaleDisplay}
+ let raw=Vec.filled<u32>(7,0);let name=Vec.filled<u8>(1024,0)
+ host_ok(Host.details(m.session_slot.to_i32(),mut raw,7,mut name,1024))?
+ let len=raw[6].to_u64();if len>=1024{fail Error.InvalidSnapshot}
+ let profile:Option<str>=if len>0{.Some(std.text.from_utf8_slice(name.view_of()[0..len]) ?? fail Error.InvalidSnapshot)}else{.None}
+ .{refresh:if raw[0]>0 && raw[1]>0 {.Some(RefreshRate{numerator:raw[0],denominator:raw[1]})}else{.None},
+ hdr_supported:if raw[2]!=0{.Some(raw[3]!=0)}else{.None},hdr_active:if raw[2]!=0{.Some(raw[4]!=0)}else{.None},
+ bits_per_channel:if raw[5]>0{.Some(raw[5])}else{.None},profile_name:move profile}
+}
+
+@derive(Copy,Eq)
+pub struct LayoutProfile {
+ pub preferred_slot:u32,pub was_primary:bool,pub source_width:i64,pub source_height:i64,
+ pub left_dip:i64,pub top_dip:i64,pub width_dip:i64,pub height_dip:i64
+}
+@derive(Copy,Eq)
+pub struct Placement {pub monitor:Monitor,pub rect:Rect}
+priv fn scale_of(m:Monitor)->i64 fails {Error}{let f=(m.scale_percent ?? 0).to_i64();if f<=0||f>1000{fail Error.InvalidSnapshot};f}
+/// Capture a per-window, 96-DPI layout relative to the monitor's work area. No HWND is stored.
+pub fn profile_for(m:Monitor,rect:Rect)->LayoutProfile fails {Error}{
+ let f=scale_of(m)?;if rect.width()<=0||rect.height()<=0{fail Error.InvalidSnapshot}
+ LayoutProfile{preferred_slot:m.session_slot,was_primary:m.primary,source_width:m.bounds.width(),source_height:m.bounds.height(),
+ left_dip:(rect.left.to_i64()-m.work_area.left.to_i64())*100/f,top_dip:(rect.top.to_i64()-m.work_area.top.to_i64())*100/f,
+ width_dip:std.num.max(1i64,(rect.width()*100+f/2)/f),height_dip:std.num.max(1i64,(rect.height()*100+f/2)/f)}
+}
+/// Resolve the same logical slot, a matching role and resolution, or primary. Clamp into the visible working area.
+pub fn plan(p:LayoutProfile,items:[Monitor])->Placement fails {Error}{
+ if items.len()==0||items.len()>LIMIT||p.width_dip<1||p.width_dip>429496729500||p.height_dip<1||p.height_dip>429496729500||
+  p.left_dip < -429496729500||p.left_dip>429496729500||p.top_dip < -429496729500||p.top_dip>429496729500{fail Error.InvalidSnapshot}
+ let m=primary(items) ?? items[0]
+ if slot(items,p.preferred_slot) is .Some(known){m=known}else{for candidate in items {if candidate.primary==p.was_primary && candidate.bounds.width()==p.source_width && candidate.bounds.height()==p.source_height{m=candidate;break}}}
+ let f=scale_of(m)?;let area=m.work_area;if area.width()<1||area.height()<1{fail Error.InvalidSnapshot}
+ let w=std.num.min(area.width(),std.num.max(1i64,(p.width_dip*f+50)/100));let h=std.num.min(area.height(),std.num.max(1i64,(p.height_dip*f+50)/100))
+ let left=area.left.to_i64()+std.num.max(0i64,std.num.min(area.width()-w,p.left_dip*f/100))
+ let top=area.top.to_i64()+std.num.max(0i64,std.num.min(area.height()-h,p.top_dip*f/100))
+ Placement{monitor:m,rect:Rect{left:left.to_i32(),top:top.to_i32(),right:(left+w).to_i32(),bottom:(top+h).to_i32()}}
+}
+/// Only a supplied, restored, top-level HWND belonging to this application on the current UI thread.
+pub fn remember_own_window(hwnd:u64)->LayoutProfile needs {Host} fails {Error}{
+ let a=Vec.filled<i32>(11,0);host_ok(Host.window(hwnd,0,mut a,11))?
+ let items=monitors()?;let m=slot(items.view_of(),a[0].to_u32()) ?? fail Error.StaleDisplay
+ profile_for(m,Rect{left:a[1],top:a[2],right:a[3],bottom:a[4]})?
+}
+/// Apply only after the caller has explicitly chosen this window. Refuses stale monitor/DPI. No global setting changes.
+pub fn apply_own_window(hwnd:u64,proposal:Placement)->Rect needs {Host} fails {Error}{
+ let m=proposal.monitor;let r=proposal.rect;let work=m.work_area
+ let a:Vec<i32>=[m.session_slot.to_i32(),r.left,r.top,r.right,r.bottom,work.left,work.top,work.right,work.bottom,(m.scale_percent ?? 0).to_i32(),0]
+ host_ok(Host.window(hwnd,1,mut a,11))?;Rect{left:a[1],top:a[2],right:a[3],bottom:a[4]}
 }

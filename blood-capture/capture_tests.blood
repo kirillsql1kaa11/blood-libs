@@ -43,3 +43,10 @@ test "capture null handle never opens a prompt and Linux reports unsupported" {
         else {assert (try request_own_window(0,.None)) is .Err(.Unsupported)}
     }
 }
+
+test "interactive preview never grants hidden or invalid capture" {
+ provide {Host} {
+   if std.os.target()==.Windows {assert (try select_and_preview(0)) is .Err(.InvalidWindow)}
+   else {assert (try select_and_preview(0)) is .Err(.Unsupported)}
+ }
+}

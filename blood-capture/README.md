@@ -1,4 +1,4 @@
-# Blood Capture 0.1.0 / Снимок окна приложения
+# Blood Capture 0.2.0 / Снимок окна приложения
 
 <img src="../docs/assets/packages/capture.svg" width="48" height="48" alt="">
 
@@ -26,7 +26,7 @@ Use `.None` instead of `.Some(area)` for the whole client area. The package uses
 
 **Windows rendering boundary.** Your window must implement [WM_PRINTCLIENT](https://learn.microsoft.com/en-us/windows/win32/gdi/wm-printclient) and draw its client into the supplied memory DC. We do not request children, other top-level windows, screen pixels, invisible/minimized windows, continuous capture, audio or cursor. GPU surfaces that do not render this message, and partially unpainted selections, can return `NotRendered`: export the application's own framebuffer with `from_rgba` in that case. The library never falls back to copying the desktop. GDI snapshots are opaque; alpha from an explicitly provided RGBA buffer is preserved. If the [window display affinity](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowdisplayaffinity) is protected or cannot be read, capture returns `Protected`.
 
-**Ограничения.** Linux/macOS поддерживают работу с готовыми пикселями и PNG, но не системный захват. Системный выбор чужого окна или монитора не реализован. На Windows недоступны свёрнутые и фоновые окна, области вне клиентской части и окна с неизвестной/защищённой политикой отображения. Для GPU-окна без обработки WM_PRINTCLIENT используйте готовый буфер своего приложения. Само приложение может предложить выбор области; библиотека не предоставляет overlay для выбора прямоугольника. В RGBA для кадра GDI альфа равна 255.
+**Ограничения.** Linux/macOS поддерживают работу с готовыми пикселями и PNG, но не системный захват. Системный выбор чужого окна или монитора не реализован. На Windows недоступны свёрнутые и фоновые окна, области вне клиентской части и окна с неизвестной/защищённой политикой отображения. Для GPU-окна без обработки WM_PRINTCLIENT используйте готовый буфер своего приложения. Вызов select_and_preview показывает выбор области мышью внутри своего окна и предпросмотр перед выдачей кадра. В RGBA для кадра GDI альфа равна 255.
 
 ## Verification / Проверка
 
@@ -35,3 +35,11 @@ blood test --frozen --engine native -k capture
 ```
 
 Tests validate PNG chunks/CRC/decompressed rows, alpha, crop bounds, owned copies and a null handle without capturing any user's screen. On a Windows test worker with LLVM-MinGW and Blood 0.0.25, run `python blood-capture/qa/check_windows.py` from the repository root. The script compiles an actual Blood consumer and a hidden synthetic window fixture, checks both invalid-handle paths, validates the generated PNG using Python’s independent zlib decoder, and exercises the private paint path using only the fixture’s own solid colors. The public gate must reject that hidden HWND without a prompt. On Linux, pass `--cc /path/to/x86_64-w64-mingw32-clang` to cross-link both probes without executing them. Desktop consent prompts should be manually exercised only by a user who intends to export their own window.
+
+## Interactive selection · Интерактивный выбор
+
+From an explicit user action on the owning UI thread call `capture.select_and_preview(hwnd)?`. A translucent overlay is restricted to that window’s client bounds; drag in either direction and release. **Esc** cancels. No desktop pixels are read during selection. The existing per-image consent identifies the requested rectangle. A bounded preview then shows the exact approved capture; **Use image** returns its full-resolution RGBA, **Discard** cancels. The preview does not save, send or copy anything. The app still has to offer an explicit save/export action.
+
+On selection, render and final acceptance the implementation checks the original HWND, owning foreground process and UI thread, geometry and display protection. Focus loss, resizing, a protected surface, unsupported rendering, empty selections and nested picker calls do not yield an image. Own-window capture remains Windows-only. No unattended recordings, foreign-window pixels, GPU screen scraping, or implicit permission caching.
+
+В собственном обработчике кнопки вызови `capture.select_and_preview(hwnd)?`. Выдели прямоугольник мышью, подтверди **один** снимок и посмотри результат перед выбором **Use image**. Esc или **Discard** отменяет. Снимок не сохраняется автоматически. Для ручной проверки на Windows попробуй обратное выделение, пустую область, потерю фокуса, отказ и принятие; пакет не должен возвращать пиксели после отмены. CI проверяет скрытое синтетическое окно и искусственные цвета, не подтверждая системные диалоги за пользователя.

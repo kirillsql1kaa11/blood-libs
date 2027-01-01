@@ -40,3 +40,27 @@ test "native read does not open a window or change display settings" {
   }
  }
 }
+
+test "observe logical source changes without reporting reordered monitors" {
+ let m=fixtures()?;m[0].session_slot=1;m[1].session_slot=2
+ let reverse:Vec<Monitor>=[m[1],m[0]];assert (changes(m.view_of(),reverse.view_of())?).len()==0
+ let after:Vec<Monitor>=[m[0],m[1]];after[0].scale_percent=.Some(200);after[1].session_slot=3
+ let delta=changes(m.view_of(),after.view_of())?;assert delta.len()==3 && delta[0] is .Detached(_) && delta[1] is .Updated(_,_) && delta[2] is .Attached(_)
+ let dup:Vec<Monitor>=[m[0],m[0]];assert (try changes(dup.view_of(),[])) is .Err(.InvalidSnapshot)
+}
+test "restore at different DPI and clamp missing monitor into current work area" {
+ let m=fixtures()?;m[0].session_slot=1;m[1].session_slot=2
+ let p=profile_for(m[0],Rect{left:-1050,top:-170,right:-450,bottom:130})?
+ assert p.width_dip==400 && p.height_dip==200 && p.left_dip==20
+ let target=plan(p,m.view_of()[1..2])?
+ assert target.rect==Rect{left:20,top:20,right:420,bottom:220}
+ p.left_dip=500000;p.width_dip=4000
+ let full=plan(p,m.view_of()[1..2])?;assert full.rect.left==0 && full.rect.right==1920
+ p.width_dip=9223372036854775807;assert (try plan(p,m.view_of())) is .Err(.InvalidSnapshot)
+}
+test "layout refuses invalid handles and never moves another app" {
+ provide {Host} {
+  if std.os.target()==.Windows{assert (try remember_own_window(0)) is .Err(.InvalidWindow)}
+  else{assert (try remember_own_window(0)) is .Err(.UnsupportedPlatform)}
+ }
+}

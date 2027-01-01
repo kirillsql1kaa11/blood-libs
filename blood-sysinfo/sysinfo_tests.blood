@@ -39,3 +39,33 @@ test "read-only native CPU RAM and filesystem smoke" {
   if s.battery is .Some(b) { if b.percent is .Some(level) { assert b.present && level<=100 } }
  }
 }
+
+test "load counters measure rates, preserve missing data and discard reset or changed sources" {
+ let a=RawCounters{clock:100,flags:15,ticks:60,idle:30,read:40,written:50,disks:44,received:90,sent:80,interfaces:3}
+ let b=RawCounters{clock:600,flags:15,ticks:100,idle:40,ram:1000,available:300,read:340,written:100,disks:44,received:100,sent:120,interfaces:3}
+ let .Some(s)=interval(CounterSample{raw:a},CounterSample{raw:b}) else {assert false;return}
+ assert s.sample_ms==500 && (s.cpu_busy_percent ?? 0.0)==75.0
+ let .Some(d)=s.disk else {assert false;return};let .Some(n)=s.network else {assert false;return}
+ assert d.in_bytes_per_second==600.0 && d.out_bytes_per_second==100.0 && n.out_bytes_per_second==80.0
+ let report=diagnostic_json(s,.None,ReportFields{disk:false,network:false,gpu:true})
+ assert report.contains("\"gpu\":null") && report.contains("\"available_bytes\":300") && !report.contains("\"disk\"") && !report.contains("\"network\"")
+ assert interval(CounterSample{raw:b},CounterSample{raw:a}).is_none()
+ b.interfaces=99;b.written=1
+ let .Some(bad)=interval(CounterSample{raw:a},CounterSample{raw:b}) else {assert false;return}
+ assert bad.network.is_none() && bad.disk.is_none()
+}
+test "live counters are available without identifying or transmitting data" {
+ provide {Host} {let .Some(s)=sample() else {assert false;return};assert s.raw.clock>0 && s.raw.ram>0
+ if graphics() is .Some(g){assert g.len()<=64}}
+}
+
+test "nonfinite or invalid caller-provided rates cannot corrupt exported JSON" {
+ let load=Load{sample_ms:10,cpu_busy_percent:.Some(std.f64.NAN),memory:.None,
+ disk:.Some(Throughput{in_bytes_per_second:std.f64.INFINITY,out_bytes_per_second:0.0}),
+ network:.Some(Throughput{in_bytes_per_second:-1.0,out_bytes_per_second:12.0})}
+ let s=diagnostic_json(load,.None,ReportFields{})
+ assert s.contains("\"cpu_busy_percent\":null") && s.contains("\"disk\":null") && s.contains("\"network\":null")
+ let g=Gpu{model:.Some("line\n\"model\""),pci_vendor:.None,pci_device:.None,dedicated_bytes:.None,dedicated_used_bytes:.None}
+ let safe=diagnostic_json(load,.Some([g]),ReportFields{gpu:true})
+ assert safe.contains(std.json.encode("line\n\"model\""))
+}

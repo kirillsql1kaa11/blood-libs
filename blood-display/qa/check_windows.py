@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='blood-desktop-readonly-') as name:
         for f in ('package.blood',pkg+'.blood'): shutil.copyfile(src/f,dst/f)
     shutil.copyfile(repo/'blood-display/qa/windows_probe.blood.in',probe/'main.blood')
     (project/'workspace.blood').write_text('Workspace {members:["sysinfo","display","probe"]}',encoding='utf-8')
-    (probe/'package.blood').write_text('Package {name:"desktopprobe",entry:"desktopprobe.main",deps:[Dep{name:"sysinfo",allow_ffi:true},Dep{name:"display",allow_ffi:true}]}',encoding='utf-8')
+    (probe/'package.blood').write_text('Package {name:"desktopprobe",caps:[.Clock],entry:"desktopprobe.main",deps:[Dep{name:"sysinfo",allow_ffi:true},Dep{name:"display",allow_ffi:true}]}',encoding='utf-8')
     env={**os.environ,'BLOOD_CACHE_DIR':str(tmp/'cache')}
     sp.run(['blood','pkg','lock'],cwd=project,env=env,check=True)
     ir=tmp/'ir';cmd=['blood','build','desktopprobe.main','--frozen','--emit','ir','-o',str(ir)]
@@ -33,9 +33,13 @@ with tempfile.TemporaryDirectory(prefix='blood-desktop-readonly-') as name:
     modules=sorted(ir.glob('*.ll'))
     if not modules:sys.exit('No Blood Windows IR shards generated')
     exe=tmp/'desktop-readonly.exe';c=[project/k/'host'/(k+'.c') for k in ('sysinfo','display')]
-    sp.run([a.cc,'-Wno-override-module',*map(str,modules),*map(str,c),'-luser32','-lshcore','-lkernel32','-lsynchronization','-lbcrypt','-lws2_32','-lshell32','-ladvapi32','-o',str(exe)],check=True)
+    sp.run([a.cc,'-Wno-override-module',*map(str,modules),*map(str,c),'-luser32','-lgdi32','-lshcore','-lkernel32','-lsynchronization','-lbcrypt','-lws2_32','-lshell32','-ladvapi32','-o',str(exe)],check=True)
     if a.output:shutil.copyfile(exe,a.output)
+    fixture=tmp/'layout-fixture.exe'
+    sp.run([a.cc,'-std=c11','-Wall','-Wextra','-Werror','-UNDEBUG',str(repo/'blood-display/qa/layout_fixture.c'),
+            '-lgdi32','-luser32','-lshcore','-o',str(fixture)],check=True)
     if os.name=='nt':
+        sp.run([str(fixture)],check=True,timeout=30)
         finished=sp.run([str(exe)],cwd=project)
         if finished.returncode==8:
             import ctypes

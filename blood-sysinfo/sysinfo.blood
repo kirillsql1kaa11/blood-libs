@@ -29,6 +29,8 @@ priv struct Raw {
 }
 
 pub extern service Host {
+ priv fn counters(mut out:RawCounters)->u32 = "blood_sysinfo_counters"
+ priv fn graphics(@ptr mut out:[u64],words:u32,@ptr mut names:[u8],bytes:u32)->i32 = "blood_sysinfo_graphics"
  priv fn read(mode:u32,@ptr path:[u8],size:u64,mut out:Raw)->u32 = "blood_sysinfo_snapshot"
 }
 
@@ -74,4 +76,68 @@ pub fn busy_percent(before:CpuTime,after:CpuTime)->Option<f64> {
  let elapsed=after.total-before.total; let idle=after.idle-before.idle
  if idle>elapsed {return .None}
  .Some((elapsed-idle).to_f64()/elapsed.to_f64()*100.0)
+}
+
+@repr(C)
+@derive(Copy)
+priv struct RawCounters {
+ priv clock:u64=0, priv flags:u64=0, priv ticks:u64=0, priv idle:u64=0, priv ram:u64=0, priv available:u64=0,
+ priv read:u64=0, priv written:u64=0, priv disks:u64=0, priv received:u64=0, priv sent:u64=0, priv interfaces:u64=0
+}
+@derive(Copy)
+pub struct CounterSample {priv raw:RawCounters}
+@derive(Copy)
+pub struct Throughput {pub in_bytes_per_second:f64, pub out_bytes_per_second:f64}
+@derive(Copy)
+pub struct Load {pub sample_ms:u64,pub cpu_busy_percent:Option<f64>,pub memory:Option<Capacity>,pub disk:Option<Throughput>,pub network:Option<Throughput>}
+pub struct Gpu {
+ pub model:Option<str>,
+ pub pci_vendor:Option<u32>,pub pci_device:Option<u32>,pub dedicated_bytes:Option<u64>,pub dedicated_used_bytes:Option<u64>
+}
+/// Caller decides cadence. No hidden thread, waiting or network traffic.
+pub fn sample()->Option<CounterSample> needs {Host} {
+ let r=RawCounters{};if Host.counters(mut r)==0{return .None};.Some(CounterSample{raw:r})
+}
+priv fn rates(p:u64,q:u64,r:u64,s:u64,dt:u64)->Option<Throughput> {
+ if dt==0 || p>r || q>s {return .None}
+ .Some(Throughput{in_bytes_per_second:(r-p).to_f64()*1000.0/dt.to_f64(),out_bytes_per_second:(s-q).to_f64()*1000.0/dt.to_f64()})
+}
+/// Compare samples from this process on the same host. A reset invalidates that counter only.
+pub fn interval(start:CounterSample,end:CounterSample)->Option<Load> {
+ let a=start.raw;let b=end.raw;if b.clock<=a.clock {return .None};let dt=b.clock-a.clock;let seen=a.flags & b.flags
+ let cpu:Option<f64>=if (seen&1)!=0 {busy_percent(CpuTime{total:a.ticks,idle:a.idle},CpuTime{total:b.ticks,idle:b.idle})}else{.None}
+ let disk:Option<Throughput>=if (seen&4)!=0 && a.disks==b.disks {rates(a.read,a.written,b.read,b.written,dt)}else{.None}
+ let net:Option<Throughput>=if (seen&8)!=0 && a.interfaces==b.interfaces {rates(a.received,a.sent,b.received,b.sent,dt)}else{.None}
+ .Some(Load{sample_ms:dt,cpu_busy_percent:cpu,memory:if (b.flags&2)!=0 {capacity(b.ram,b.available)}else{.None},disk,network:net})
+}
+/// None = driver/API unavailable; Some([]) = enumerated successfully without a hardware adapter.
+pub fn graphics()->Option<Vec<Gpu>> needs {Host} {
+ let buf=Vec.filled<u64>(320,0);let names=Vec.filled<u8>(16384,0);let n=Host.graphics(mut buf,320,mut names,16384);if n<0 || n>64 {return .None}
+ let out=Vec.with_capacity<Gpu>(n.to_u64())
+ for i in 0u64..n.to_u64() {let k=i*5;let mask=buf[k+4];let ids=(mask&1)!=0
+  let at=i*256;let len=0u64;while len<256 && names[at+len]!=0{len+=1}
+  let model:Option<str>=if len>0 && len<256{match try std.text.from_utf8_slice(names.view_of()[at..at+len]){.Ok(s)=>.Some(move s),.Err(_)=>.None}}else{.None}
+  out.push(Gpu{model:move model,pci_vendor:if ids{.Some(buf[k].to_u32())}else{.None},pci_device:if ids{.Some(buf[k+1].to_u32())}else{.None},
+    dedicated_bytes:if (mask&2)!=0{.Some(buf[k+2])}else{.None},dedicated_used_bytes:if (mask&4)!=0{.Some(buf[k+3])}else{.None}})
+ };.Some(move out)
+}
+@derive(Copy)
+pub struct ReportFields {pub cpu:bool=true,pub memory:bool=true,pub disk:bool=true,pub network:bool=true,pub gpu:bool=false}
+priv fn option_num(n:Option<u64>)->str {if n is .Some(v) {return "$v"};"null"}
+priv fn option_id(n:Option<u32>)->str {if n is .Some(v) {return "$v"};"null"}
+priv fn rate_text(r:Option<Throughput>)->str {
+ if r is .Some(v) {if !std.f64.is_finite(v.in_bytes_per_second)||!std.f64.is_finite(v.out_bytes_per_second)||v.in_bytes_per_second<0.0||v.out_bytes_per_second<0.0{return "null"};return "{\"in_bytes_per_second\":${v.in_bytes_per_second},\"out_bytes_per_second\":${v.out_bytes_per_second}}"}
+ "null"
+}
+/// Pure export, no I/O. Only selected sections; no IDs of individual devices, IPs, paths, usernames or hostnames.
+pub fn diagnostic_json(load:Load,gpus:Option<Vec<Gpu>>,fields:ReportFields)->str {
+ let s="{\"schema\":1,\"sample_ms\":${load.sample_ms}"
+ if fields.cpu {s.push(",\"cpu_busy_percent\":");if load.cpu_busy_percent is .Some(v) {if std.f64.is_finite(v)&&v>=0.0&&v<=100.0{s.push("$v")}else{s.push("null")}}else{s.push("null")}}
+ if fields.memory {s.push(",\"memory\":");if load.memory is .Some(m) {s.push("{\"total_bytes\":${m.total_bytes},\"available_bytes\":${m.available_bytes}}")}else{s.push("null")}}
+ if fields.disk {s.push(",\"disk\":");s.push(rate_text(load.disk))}
+ if fields.network {s.push(",\"network\":");s.push(rate_text(load.network))}
+ if fields.gpu {s.push(",\"gpu\":");if gpus is .Some(list) {s.push("[");for i in 0u64..list.len(){if i>0{s.push(",")};let g=list[i]
+  let model=if g.model is .Some(label){std.json.encode(label)}else{"null"}
+  s.push("{\"model\":$model,\"pci_vendor\":${option_id(g.pci_vendor)},\"pci_device\":${option_id(g.pci_device)},\"dedicated_bytes\":${option_num(g.dedicated_bytes)},\"dedicated_used_bytes\":${option_num(g.dedicated_used_bytes)}}")};s.push("]")}else{s.push("null")}}
+ s.push("}");move s
 }

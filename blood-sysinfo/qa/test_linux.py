@@ -9,6 +9,8 @@ import unittest
 
 C_FILE = Path(__file__).resolve().parents[1] / 'host' / 'sysinfo.c'
 U64 = C.c_uint64
+class Counters(C.Structure):
+    _fields_ = [(k, U64) for k in 'clock flags ticks idle ram avail read write disks rx tx interfaces'.split()]
 class Sample(C.Structure):
     _fields_ = [(k, U64) for k in 'arch threads ticks idle ram ram_avail disk disk_avail power charge'.split()]
 
@@ -20,6 +22,8 @@ class Sysinfo(unittest.TestCase):
         folder = Path(td.name)
         wrapper = folder / 'wrapper.c'
         wrapper.write_text('''#include "sysinfo.c"
+void disk_io(const char *dir, counters_t *o){linux_disk(dir,o);}
+void net_io(const char *file, counters_t *o){linux_net(file,o);}
 void cpu(const char *v, sample_t *o){parse_cpu(v,o);}
 void mem(const char *path, sample_t *o){FILE *f=fopen(path,"r");if(f){parse_mem(f,o);fclose(f);}}
 void power(const char *dir,sample_t *o){int fd=open(dir,O_RDONLY|O_DIRECTORY);o->charge=101;if(fd>=0)linux_power(fd,o);}
@@ -27,6 +31,8 @@ void power(const char *dir,sample_t *o){int fd=open(dir,O_RDONLY|O_DIRECTORY);o-
         out = folder / 'fixture.so'
         subprocess.run([os.environ.get('CC','cc'), '-std=c11','-Wall','-Wextra','-Werror','-shared','-fPIC','-O2','-I',str(C_FILE.parent),str(wrapper),'-o',str(out)],check=True)
         cls.lib = C.CDLL(str(out))
+        for name in ('disk_io','net_io'):
+            func=getattr(cls.lib,name);func.argtypes=[C.c_char_p,C.POINTER(Counters)];func.restype=None
         for name in ('cpu','mem','power'):
             func=getattr(cls.lib,name);func.argtypes=[C.c_char_p,C.POINTER(Sample)];func.restype=None
         cls.lib.blood_sysinfo_snapshot.argtypes=[C.c_uint32,C.c_char_p,U64,C.POINTER(Sample)]
@@ -71,6 +77,26 @@ void power(const char *dir,sample_t *o){int fd=open(dir,O_RDONLY|O_DIRECTORY);o-
         with tempfile.TemporaryDirectory(prefix='том ') as td:
             b=os.fsencode(td);self.assertEqual(self.lib.blood_sysinfo_snapshot(1,b,len(b),C.byref(s)),1)
             actual=os.statvfs(td);self.assertEqual(s.disk,actual.f_blocks*actual.f_frsize);self.assertEqual(s.threads,0)
+
+    def test_physical_disk_aggregation_skip_stacked_and_validate_units(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)
+            for name,dev,values,physical in [('nvme0n1','259:1',(100,40),True),('sda','8:0',(20,10),True),('loop0','7:0',(999,999),False)]:
+                d=p/name;d.mkdir();(d/'dev').write_text(dev)
+                if physical: (d/'device').mkdir()
+                (d/'stat').write_text(f'10 0 {values[0]} 0 10 0 {values[1]} 0 0 0 0')
+            c=Counters();self.lib.disk_io(os.fsencode(p),C.byref(c))
+            self.assertEqual((c.flags,c.read,c.write),(4,120*512,50*512))
+            (p/'sda/stat').write_text('bad')
+            c=Counters();self.lib.disk_io(os.fsencode(p),C.byref(c));self.assertEqual(c.flags,0)
+
+    def test_network_aggregate_ignores_loopback_and_rejects_bad_counter(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)/'dev'
+            p.write_text('lo: 88 0 0 0 0 0 0 0 44 0 0 0 0 0 0 0\n eth0: 123 0 0 0 0 0 0 0 999 0 0 0 0 0 0 0\n')
+            c=Counters();self.lib.net_io(os.fsencode(p),C.byref(c));self.assertEqual((c.flags,c.rx,c.tx),(8,123,999))
+            p.write_text(' eth0: 123 invalid')
+            c=Counters();self.lib.net_io(os.fsencode(p),C.byref(c));self.assertEqual(c.flags,0)
 
     def test_volume_refuses_invalid_or_missing_paths(self):
         with tempfile.TemporaryDirectory() as td:

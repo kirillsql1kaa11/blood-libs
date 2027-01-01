@@ -2,6 +2,7 @@ namespace sysinfoprobe
 
 pub fn main() fails { std.sys.IoError } {
  provide {sysinfo.Host, std.sys.Host} {
+  let start=sysinfo.sample()
   let first=sysinfo.snapshot()
   if first.cpu.logical_threads is .Some(n) { std.sys.Stdio.write_out("Logical CPUs: ${n}\n")? }
   if first.memory is .Some(m) { std.sys.Stdio.write_out("Available RAM (bytes): ${m.available_bytes} / ${m.total_bytes}\n")? }
@@ -11,6 +12,10 @@ pub fn main() fails { std.sys.IoError } {
    else if b.percent is .Some(p) { std.sys.Stdio.write_out("Battery: ${p}%\n")? }
   }
   std.time.sleep(std.time.millis(250))
+  if start is .Some(a){if sysinfo.sample() is .Some(b){if sysinfo.interval(a,b) is .Some(load){
+   std.sys.Stdio.write_out(sysinfo.diagnostic_json(load,sysinfo.graphics(),sysinfo.ReportFields{gpu:true}))?
+   std.sys.Stdio.write_out("\n")?
+  }}}
   let next=sysinfo.snapshot()
   if first.cpu.time is .Some(a) {
    if next.cpu.time is .Some(b) {

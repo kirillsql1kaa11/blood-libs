@@ -1,12 +1,22 @@
 namespace desktopprobe
 
 pub fn main()->u8 {
- provide {sysinfo.Host,display.Host} {
+ provide {sysinfo.Host,display.Host,std.sys.Host} {
   let s=sysinfo.snapshot();let .Some(n)=s.cpu.logical_threads else {return 1};if n==0 {return 2}
   let .Some(m)=s.memory else {return 3};if m.total_bytes==0 || m.available_bytes>m.total_bytes {return 4}
   let .Some(v)=sysinfo.volume(".") else {return 5};if v.total_bytes==0 || v.available_bytes>v.total_bytes {return 6}
+  let .Some(first)=sysinfo.sample() else {return 10}
+  std.time.sleep(std.time.millis(60))
+  let .Some(second)=sysinfo.sample() else {return 11}
+  let .Some(load)=sysinfo.interval(first,second) else {return 12}
+  let report=sysinfo.diagnostic_json(load,sysinfo.graphics(),sysinfo.ReportFields{gpu:true})
+  if !report.contains("\"memory\":{") || !report.contains("\"gpu\":") {return 13}
+  if !((try display.remember_own_window(0)) is .Err(.InvalidWindow)) {return 14}
   let result=try display.monitors();if result is .Ok(items) {
-   for mon in items {if mon.bounds.width()<=0 || mon.bounds.height()<=0 {return 7}}
+   for mon in items {if mon.bounds.width()<=0 || mon.bounds.height()<=0 {return 7}
+    if mon.session_slot>0 {let info=display.details(mon) ?? return 15
+     if info.refresh is .Some(rate){if rate.denominator==0{return 16}}}
+   }
    return 0
   }
   if result is .Err(.QueryFailed) {return 8}

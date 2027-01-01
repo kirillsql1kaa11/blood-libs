@@ -25,6 +25,14 @@ int main(void) {
     assert(h && !IsWindowVisible(h));
     assert(blood_capture_extent((uintptr_t)h,&box)==2);
     assert(blood_capture_once((uintptr_t)h,0,0,2,2,2,2,bytes,16)==2);
+    capture_region r={0};assert(blood_capture_pick((uintptr_t)h,2,2,&r)==2);
+    assert(blood_capture_review((uintptr_t)h,bytes,2,2,sizeof bytes)==2);
+    r=drag_rect((POINT){10,8},(POINT){-5,2},(capture_extent){9,7});
+    assert(r.x==0 && r.y==2 && r.width==9 && r.height==5);
+    /* Even though the fixture paints valid pixels, a stale/hidden scope after paint must be erased. */
+    memset(bytes,1,sizeof bytes);assert(render_rechecked(h,0,0,2,2,(capture_extent){2,2},bytes)==2);
+    for(size_t j=0;j<sizeof bytes;j++)assert(bytes[j]==0);
+    capture_modal=1;assert(blood_capture_pick((uintptr_t)h,2,2,&r)==3);capture_modal=0;
     assert(render(h,0,0,2,2,bytes)==0);
     assert(bytes[0]==250 && bytes[1]==20 && bytes[2]==10 && bytes[3]==255);
     assert(bytes[12]==255 && bytes[15]==255);

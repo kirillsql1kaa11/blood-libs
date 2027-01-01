@@ -1,10 +1,10 @@
-# blood-display · 0.1.0
+# blood-display · 0.2.0
 
 <img src="../docs/assets/packages/display.svg" width="48" height="48" alt="">
 
 [Русский](README.ru.md) · [Runnable consumer](qa/usage.blood.in)
 
-Read the current Windows desktop layout to place a palette on the right monitor or choose the correct pixel size for an app preview. This library never captures a screen, moves a window, or changes the screen mode, brightness or DPI awareness of your process. No display names, serials or device handles are returned.
+Read the current Windows desktop layout to place a palette on the right monitor or choose the correct pixel size for an app preview. Enumeration does not move windows. Only the explicit apply_own_window call moves a caller-owned window; nothing captures the screen or changes global mode, brightness or DPI awareness. No display names, serials or device handles are returned.
 
 Use native Blood 0.0.25, Windows 8.1+ and `Dep { name:"display", allow_ffi:true }` for a workspace that includes the package. `provide {display.Host}` grants the enumeration effect. Linux/macOS return `Error.UnsupportedPlatform`: there is no fabricated single-monitor fallback. Layout geometry helpers run on any platform.
 
@@ -25,3 +25,10 @@ provide {display.Host} {
 | `at_point`, `nearest`, `primary`, `desktop_bounds` | Look up a monitor from a snapshot. `at_point` returns `None` in gaps; `nearest` uses the closest addressable pixel. The bounding rectangle may include gaps. Equal distances favor the primary monitor, then OS order. No monitor yields `None`. |
 
 **Test:** `blood test --frozen --engine native -k 'display.'`. From the monorepo, `python blood-display/qa/check_windows.py` builds and runs a real Windows x64 probe for Display + SysInfo using the same LLVM-MinGW linker as the project. On Linux supply `--cc /path/to/x86_64-w64-mingw32-clang` to cross-link without claiming a Windows runtime test. Test machines may be headless or use a virtual display; a mixed-DPI physical setup is a separate manual test.
+
+## Monitor changes, color and window layout
+
+- On `WM_DISPLAYCHANGE` (or your own timer), take another `monitors()` snapshot and call `changes(before,after)`. Attached/detached/updated **logical sources** are matched by a session-local GDI display slot, not enumeration order or a persistent monitor serial. Reconnecting different hardware into the same logical slot is not necessarily a plug event. There is no background watcher.
+- `details(monitor)` returns the exact refresh numerator/denominator for an unambiguous active DisplayConfig target when available, explicit HDR support and active state on Windows systems supporting GET_ADVANCED_COLOR_INFO_2, driver color depth and the current ICM profile **filename only**. Wide gamut is not assumed to be HDR. Ambiguous cloned outputs, missing profiles and older APIs produce optional fields. Profile filenames can be user-chosen; get consent before including names in diagnostics.
+- Save one `LayoutProfile` per app-owned window. `remember_own_window(hwnd)` or pure `profile_for(monitor, outer_rect)` stores a 96-DPI offset and size relative to the work area, **not** an HWND. `plan(profile,monitors)` matches the logical slot, comparable role/resolution or primary fallback, scales the rectangle and clamps it on screen. Show the plan before applying.
+- `apply_own_window(hwnd,placement)` only accepts the explicit, restored, visible top-level window on its owner's UI thread. Window **and** thread must already be per-monitor DPI aware. A change to the work area or scale invalidates the plan. It does not activate the window, change z-order, move other apps, or reconfigure displays. Read the actual returned bounds because app constraints may adjust sizing. The caller manages persistence and applies each selected window individually; no automatic repositioning or hidden service.
