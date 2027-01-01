@@ -1,4 +1,4 @@
-# Blood XLSX 0.3.0
+# Blood XLSX 0.4.0
 
 <img src="../docs/assets/packages/xlsx.svg" width="48" height="48" alt="">
 
@@ -43,9 +43,9 @@ std.sys.Fs.write("report-edited.xlsx", book.bytes()?)?
 | `set_text`, `set_number`, `set_bool`, `set_formula`, `clear` | Изменяют содержимое одной ячейки, не снимая стиль / Replace the cell content, not the existing style. |
 | `bytes()` | Сериализация в `Vec<u8>` / Serialize to XLSX bytes. |
 
-Адреса от `A1` до `XFD1048576`. Текст, начинающийся с `=`, остаётся текстом; формулы задаются отдельно, **без ведущего `=`**, в синтаксисе OOXML (английские имена функций). Библиотека не вычисляет формулы. Исправленная книга помечается для пересчёта приложением, устаревшая цепочка вычислений удаляется. Не записывайте непроверенный пользовательский ввод через `set_formula`.
+Адреса от `A1` до `XFD1048576`. Текст, начинающийся с `=`, остаётся текстом; формулы задаются отдельно, **без ведущего `=`**, в синтаксисе OOXML (английские имена функций). Для вычисления поддерживаемых формул см. раздел 0.4 ниже. Исправленная книга помечается для пересчёта приложением, устаревшая цепочка вычислений удаляется. Не записывайте непроверенный пользовательский ввод через `set_formula`.
 
-Addresses range from `A1` to `XFD1048576`. Text starting with `=` stays text. Supply formulas **without a leading `=`**, in OOXML syntax with English function names. Formulas are not evaluated. After edits the workbook requests recalculation in the spreadsheet application, and any old calculation chain is discarded. Do not pass untrusted text to `set_formula`.
+Addresses range from `A1` to `XFD1048576`. Text starting with `=` stays text. Supply formulas **without a leading `=`**, in OOXML syntax with English function names. Use the optional Blood engine below to calculate supported formulas. After edits the workbook requests recalculation in the spreadsheet application, and any old calculation chain is discarded. Do not pass untrusted text to `set_formula`.
 
 ### Оформление и данные / Formatting and data
 
@@ -113,10 +113,33 @@ let file = w.bytes()?
 
 **Защита / Protection:** защита листа ограничивает изменение в Excel, но не скрывает содержимое ZIP. Библиотека открывает защищённые листы для чтения и запрещает любые изменения их ячеек (включая те, что разрешены для изменения пользователю в Excel). Сторонние приложения могут игнорировать слабые ограничения. / Sheet protection restricts editing in Excel but does not hide ZIP data. Blood refuses all modifications to protected sheets; unlocked cells are editable in a supporting spreadsheet application. Other tools may ignore edit protection.
 
+### Формулы, JSON и спарклайны / Calculation, JSON and sparklines (0.4.0)
+
+```blood
+let w=xlsx.Workbook.from_json_rows("Sales",r#"[{"name":"Q1","amount":7},{"name":"Q2","amount":12}]"#,
+    [xlsx.JsonColumn {key:"name",header:"Quarter"},xlsx.JsonColumn {key:"amount",header:"Revenue"}])?
+let summary=w.add_sheet("Summary")?
+w.set_formula(summary,"A1","SUM(Sales!B2:B3)")?
+w.auto_calculate(true)
+w.add_sparkline(summary,"B1",0,"B2","B3",.Line,"B51C3B")?
+let total=w.calculated_value(summary,"A1")? // Cell.Number; cell() still returns the formula source
+let file=w.bytes()? // embeds current Excel-compatible formula result caches
+let json=w.to_json_rows(0,"A1","B3",[xlsx.JsonColumn {key:"sales",header:"Revenue"}])?
+```
+
+**RU.** `calculated_value` считает значение без Excel; `precedents` возвращает прямые ссылки и интервалы с номерами листов. `recalculate_formulas()` записывает типизированные кэши только после успешного расчёта всей книги. `auto_calculate(true)` включает пересчёт при сохранении; после изменения исходных ячеек пересчитываются только затронутые формулы и их зависимые. `last_recalculated()` показывает число фактически вычисленных формул последнего прохода. По умолчанию пересчёт при сохранении выключен: сторонние книги с неизвестными функциями можно открывать и сохранять без подмены результатов. При чтении защищённого листа значение доступно, но его XML-кэш не перезаписывается.
+
+**EN.** `calculated_value(sheet, address)` evaluates the current result; `cell()` still exposes formula source. `precedents(sheet,address)` returns direct references and rectangular ranges, including both branches of IF. `recalculate_formulas()` commits typed XLSX result caches only after all formula evaluations succeed and returns the total formula count. Enable `auto_calculate(true)` to run it on save (opt in for compatibility with unsupported Excel formulas). Changes invalidate the edited cell and transitive dependents, including previously empty cells inside referenced ranges. Subsequent reads never use stale Blood memoized values. `last_recalculated()` counts actual evaluations in the last cache-writing pass. Rectangular sorting conservatively resets the graph. Protected/pivot sheets are not rewritten; their existing disk caches may still need recalculation by Excel.
+
+- Supported / Поддержано: A1 and absolute/mixed refs, one-sheet rectangles, other worksheets including quoted names (`'O''Brien'!$A$1`), numbers, strings and booleans, parentheses, unary +/−, %, + − * / ^, comparison and text concatenation. Functions: SUM, AVERAGE, MIN, MAX, COUNT, lazy IF, COUNTIF (one range and comparison or literal criterion), and exact first-match XLOOKUP (one vertical or horizontal lookup vector, same-shaped return vector, optional not-found argument). Use OOXML `_xlfn.XLOOKUP(...)` for interoperability. Errors such as division by zero propagate as Excel error values. COUNTIF supports empty/nonempty criteria and exact text equality; ambiguous numeric/text coercions (such as the text product code `"01"` versus numerical `1`) are refused, not silently counted. Rejected active cycles: `xlsx.Error.CircularReference`. Not a complete Excel engine: no volatile/external/spill/array/shared formulas, wildcard criteria, locale-aware coercion, date serial arithmetic, error literals or XLOOKUP match/search modes. Unsupported expressions fail instead of inventing a numeric result. A recalculation failure does not partly update prior Excel caches.
+- Limits per pass: 4,096 formula vertices, 25,000 cells per referenced rectangle, 1,024 tokens and 64 function arguments per expression, bounded nesting and 100,000 evaluation steps. Above 100,000 direct reference-cell memberships the pass still calculates subject to other limits, but does not retain an incremental index. Large workbooks or full Excel fidelity should use a spreadsheet application.
+- `add_sparkline(sheet, at, source_sheet, start, end, kind, rgb)`: genuine x14 line, column or win/loss sparkline, not a PNG or cell font. One row or column (up to 4,096 values); native `.Line/.Column/.WinLoss`, six-digit RGB. References may point to a different worksheet. Duplicate targets and conflicting namespace layouts are rejected. Unrelated extensions are preserved. Modern Excel supports the extension; some editors discard it on resave.
+- `from_json_rows(sheet, input, columns)`: JSON array of flat objects, explicit `JsonColumn {key,header}` order, header labels in row 1. Text stays literal, including strings beginning with `=`; JSON booleans and numbers become typed cells, selected null/missing fields are blank. Unknown fields ignored; duplicate selected keys and nested values in selected fields are errors. Numeric values use finite binary64; keep long IDs or decimals requiring exact textual precision as strings. `to_json_rows(sheet,start,end,columns)` resolves the mapped headers inside the first row of the rectangle, returns one object per following row, and writes current formula values (error/unsupported formulas refuse). Max 128 columns, 25,000 mapped cells, 2 MiB input, 16 MiB output. / Импорт не исполняет строки как формулы; соответствие ключей JSON и заголовков явное, пустым ячейкам соответствует null.
+
 ### Совместимость и ограничения / Compatibility and limits
 
 - Поддерживаются динамические связи листов, общие и встроенные строки, включая форматированные фрагменты (возвращаются простым текстом). Неизменённые части ZIP, например стили, темы и диаграммы, сохраняются; неизменённые листы не сериализуются заново. Запись текста заменяет старое посимвольное форматирование только в этой ячейке. / Worksheet relationships, shared strings and inline strings are supported; rich-text runs are read as plain text. Untouched ZIP entries, including styles, themes and charts, are retained. Unchanged sheets are not reserialized. Replacing a cell's text replaces rich formatting within that cell only.
-- Это не вычислитель формул. Нет вставки строк, переноса адресов формул или редактирования старых диаграмм. / Not a calculation engine. Row insertion, formula translation and editing existing chart definitions are not supported.
+- Вычислитель поддерживает указанное ниже подмножество формул. Нет вставки строк, переноса адресов формул или редактирования старых диаграмм. / The calculation engine supports the documented subset below. Row insertion, formula translation and editing existing chart definitions are not supported.
 - Обычный переходный SpreadsheetML с `xl/workbook.xml`, стандартным пространством имён по умолчанию, связями листов `r:id` и явными адресами в возрастающем порядке. Строгий OOXML, макросы, листы диаграмм вместо обычных листов, зашифрованные, подписанные и книги с защитой структуры не поддерживаются. Уже защищённые листы и листы со сводными таблицами открываются только для чтения; редактирование значений листов с групповыми, массивными или табличными формулами отклоняется. / Standard transitional SpreadsheetML, conventional workbook path/default namespace and `r:id`, explicitly addressed cells in ascending order. Strict OOXML, macro-enabled workbooks, chart sheets, encrypted, signed and structure-protected workbooks are not supported. Protected and PivotTable destination sheets are readable and preserved but are not edited by Blood. Cell-value edits on sheets containing shared, array or data-table formulas are refused.
 - Ограничения чтения / Read limits: 256 sheets; 64 MiB archive and declared aggregate uncompressed size; 16 MiB per archive entry; 8 MiB per parsed XML part; 200,000 XML nodes per parsed part; 500,000 total book/sheet/shared-string tree nodes. Sheet names: 31 UTF-16 code units; text: 32,767; formulas: 8,192.
 
@@ -127,3 +150,5 @@ let file = w.bytes()?
 Проверка совместимости / Interoperability: `python3 blood-xlsx/qa/verify_openpyxl.py` builds an isolated Blood consumer, edits a workbook generated in openpyxl, verifies untouched part bytes, and opens and inspects the resulting styles, data order, two charts, point caches and embedded PNG. Requires openpyxl, Pillow and the native Blood toolchain.
 
 Проверка 0.3 / Verification: `python3 blood-xlsx/qa/verify_advanced.py` builds a separate Blood consumer, checks new rules, real cache records, native Sum/Count/Average PivotTables, dropdowns and locked/unlocked states with openpyxl, and optionally performs a LibreOffice headless import/export to verify that the native PivotTables remain intact. Microsoft Excel desktop testing is not claimed.
+
+Проверка 0.4 / Verification: `python3 blood-xlsx/qa/verify_calculation.py` builds an independent consumer, checks cached results and typed JSON with openpyxl, compares all three native x14 sparkline definitions to XlsxWriter, and checks recalculation with LibreOffice when available. Requires openpyxl and XlsxWriter in addition to the native toolchain. Excel desktop UI is not part of this test.

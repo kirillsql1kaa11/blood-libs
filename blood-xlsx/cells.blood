@@ -118,6 +118,7 @@ pub fn Workbook.cell(w:Workbook,sheet:u64,address:str)->Cell fails { Error } {
 }
 
 fn recalculate(mut w:Workbook) {
+ w.formula_dirty=true
  if w.chain_rel!=0 {
   detach(w.chain_rel,mut w.rels)
   detach(w.chain_type,mut w.types)
@@ -176,6 +177,7 @@ fn store(mut w:Workbook,sheet:u64,address:str,value:str,kind:u8) fails { Error }
  let dimension=child(ws,"dimension",w.sheets[sheet].tree)
  if dimension!=0 { detach(dimension,mut w.sheets[sheet].tree) }
  w.sheets[sheet].dirty=true
+ fx_changed(mut w,sheet,r,c)
  recalculate(mut w)
 }
 

@@ -1,0 +1,37 @@
+namespace xlsx
+
+@derive(Copy,Eq,Show)
+pub enum SparkKind {Line,Column,WinLoss}
+const SPARK_URI:str="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}"
+const SPARK_X14:str="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+const SPARK_XM:str="http://schemas.microsoft.com/office/excel/2006/main"
+// Use native Excel 2010 extension markup. A local xmlns declaration does not disturb
+// namespace bindings used by unrelated extensions; do not reinterpret a vendor's content.
+pub fn Workbook.add_sparkline(mut w:Workbook,sheet:u64,at:str,source_sheet:u64,start:str,end:str,kind:SparkKind,rgb:str) fails {Error} {
+ editable(w,sheet)?; if source_sheet>=w.sheets.len() {fail Error.InvalidSheet}
+ let (row,col)=coords(at)?; let target=address(row,col); let a=rect(start,end)?
+ if (a.r!=a.last_r && a.c!=a.last_c) || (a.last_r-a.r+1)*(a.last_c-a.c+1)>4096 || rgb=="" || !checked_rgb(rgb) {fail Error.InvalidValue}
+ if sheet==source_sheet && row>=a.r && row<=a.last_r && col>=a.c && col<=a.last_c {fail Error.InvalidValue}
+ if merge_subordinate(row,col,w.sheets[sheet])? {fail Error.Unsupported}
+ let ws=child(1,"worksheet",w.sheets[sheet].tree); let list=child(ws,"extLst",w.sheets[sheet].tree); let ext:u64=0; let groups:u64=0
+ if list!=0 { let n=w.sheets[sheet].tree.nodes[list].first
+  while n!=0 { if tag(n,w.sheets[sheet].tree)=="ext" && std.text.ascii_upper_str(attr(n,"uri",w.sheets[sheet].tree))==std.text.ascii_upper_str(SPARK_URI) {
+   if ext!=0 {fail Error.Unsupported}; ext=n
+   groups=child(n,"x14:sparklineGroups",w.sheets[sheet].tree)
+   if groups==0 || attr(ext,"xmlns:x14",w.sheets[sheet].tree)!=SPARK_X14 || attr(groups,"xmlns:xm",w.sheets[sheet].tree)!=SPARK_XM {fail Error.Unsupported}
+  }; n=w.sheets[sheet].tree.nodes[n].next }
+ }
+ if groups!=0 {let group=w.sheets[sheet].tree.nodes[groups].first; while group!=0 {
+  if tag(group,w.sheets[sheet].tree)=="x14:sparklineGroup" {let lines=child(group,"x14:sparklines",w.sheets[sheet].tree);let line=w.sheets[sheet].tree.nodes[lines].first
+   while line!=0 {if content(child(line,"xm:sqref",w.sheets[sheet].tree),w.sheets[sheet].tree)==target {fail Error.InvalidValue};line=w.sheets[sheet].tree.nodes[line].next} }
+  group=w.sheets[sheet].tree.nodes[group].next }}
+ if list==0 {list=ws_block("extLst",mut w.sheets[sheet])}
+ if ext==0 {ext=sub(list,"ext","uri",SPARK_URI,mut w.sheets[sheet].tree);set(ext,"xmlns:x14",SPARK_X14,mut w.sheets[sheet].tree);groups=sub(ext,"x14:sparklineGroups","xmlns:xm",SPARK_XM,mut w.sheets[sheet].tree)}
+ let ref=abs_ref(w.sheets[source_sheet].name,a)
+ let group=sub(groups,"x14:sparklineGroup","displayEmptyCellsAs","gap",mut w.sheets[sheet].tree)
+ if kind is .Column {set(group,"type","column",mut w.sheets[sheet].tree)} else if kind is .WinLoss {set(group,"type","stacked",mut w.sheets[sheet].tree)}
+ color(group,"x14:colorSeries",rgb,mut w.sheets[sheet].tree)
+ let lines=element(group,"x14:sparklines",mut w.sheets[sheet].tree);let line=element(lines,"x14:sparkline",mut w.sheets[sheet].tree)
+ let _=txt(line,"xm:f",ref,mut w.sheets[sheet].tree);let _=txt(line,"xm:sqref",target,mut w.sheets[sheet].tree)
+ w.sheets[sheet].dirty=true
+}

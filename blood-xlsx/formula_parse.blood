@@ -1,0 +1,88 @@
+namespace xlsx
+
+// A bounded Excel-expression parser. Nodes use arena indices; no source is ever executed.
+struct FxToken { tag:str, s:str }
+struct FxNode { kind:str, s:str="", sheet:u64=0, box:Rect=Rect {r:1,c:1,last_r:1,last_c:1}, args:Vec<u64>=[] }
+struct FxParser { tokens:Vec<FxToken>=[], nodes:Vec<FxNode>=[], pos:u64=0 }
+fn fx_slice(s:str,i:u64,j:u64)->str { std.text.from_utf8_slice(s[i..j]) ?? "" }
+fn fx_one(s:str,options:[str])->bool { for x in options {if s==x {return true}}; false }
+fn fx_digit(c:u8)->bool { c>='0' && c<='9' }
+fn fx_letter(c:u8)->bool { (c>='a' && c<='z') || (c>='A' && c<='Z') || c>=128 || c=='_' || c=='$' }
+fn fx_lex(s:str)->Vec<FxToken> fails {Error} {
+ let out:Vec<FxToken>=[]; let i:u64=0
+ while i<s.len() {
+  let ch=s.byte(i); if ch==32 || ch==9 || ch==10 || ch==13 { i+=1; continue }
+  if out.len()>=1024 { fail Error.Limit }; let start=i; i+=1
+  if ch=='"' || ch==39 {
+   let v=""; let at=i; let closed=false
+   while i<s.len() { if s.byte(i)!=ch { i+=1; continue }; v.push(fx_slice(s,at,i)); i+=1
+    if i<s.len() && s.byte(i)==ch { v.push_scalar(ch.to_u32()); i+=1; at=i; continue }; closed=true; break }
+   if !closed { fail Error.InvalidFormula }; out.push(FxToken {tag:if ch==39 {"sheet"} else {"str"},s:move v}); continue
+  }
+  if fx_digit(ch) || ch=='.' {
+   while i<s.len() && fx_digit(s.byte(i)) { i+=1 }
+   if ch!='.' && i<s.len() && s.byte(i)=='.' { i+=1; while i<s.len() && fx_digit(s.byte(i)) { i+=1 } }
+   if i<s.len() && (s.byte(i)=='e' || s.byte(i)=='E') { i+=1; if i<s.len() && (s.byte(i)=='+' || s.byte(i)=='-') { i+=1 }; let x=i; while i<s.len() && fx_digit(s.byte(i)) { i+=1 }; if x==i { fail Error.InvalidFormula } }
+   let raw=fx_slice(s,start,i); let val=std.num.parse_f64(raw) ?? fail Error.InvalidFormula
+   if !std.f64.is_finite(val) { fail Error.InvalidFormula }; out.push(FxToken {tag:"num",s:move raw}); continue
+  }
+  if fx_letter(ch) {
+   while i<s.len() && (fx_letter(s.byte(i)) || fx_digit(s.byte(i)) || s.byte(i)=='.') { i+=1 }
+   out.push(FxToken {tag:"id",s:fx_slice(s,start,i)}); continue
+  }
+  if ch=='<' || ch=='>' { if i<s.len() && (s.byte(i)=='=' || (ch=='<' && s.byte(i)=='>')) { i+=1 } }
+  let raw=fx_slice(s,start,i)
+  if !fx_one(raw,["<=",">=","<>","<",">","=","+","-","*","/","^","&","%",":","!","(",")",","]) { fail Error.Unsupported }
+  out.push(FxToken {tag:raw.clone(),s:move raw})
+ }; out.push(FxToken {tag:"end",s:""}); out
+}
+fn fx_peek(p:FxParser)->str { p.tokens[p.pos].tag.clone() }
+fn fx_add(mut p:FxParser,move node:FxNode)->u64 { let i=p.nodes.len(); p.nodes.push(move node); i }
+fn fx_addr(s:str)->str fails {Error} {
+ let i:u64=0; if s.starts_with("$") { i+=1 }; let begin=i
+ while i<s.len() { let c=std.text.ascii_upper(s.byte(i)); if c<'A' || c>'Z' { break }; i+=1 }
+ if i==begin { fail Error.InvalidFormula }; if i<s.len() && s.byte(i)=='$' { i+=1 }; let j=i
+ while i<s.len() && fx_digit(s.byte(i)) { i+=1 }; if j==i || i!=s.len() { fail Error.InvalidFormula }
+ let a=std.text.replace(s,"$",""); let _=coords(a) ?? fail Error.InvalidFormula; a
+}
+fn fx_primary(mut p:FxParser,w:Workbook,sheet:u64,d:u64)->u64 fails {Error} {
+ if d>64 { fail Error.Limit }
+ let tag=fx_peek(p); let v=p.tokens[p.pos].s.clone(); if tag=="end" { fail Error.InvalidFormula }; p.pos+=1
+ if tag=="num" || tag=="str" { return fx_add(mut p,FxNode {kind:tag,s:v}) }
+ if tag=="-" || tag=="+" { let rhs=fx_primary(mut p,w,sheet,d+1)?; return fx_add(mut p,FxNode {kind:"unary",s:v,args:[rhs]}) }
+ if tag=="(" { let n=fx_expr(mut p,w,sheet,1,d+1)?; if fx_peek(p)!=")" { fail Error.InvalidFormula }; p.pos+=1; return n }
+ if tag!="id" && tag!="sheet" { fail Error.InvalidFormula }
+ if fx_peek(p)=="(" && tag=="id" {
+  p.pos+=1; let args:Vec<u64>=[]
+  if fx_peek(p)!=")" { loop { if args.len()>=64 { fail Error.Limit }; let n=fx_expr(mut p,w,sheet,1,d+1)?; args.push(n); if fx_peek(p)!="," { break }; p.pos+=1 } }
+  if fx_peek(p)!=")" { fail Error.InvalidFormula }; p.pos+=1
+  let name=std.text.ascii_upper_str(v); if name.starts_with("_XLFN.") { name=fx_slice(name,6,name.len()) }
+  return fx_add(mut p,FxNode {kind:"call",s:move name,args:move args})
+ }
+ let sh=sheet; let first=v.clone()
+ if fx_peek(p)=="!" { sh=w.sheet_index(v) ?? fail Error.InvalidSheet; p.pos+=1; if fx_peek(p)!="id" { fail Error.InvalidFormula }; first=p.tokens[p.pos].s.clone(); p.pos+=1 }
+ else if tag=="sheet" { fail Error.InvalidFormula }
+ else if std.text.ascii_upper_str(v)=="TRUE" || std.text.ascii_upper_str(v)=="FALSE" { return fx_add(mut p,FxNode {kind:"bool",s:std.text.ascii_upper_str(v)}) }
+ let start=fx_addr(first)?; let end=start.clone()
+ if fx_peek(p)==":" { p.pos+=1; if fx_peek(p)!="id" { fail Error.InvalidFormula }; end=fx_addr(p.tokens[p.pos].s)?; p.pos+=1 }
+ let box=rect(start,end)?; if (box.last_r-box.r+1)*(box.last_c-box.c+1)>25000 { fail Error.Limit }
+ fx_add(mut p,FxNode {kind:"ref",sheet:sh,box})
+}
+fn fx_prec(s:str)->u64 {
+ if fx_one(s,["=","<>","<",">","<=",">="]) {return 1}; if s=="&" {return 2}; if s=="+" || s=="-" {return 3}; if s=="*" || s=="/" {return 4}; if s=="^" {return 5}; 0
+}
+fn fx_expr(mut p:FxParser,w:Workbook,sheet:u64,min:u64,d:u64)->u64 fails {Error} {
+ if d>64 { fail Error.Limit }; let n=fx_primary(mut p,w,sheet,d+1)?
+ loop { let op=fx_peek(p); if op=="%" { p.pos+=1; n=fx_add(mut p,FxNode {kind:"unary",s:"%",args:[n]}); continue }
+  let prec=fx_prec(op); if prec<min { break }; p.pos+=1; let rhs=fx_expr(mut p,w,sheet,prec+1,d+1)?
+  n=fx_add(mut p,FxNode {kind:"op",s:op,args:[n,rhs]})
+ }; n
+}
+fn fx_parse(s:str,w:Workbook,sheet:u64)->FxParser fails {Error} {
+ let p=FxParser {tokens:fx_lex(s)?}; let _=fx_expr(mut p,w,sheet,1,0)?; if fx_peek(p)!="end" { fail Error.InvalidFormula }; p
+}
+pub struct Dependency { sheet:u64, start:str, end:str }
+pub fn Workbook.precedents(w:Workbook,sheet:u64,at:str)->Vec<Dependency> fails {Error} {
+ let out:Vec<Dependency>=[]; let .Formula {expression}=w.cell(sheet,at)? else {return out}
+ let p=fx_parse(expression,w,sheet)?; for n in p.nodes { if n.kind=="ref" { out.push(Dependency {sheet:n.sheet,start:address(n.box.r,n.box.c),end:address(n.box.last_r,n.box.last_c)}) } }; out
+}

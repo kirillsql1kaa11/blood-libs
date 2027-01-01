@@ -1,0 +1,188 @@
+namespace xlsx
+
+// A pass builds an evaluation graph on demand. Memoized vertices are shared by all
+// formulas in the pass; active vertices detect cycles even across worksheets.
+struct FxGraph { by_key:Map<u64,u64>=Map.new(), entries:Vec<FxEntry>=[], steps:u64=0, work:u64=0 }
+struct FxRef {sheet:u64,box:Rect}
+struct FxEntry { key:u64, sheet:u64, addr:str, active:bool=true, result:Cell=.Empty, deps:Vec<FxRef>=[] }
+fn fx_key(sh:u64,r:u64,c:u64)->u64 {sh*17179869184+(r-1)*16384+c-1}
+fn fx_changed(mut w:Workbook,sheet:u64,r:u64,c:u64) {
+ if w.formula_memo.is_empty() {return};let q:Vec<u64>=[fx_key(sheet,r,c)];let i:u64=0
+ while i<q.len() {let key=q[i];i+=1;let _=w.formula_memo.remove(key); if w.formula_reverse.remove(key) is .Some(kids) {for x in kids {q.push(x)}} }
+}
+fn fx_reset(mut w:Workbook) {w.formula_memo.clear();w.formula_reverse.clear()}
+fn fx_tick(mut g:FxGraph) fails {Error} { g.steps+=1; if g.steps>100000 { fail Error.Limit } }
+fn fx_num(n:f64)->Cell { if !std.f64.is_finite(n) { return .ErrorValue {value:"#NUM!"} }; .Number {value:numeric(n)} }
+fn fx_parse_number(s:str)->Option<f64> {let n=std.num.parse_f64(s.trim()) ?? return .None; if !std.f64.is_finite(n) {return .None}; .Some(n)}
+fn fx_coerce(v:Cell)->Option<f64> { match v {
+ .Number {value:s}|.Text {value:s}=>fx_parse_number(s),
+ .Boolean {value:b}=>.Some(if b {1.0} else {0.0}),.Empty=>.Some(0.0), _=>.None } }
+fn fx_number_text(s:str)->str {
+ let n=std.num.parse_f64(s) ?? return s.clone();if n==0.0 {return "0"};let raw=numeric(n)
+ let i:u64=0;while i<raw.len() && raw.byte(i)!='e' && raw.byte(i)!='E' {i+=1}
+ let head=fx_slice(raw,0,i);if head.ends_with(".0") {head=fx_slice(head,0,head.len()-2)}
+ if i<raw.len() {head.push("E");head.push(fx_slice(raw,i+1,raw.len()))};head
+}
+fn fx_string(v:Cell)->str { match v { .Number {value:s}=>fx_number_text(s),.Text {value:s}|.ErrorValue {value:s}|.DateIso {value:s}=>s.clone(),.Boolean {value:b}=>if b {"TRUE"} else {"FALSE"},_=>"" } }
+fn fx_rank(v:Cell)->i32 { match v { .Empty|.Number {value:_}=>0,.Text {value:_}=>1,.Boolean {value:_}=>2,_=>3 } }
+fn fx_cmp(a:Cell,b:Cell)->i32 {
+ if a is .Empty && b is .Text {value:_} {return fx_cmp(.Text {value:""},b)}
+ if b is .Empty && a is .Text {value:_} {return fx_cmp(a,.Text {value:""})}
+ let ra=fx_rank(a); let rb=fx_rank(b)
+ if ra!=rb {return if ra<rb {-1} else {1}}
+ if ra==0 || ra==2 {let x=fx_coerce(a) ?? 0.0; let y=fx_coerce(b) ?? 0.0; return if x<y {-1} else if x>y {1} else {0}}
+ let c=std.text.cmp(std.text.lower(fx_string(a)),std.text.lower(fx_string(b)))
+ if c is .Less {-1} else if c is .Greater {1} else {0}
+}
+fn fx_order(c:i32,op:str)->bool { if op=="=" {c==0} else if op=="<>" {c!=0} else if op==">" {c>0} else if op==">=" {c>=0} else if op=="<" {c<0} else {c<=0} }
+fn fx_cell(w:Workbook,sh:u64,r:u64,c:u64,mut g:FxGraph,d:u64)->Cell fails {Error} {
+ fx_tick(mut g)?; if d>96 {fail Error.Limit}
+ let key=fx_key(sh,r,c)
+ if g.by_key.lookup(key) is .Some(idx) {
+  if g.entries[idx].active { fail Error.CircularReference }; return g.entries[idx].result.clone()
+ }
+ if w.formula_memo.lookup(key) is .Some(cached) {let idx=g.entries.len();g.by_key.insert(key,idx);let result=cached.result.clone();g.entries.push(move cached);return result}
+ let addr=address(r,c); let value=w.cell(sh,addr)?
+ let .Formula {expression}=value else {return value}
+ if g.entries.len()>=4096 {fail Error.Limit}
+ let idx=g.entries.len(); g.by_key.insert(key,idx); g.entries.push(FxEntry {key,sheet:sh,addr});g.work+=1
+ let p=fx_parse(expression,w,sh)?; for node in p.nodes {if node.kind=="ref" {g.entries[idx].deps.push(FxRef {sheet:node.sheet,box:node.box})}}; let val=fx_eval(p,p.nodes.len()-1,w,mut g,d+1)?
+ if val is .DateIso {value:_} { fail Error.Unsupported }
+ if val is .Empty {val=fx_num(0.0)}
+ g.entries[idx].result=val.clone(); g.entries[idx].active=false; val
+}
+fn fx_values(p:FxParser,idx:u64,w:Workbook,mut g:FxGraph,d:u64)->Vec<Cell> fails {Error} {
+ let n=p.nodes[idx]; let out:Vec<Cell>=[]
+ if n.kind!="ref" { out.push(fx_eval(p,idx,w,mut g,d+1)?); return out }
+ for r in n.box.r..n.box.last_r+1 {for c in n.box.c..n.box.last_c+1 {out.push(fx_cell(w,n.sheet,r,c,mut g,d+1)?)}}
+ out
+}
+// Exact match and numeric/string comparison criteria. Wildcards are explicitly outside this subset.
+fn fx_matches(v:Cell,criteria:Cell)->bool fails {Error} {
+ let op="=";let wanted=criteria.clone();let raw=""
+ if criteria is .Text {value:s} {
+  raw=s.clone();for x in ["<>","<=",">=","=","<",">"] {if s.starts_with(x) {op=x.clone();raw=fx_slice(s,x.len(),s.len());break}}
+  if raw.contains("*") || raw.contains("?") || raw.contains("~") {fail Error.Unsupported}
+  if raw=="" && (op=="=" || op=="<>") {let empty=(v is .Empty) || ((v is .Text {value:t}) && t=="");return if op=="=" {empty} else {!empty}}
+  if fx_parse_number(raw) is .Some(n) {wanted=fx_num(n)} else {wanted=.Text {value:raw.clone()}}
+ }
+ if wanted is .Number {value:_} {
+  if v is .Number {value:_} {return fx_order(fx_cmp(v,wanted),op)}
+  if v is .Text {value:t} && fx_parse_number(t) is .Some(n) {
+   // Spreadsheet engines differ on numeric-looking text (particularly leading zeros).
+   // Accept exact text equality only; never strip a product code's leading zeros.
+   if !(criteria is .Text {value:_}) || (op!="=" && op!="<>") {fail Error.Unsupported}
+   if t==raw {return op=="="};if fx_cmp(fx_num(n),wanted)==0 {fail Error.Unsupported};return op=="<>"
+  }
+  if op=="<>" || (v is .Boolean {value:_}) {fail Error.Unsupported};return false
+ }
+ if wanted is .Text {value:_} && !((v is .Text {value:_}) || (v is .Empty)) {
+  if op=="<>" {fail Error.Unsupported};return false
+ }
+ fx_order(fx_cmp(v,wanted),op)
+}
+fn fx_call(p:FxParser,i:u64,w:Workbook,mut g:FxGraph,d:u64)->Cell fails {Error} {
+ let n=p.nodes[i]; let name=n.s; let k=n.args.len()
+ if name=="IF" {
+  if k!=2 && k!=3 {fail Error.InvalidFormula}; let cond=fx_eval(p,n.args[0],w,mut g,d+1)?
+  if cond is .ErrorValue {value:_} {return cond}
+  let choice=if (cond is .Text {value:t}) && std.text.ascii_upper_str(t)=="TRUE" {1.0} else if (cond is .Text {value:t}) && std.text.ascii_upper_str(t)=="FALSE" {0.0} else {fx_coerce(cond) ?? return Cell.ErrorValue {value:"#VALUE!"}}
+  if choice!=0.0 {return fx_eval(p,n.args[1],w,mut g,d+1)?}
+  if k==3 {return fx_eval(p,n.args[2],w,mut g,d+1)?}; return .Boolean {value:false}
+ }
+ if name=="COUNTIF" {
+  if k!=2 || p.nodes[n.args[0]].kind!="ref" {fail Error.InvalidFormula}
+  let criterion=fx_eval(p,n.args[1],w,mut g,d+1)?; if criterion is .ErrorValue {value:_} {return criterion}
+  let data=fx_values(p,n.args[0],w,mut g,d+1)?; let count:u64=0
+  for x in data {if fx_matches(x,criterion)? {count+=1}}; return fx_num(count.to_f64())
+ }
+ if name=="XLOOKUP" {
+  if k<3 || k>4 {fail Error.Unsupported}; let a=p.nodes[n.args[1]]; let b=p.nodes[n.args[2]]
+  if a.kind!="ref" || b.kind!="ref" || a.box.last_r-a.box.r!=b.box.last_r-b.box.r || a.box.last_c-a.box.c!=b.box.last_c-b.box.c || (a.box.r!=a.box.last_r && a.box.c!=a.box.last_c) {return .ErrorValue {value:"#VALUE!"}}
+  let needle=fx_eval(p,n.args[0],w,mut g,d+1)?; if needle is .ErrorValue {value:_} {return needle}
+  for r in a.box.r..a.box.last_r+1 {for c in a.box.c..a.box.last_c+1 {
+   let v=fx_cell(w,a.sheet,r,c,mut g,d+1)?; if v is .ErrorValue {value:_} {return v}
+   if fx_cmp(needle,v)==0 {return fx_cell(w,b.sheet,b.box.r+(r-a.box.r),b.box.c+(c-a.box.c),mut g,d+1)?}
+  }}
+  if k==4 {return fx_eval(p,n.args[3],w,mut g,d+1)?}; return .ErrorValue {value:"#N/A"}
+ }
+ if !fx_one(name,["SUM","AVERAGE","MIN","MAX","COUNT"]) {fail Error.Unsupported}
+ if k==0 {fail Error.InvalidFormula}; let total=0.0; let lo=0.0; let hi=0.0; let count:u64=0
+ for arg in n.args {let values=fx_values(p,arg,w,mut g,d+1)?; let referenced=p.nodes[arg].kind=="ref"
+  for v in values {
+   if v is .ErrorValue {value:_} {if name=="COUNT" && referenced {continue}; return v.clone()}
+   if !(v is .Number {value:_}) && referenced {continue}
+   let .Some(x)=fx_coerce(v) else { if name=="COUNT" {continue}; return .ErrorValue {value:"#VALUE!"} }
+   if count==0 || x<lo {lo=x}; if count==0 || x>hi {hi=x}; count+=1; total+=x
+  }
+ }
+ if name=="COUNT" {return fx_num(count.to_f64())}; if name=="MIN" {return fx_num(lo)}; if name=="MAX" {return fx_num(hi)}
+ if name=="AVERAGE" {if count==0 {return .ErrorValue {value:"#DIV/0!"}}; return fx_num(total/count.to_f64())}
+ fx_num(total)
+}
+fn fx_eval(p:FxParser,i:u64,w:Workbook,mut g:FxGraph,d:u64)->Cell fails {Error} {
+ fx_tick(mut g)?; if d>96 {fail Error.Limit}; let n=p.nodes[i]; let s=n.s
+ if n.kind=="num" {return fx_num(std.num.parse_f64(s) ?? fail Error.InvalidFormula)}
+ if n.kind=="str" {return .Text {value:s.clone()}}; if n.kind=="bool" {return .Boolean {value:s=="TRUE"}}
+ if n.kind=="ref" {if n.box.r!=n.box.last_r || n.box.c!=n.box.last_c {fail Error.Unsupported}; return fx_cell(w,n.sheet,n.box.r,n.box.c,mut g,d+1)?}
+ if n.kind=="call" {return fx_call(p,i,w,mut g,d+1)?}
+ let a=fx_eval(p,n.args[0],w,mut g,d+1)?; if a is .ErrorValue {value:_} {return a}
+ if n.kind=="unary" {let x=fx_coerce(a) ?? return Cell.ErrorValue {value:"#VALUE!"}; return fx_num(if s=="-" {-x} else if s=="%" {x/100.0} else {x})}
+ let b=fx_eval(p,n.args[1],w,mut g,d+1)?; if b is .ErrorValue {value:_} {return b}
+ if s=="&" {let out=fx_string(a); out.push(fx_string(b)); if !valid_chars(out,32767) {fail Error.Limit}; return .Text {value:out}}
+ if fx_prec(s)==1 {return .Boolean {value:fx_order(fx_cmp(a,b),s)}}
+ let x=fx_coerce(a) ?? return Cell.ErrorValue {value:"#VALUE!"}; let y=fx_coerce(b) ?? return Cell.ErrorValue {value:"#VALUE!"}
+ if s=="+" {return fx_num(x+y)}; if s=="-" {return fx_num(x-y)}; if s=="*" {return fx_num(x*y)}; if s=="^" {return fx_num(std.f64.pow(x,y))}
+ if y==0.0 {return .ErrorValue {value:"#DIV/0!"}}; fx_num(x/y)
+}
+pub fn Workbook.calculated_value(w:Workbook,sheet:u64,at:str)->Cell fails {Error} {
+ let (r,c)=coords(at)?; let g=FxGraph {}; fx_cell(w,sheet,r,c,mut g,0)?
+}
+// Cache only after the entire pass succeeds; never alter a protected or pivot sheet.
+pub fn Workbook.recalculate_formulas(mut w:Workbook)->u64 fails {Error} {
+ let g=FxGraph {}
+ for sh in 0..w.sheets.len() {let t=w.sheets[sh].tree; let r=t.nodes[w.sheets[sh].data].first
+  while r!=0 {let c=t.nodes[r].first; while c!=0 {let f=child(c,"f",t)
+   if f!=0 { if w.sheets[sh].complex {fail Error.Unsupported}; let (row,col)=coords(attr(c,"r",t))?; let _=fx_cell(w,sh,row,col,mut g,0)? }; c=t.nodes[c].next }; r=t.nodes[r].next }
+ }
+ // Preflight all changed XML trees before adding a single cache. Count old detached
+ // nodes conservatively too, in line with this library's existing XML arena limits.
+ let added:Vec<u64>=[];let growth:Vec<u64>=[];for _ in w.sheets {added.push(0);growth.push(0)}
+ let all_nodes=w.book.nodes.len()+w.rels.nodes.len()+w.types.nodes.len()+w.source_shared_nodes;for sh in w.sheets {all_nodes+=sh.tree.nodes.len()}
+ for e in g.entries {let sh=w.sheets[e.sheet];if sh.protected || sh.pivoted {continue}
+  let (r,c)=coords(e.addr)?;let (row,_)=row_at(r,sh);let (id,_)=cell_at(row,c,sh.tree);let v=child(id,"v",sh.tree)
+  let typ=match e.result { .Text {value:_}=>"str", .Boolean {value:_}=>"b", .ErrorValue {value:_}=>"e", _=>"n" }
+  let s=match e.result { .Boolean {value:b}=>if b {"1"} else {"0"}, .Text {value:t}=>xl_text(t,true), _=>fx_string(e.result) }
+  if v!=0 && attr(id,"t",sh.tree)==typ && content(v,sh.tree)==s {continue}
+  let txt=sh.tree.nodes[v].first;let extra=if v==0 {2u64} else if txt==0 || sh.tree.nodes[txt].name!="" || sh.tree.nodes[txt].next!=0 {1u64} else {0u64}
+  added[e.sheet]+=extra;all_nodes+=extra;if sh.tree.nodes.len()+added[e.sheet]>200000 || all_nodes>500000 {fail Error.Limit}
+  // Bound the serialized size with exact escaped new payload; offset old content only
+  // by its unescaped byte length, which is never greater than the original XML.
+  let escaped=std.bytes.Bytes.new();xml.escape_text(mut escaped,s);let old=if v==0 {0u64} else {content(v,sh.tree).len()}
+  let extent=escaped.len()+24;if extent>old {growth[e.sheet]+=extent-old}
+ }
+ for i in 0..growth.len() {if growth[i]!=0 {let original=std.bytes.Bytes.new();emit(1,w.sheets[i].tree,mut original);if original.len()+growth[i]>8388608 {fail Error.Limit}}}
+ for e in g.entries {
+  if w.sheets[e.sheet].protected || w.sheets[e.sheet].pivoted { continue }
+  let (r,c)=coords(e.addr)?; let (row,_)=row_at(r,w.sheets[e.sheet]); let (id,_)=cell_at(row,c,w.sheets[e.sheet].tree)
+  let typ=match e.result { .Text {value:_}=>"str", .Boolean {value:_}=>"b", .ErrorValue {value:_}=>"e", _=>"n" }
+  let s=match e.result { .Boolean {value:b}=>if b {"1"} else {"0"}, .Text {value:t}=>xl_text(t,true), _=>fx_string(e.result) }
+  let v=child(id,"v",w.sheets[e.sheet].tree)
+  if attr(id,"t",w.sheets[e.sheet].tree)==typ && v!=0 && content(v,w.sheets[e.sheet].tree)==s {continue}
+  set(id,"t",typ,mut w.sheets[e.sheet].tree)
+  if v==0 {let ext=child(id,"extLst",w.sheets[e.sheet].tree); v=mk_before(id,ext,"v",mut w.sheets[e.sheet].tree)}
+  let txt=w.sheets[e.sheet].tree.nodes[v].first
+  if txt!=0 && w.sheets[e.sheet].tree.nodes[txt].name=="" && w.sheets[e.sheet].tree.nodes[txt].next==0 {w.sheets[e.sheet].tree.nodes[txt].text=s.clone()} else {replaceText(v,s,mut w.sheets[e.sheet].tree)}
+  w.sheets[e.sheet].dirty=true
+ }
+ // Index direct precedents in reverse, including dormant IF branches and empty input cells.
+ // Very large fan-out falls back to a safe full pass instead of growing an unbounded index.
+ let cost:u64=0; for e in g.entries {for dep in e.deps {cost+=(dep.box.last_r-dep.box.r+1)*(dep.box.last_c-dep.box.c+1);if cost>100000 {break}};if cost>100000 {break}}
+ fx_reset(mut w);if cost<=100000 {for e in g.entries {
+  w.formula_memo.insert(e.key,e.clone()); for dep in e.deps {for r in dep.box.r..dep.box.last_r+1 {for c in dep.box.c..dep.box.last_c+1 {w.formula_reverse.push_entry(fx_key(dep.sheet,r,c),e.key)}}}
+ }}
+ w.formula_work=g.work;w.formula_dirty=false; g.entries.len()
+}
+pub fn Workbook.auto_calculate(mut w:Workbook,enabled:bool) { w.formula_auto=enabled; if enabled {w.formula_dirty=true} }
+
+pub fn Workbook.last_recalculated(w:Workbook)->u64 {w.formula_work}

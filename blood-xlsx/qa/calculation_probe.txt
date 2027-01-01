@@ -1,0 +1,18 @@
+namespace calcprobe
+pub fn main()->u8 { provide {std.sys.SystemFs} { try {
+ let input=std.sys.Fs.read("input.xlsx")?;let w=xlsx.Workbook.open(input)?;w.auto_calculate(true)
+ let idx=w.add_sheet("Metrics")?
+ w.set_formula(idx,"B1",r#"SUM('Sales 1'!$B$2:$B$4)"#)?
+ w.set_formula(idx,"B2","IF(B1>10,B1*2,0)")?
+ w.set_formula(idx,"B3",r#"COUNTIF('Sales 1'!B2:B4,">5")"#)?
+ w.set_formula(idx,"B4",r#"_xlfn.XLOOKUP("green",'Sales 1'!A2:A4,'Sales 1'!B2:B4)"#)?
+ w.set_formula(idx,"B5",r#"B2&" units""#)?
+ w.set_formula(idx,"B6","B2>10")?;w.set_formula(idx,"B7","1/0")?
+ w.add_sparkline(idx,"D2",0,"B2","B4",.Line,"AA1748")?;w.add_sparkline(idx,"D3",0,"B2","B4",.Column,"336699")?;w.add_sparkline(idx,"D4",0,"B2","B4",.WinLoss,"448811")?
+ let _=w.bytes()?;w.set_number(0,"B3",8.0)?;std.sys.Fs.write("result.xlsx",w.bytes()?)?
+ let src=std.text.from_utf8_slice(std.sys.Fs.read("rows.json")?)?
+ let columns:Vec<xlsx.JsonColumn>=[xlsx.JsonColumn {key:"id",header:"ID"},xlsx.JsonColumn {key:"val",header:"Amount"},xlsx.JsonColumn {key:"done",header:"Готово"}]
+ let json=xlsx.Workbook.from_json_rows("JSON",src,columns)?;std.sys.Fs.write("records.xlsx",json.bytes()?)?
+ std.sys.Fs.write_atomic("export.json",json.to_json_rows(0,"A1","C4",columns)?)?
+ 0u8
+} catch { xlsx.Error.InvalidFormula=>11u8, xlsx.Error.CircularReference=>12u8, xlsx.Error.Unsupported=>13u8, xlsx.Error.InvalidWorkbook=>14u8, xlsx.Error.InvalidValue=>15u8, _=>1u8} } }

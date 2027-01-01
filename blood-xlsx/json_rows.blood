@@ -1,0 +1,47 @@
+namespace xlsx
+
+pub struct JsonColumn { key:str, header:str }
+fn json_schema(columns:[JsonColumn]) fails {Error} {
+ if columns.len()==0 || columns.len()>128 {fail Error.InvalidValue}
+ for i in 0..columns.len() {let col=columns[i];if col.key=="" || col.header=="" || !valid_chars(col.key,256) || !valid_chars(col.header,256) {fail Error.InvalidValue}
+  for j in 0..i {if col.key==columns[j].key || col.header==columns[j].header {fail Error.InvalidValue}}
+ }
+}
+// Flat row records only. Unknown keys are ignored; selected missing/null values stay blank.
+// Numbers follow Excel's finite binary64 model; JSON strings are never formulas.
+pub fn Workbook.from_json_rows(sheet_name:str,input:str,columns:[JsonColumn])->Workbook fails {Error} {
+ json_schema(columns)?; if input.len()>2097152 {fail Error.Limit}
+ let doc=std.json.Doc.parse_with(input,std.json.ParseOptions {max_depth:32,surrogates:.Reject}) ?? fail Error.InvalidValue
+ let rows=doc.root(); if !rows.is_array() {fail Error.InvalidValue}
+ if (rows.len()+1)*columns.len()>25000 {fail Error.Limit}
+ let w=Workbook.new(sheet_name)?; for c in 0..columns.len() {w.set_text(0,address(1,c+1),columns[c].header)?}
+ let iter=rows.elems(); let r:u64=1
+ loop {let .Some(row)=iter.next(rows) else {break}; r+=1; if !row.is_object() {fail Error.InvalidValue}
+  let seen:Vec<bool>=[]; for _ in columns {seen.push(false)}
+  let fields=row.fields(); loop {let .Some(field)=fields.next(row) else {break}
+   let key=field.key_str(); for c in 0..columns.len() {if columns[c].key!=key {continue}; if seen[c] {fail Error.InvalidValue};seen[c]=true
+    let dest=address(r,c+1);let val=field.value
+    if val.is_null() {break}
+    if val.is_str() {w.set_text(0,dest,val.as_str() ?? fail Error.InvalidValue)?}
+    else if val.is_bool() {w.set_bool(0,dest,val.as_bool() ?? fail Error.InvalidValue)?}
+    else if val.is_number() {w.set_number(0,dest,val.as_f64() ?? fail Error.InvalidValue)?}
+    else {fail Error.Unsupported};break
+   }
+  }
+ };w
+}
+// The requested header names are resolved inside the rectangular header row; output
+// object keys and their order come from the supplied mapping, not from positional guesses.
+pub fn Workbook.to_json_rows(w:Workbook,sheet:u64,start:str,end:str,columns:[JsonColumn])->str fails {Error} {
+ json_schema(columns)?; if sheet>=w.sheets.len() {fail Error.InvalidSheet}; let a=rect(start,end)?
+ if (a.last_r-a.r+1)*(a.last_c-a.c+1)>25000 || (a.last_r-a.r)*columns.len()>25000 {fail Error.Limit}
+ let loc:Vec<u64>=[]; for col in columns {let n:u64=0; for c in a.c..a.last_c+1 {let cell=w.cell(sheet,address(a.r,c))?; if cell is .Text {value:name} && name==col.header { if n!=0 {fail Error.InvalidValue};n=c }};if n==0 {fail Error.InvalidValue};loc.push(n)}
+ let out="[";let g=FxGraph {}
+ for r in a.r+1..a.last_r+1 {if r!=a.r+1 {out.push(",")};out.push("{")
+  for i in 0..columns.len() {if i!=0 {out.push(",")};out.push(std.json.encode(columns[i].key));out.push(":")
+   let cell=fx_cell(w,sheet,r,loc[i],mut g,0)?
+   match cell { .Empty=>out.push("null"),.Text {value:s}|.DateIso {value:s}=>out.push(std.json.encode(s)),.Number {value:s}=>out.push(numeric(std.num.parse_f64(s) ?? fail Error.InvalidValue)),.Boolean {value:b}=>out.push(if b {"true"} else {"false"}),_=>fail Error.InvalidValue }
+   if out.len()>16777216 {fail Error.Limit}
+  };out.push("}")
+ };out.push("]");out
+}

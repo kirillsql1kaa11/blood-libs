@@ -1,0 +1,87 @@
+namespace xlsx.calculation_tests
+fn read_num(w:xlsx.Workbook,sh:u64,at:str)->f64 fails {xlsx.Error} {let .Number {value}=w.calculated_value(sh,at)? else {fail xlsx.Error.InvalidValue};std.num.parse_f64(value) ?? fail xlsx.Error.InvalidValue}
+
+test "formula graph follows grouped cross-sheet ranges and refreshes persisted caches after edits" {
+ let w=xlsx.Workbook.new("O'Brien")?;let second=w.add_sheet("Summary")?
+ w.set_number(0,"A1",3.0)?; w.set_number(0,"A2",5.0)?;w.set_formula(0,"B1","A1*2")?
+ w.set_formula(second,"C1",r#"SUM('O''Brien'!$A$1:$A$2,'O''Brien'!B1)"#)?
+ w.set_formula(second,"D1","C1+1")?; w.auto_calculate(true)
+ assert read_num(w,second,"D1")?==15.0
+ let deps=w.precedents(second,"C1")?;assert deps.len()==2 && deps[0].sheet==0 && deps[0].start=="A1" && deps[0].end=="A2"
+ let _=w.bytes()?; w.set_number(0,"A1",7.0)?
+ let b=w.bytes()?; assert read_num(w,second,"D1")?==27.0
+ let z=zip.Archive.from_bytes(b)?;let s=std.text.from_utf8_slice(z.bytes("xl/worksheets/sheet2.xml",zip.Options.default())?)?
+ assert s.contains("<v>26") && s.contains("<v>27");let rebuilt=xlsx.Workbook.open(b)?;assert read_num(rebuilt,second,"C1")?==26.0
+}
+test "lookup and conditional aggregation preserve actual types, branch laziness and Excel error values" {
+ let w=xlsx.Workbook.new("D")?;w.set_text(0,"A1","Apple")?;w.set_text(0,"A2","PEAR")?;w.set_number(0,"B1",2.0)?;w.set_number(0,"B2",9.0)?
+ w.set_formula(0,"C1",r#"_xlfn.XLOOKUP("pear",A1:A2,B1:B2)"#)?;assert read_num(w,0,"C1")?==9.0
+ w.set_formula(0,"C2",r#"COUNTIF(B1:B2,">=3")"#)?;assert read_num(w,0,"C2")?==1.0
+ w.set_formula(0,"C3",r#"IF(C1>5,"OK",1/0)"#)?;assert w.calculated_value(0,"C3")?==xlsx.Cell.Text {value:"OK"}
+ w.set_formula(0,"C4","1/0")?;assert w.calculated_value(0,"C4")?==xlsx.Cell.ErrorValue {value:"#DIV/0!"}
+ w.set_formula(0,"C8",r#"C1&" units""#)?;assert w.calculated_value(0,"C8")?==xlsx.Cell.Text {value:"9 units"}
+ w.set_formula(0,"C5","2+3*4^2")?;assert read_num(w,0,"C5")?==50.0
+ w.set_formula(0,"C6",r#"IF(FALSE,C6,AVERAGE(B1:B2))"#)?;assert read_num(w,0,"C6")?==5.5
+ w.set_formula(0,"C7",r#"_xlfn.XLOOKUP("none",A1:A2,B1:B2,"fallback")"#)?;assert w.calculated_value(0,"C7")?==xlsx.Cell.Text {value:"fallback"}
+}
+test "cycles and unsupported formula types refuse explicitly without caching a partial pass" {
+ let w=xlsx.Workbook.new("D")?;w.set_formula(0,"A1","A2+1")?;w.set_formula(0,"A2","A1+1")?
+ assert (try {let _=w.recalculate_formulas()?;false} catch {xlsx.Error.CircularReference=>true,_=>false})
+ w.set_number(0,"A2",2.0)?;assert read_num(w,0,"A1")?==3.0
+ w.set_formula(0,"B1","FUTURE_FN(1)")?
+ assert (try {let _=w.recalculate_formulas()?;false} catch {xlsx.Error.Unsupported=>true,_=>false})
+ let z=zip.Archive.from_bytes(w.bytes()?)?;let s=std.text.from_utf8_slice(z.bytes("xl/worksheets/sheet1.xml",zip.Options.default())?)?
+ assert s.contains("<f>A2+1</f></c>")
+}
+test "JSON column mapping reorders fields, preserves types, nulls and formula-looking strings" {
+ let cols:Vec<xlsx.JsonColumn>=[xlsx.JsonColumn {key:"name",header:"Имя"},xlsx.JsonColumn {key:"score",header:"Счёт"},xlsx.JsonColumn {key:"ready",header:"Флаг"}]
+ let w=xlsx.Workbook.from_json_rows("Data",r#"[{"ready":true,"unused":{"a":1},"score":5,"name":"=1+1"},{"name":"001","score":null}]"#,cols)?
+ assert w.cell(0,"A2")?==xlsx.Cell.Text {value:"=1+1"};assert w.cell(0,"C2")?==xlsx.Cell.Boolean {value:true};assert w.cell(0,"B3")? is .Empty
+ w.set_formula(0,"B3","B2+1")?
+ let out=w.to_json_rows(0,"A1","C3",[xlsx.JsonColumn {key:"points",header:"Счёт"},xlsx.JsonColumn {key:"person",header:"Имя"}])?
+ let d=std.json.Doc.parse(out)?;let second=d.root().at(1) ?? fail xlsx.Error.InvalidValue
+ let pv=second.get("points") ?? fail xlsx.Error.InvalidValue;let pp=second.get("person") ?? fail xlsx.Error.InvalidValue;assert pv.as_f64()==.Some(6.0) && pp.as_str()==.Some("001")
+ assert !(try {let _=xlsx.Workbook.from_json_rows("Bad",r#"[{"score":42,"score":15}]"#,cols)?;true} catch {_=>false})
+ assert !(try {let _=xlsx.Workbook.from_json_rows("Bad",r#"[{"score":{}}]"#,cols)?;true} catch {_=>false})
+}
+test "three sparkline types serialize as native x14 extensions and coexist after reopening" {
+ let w=xlsx.Workbook.new("O'Brien")?;let sheet=w.add_sheet("Figures")?
+ for i in 1..4 {w.set_number(0,"A$i",i.to_f64())?}
+ w.add_sparkline(sheet,"D2",0,"A1","A3",.Line,"B51C3B")?;w.add_sparkline(sheet,"E2",0,"A1","A3",.Column,"116622")?
+ let b=xlsx.Workbook.open(w.bytes()?)?;b.add_sparkline(sheet,"F2",0,"A1","A3",.WinLoss,"4455FF")?
+ assert !(try {b.add_sparkline(sheet,"D2",0,"A1","A3",.Line,"000000")?;true} catch {_=>false})
+ let z=zip.Archive.from_bytes(b.bytes()?)?;let s=std.text.from_utf8_slice(z.bytes("xl/worksheets/sheet2.xml",zip.Options.default())?)?
+ assert s.contains("05C60535") && s.contains("FFB51C3B") && s.contains("type=\"stacked\"") && s.contains("<xm:sqref>F2</xm:sqref>")
+}
+
+test "incremental graph invalidates exactly transitive dependents including newly populated range cells" {
+ let w=xlsx.Workbook.new("Graph")?;w.set_formula(0,"B1","SUM(A1:A3)")?;w.set_formula(0,"C1","B1+1")?;w.set_formula(0,"D1","42")?;w.auto_calculate(true)
+ let _=w.bytes()?;assert w.last_recalculated()==3
+ w.set_number(0,"A3",5.0)?;let _=w.bytes()?;assert w.last_recalculated()==2 && read_num(w,0,"C1")?==6.0
+ w.set_formula(0,"B1","D1*2")?;let _=w.bytes()?;assert w.last_recalculated()==2 && read_num(w,0,"C1")?==85.0
+ w.set_number(0,"A1",9.0)?;let _=w.bytes()?;assert w.last_recalculated()==0
+ w.clear(0,"D1")?;let _=w.bytes()?;assert w.last_recalculated()==2 && read_num(w,0,"C1")?==1.0
+}
+
+test "COUNTIF exact and blank criteria; ambiguous mixed representations refuse explicitly" {
+ let w=xlsx.Workbook.new("Criteria")?;w.set_number(0,"A1",1.0)?;w.set_text(0,"A2","01")?;w.set_text(0,"A3","1")?;w.set_text(0,"A4","other")?
+ w.set_formula(0,"B1",r#"COUNTIF(A1:A4,"<>")"#)?;assert read_num(w,0,"B1")?==4.0
+ w.set_formula(0,"B3",r#"COUNTIF(A1:A5,"=")"#)?;assert read_num(w,0,"B3")?==1.0
+ w.set_formula(0,"C1",r#"IF("TRUE",5,0)"#)?;assert read_num(w,0,"C1")?==5.0
+ w.set_formula(0,"C2",r#"IF("FALSE",5,0)"#)?;assert read_num(w,0,"C2")?==0.0
+ w.set_formula(0,"D1",r#"COUNTIF(A1:A4,"1")"#)?;assert (try {let _=w.calculated_value(0,"D1")?;false} catch {xlsx.Error.Unsupported=>true,_=>false})
+ w.set_text(0,"A2","none")?;assert read_num(w,0,"D1")?==2.0
+ w.set_formula(0,"B2",r#"COUNTIF(A1:A4,">0")"#)?
+ assert (try {let _=w.calculated_value(0,"B2")?;false} catch {xlsx.Error.Unsupported=>true,_=>false})
+}
+
+test "near-limit imported worksheet refuses a cache that would prevent reopening; original entry survives" {
+ let w=xlsx.Workbook.new("Data")?;let archive=zip.Archive.from_bytes(w.bytes()?)?
+ let xml=r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><f>2+3</f></c></row></sheetData><extLst>"#
+ xml.push(std.text.repeat("<x/>",199990));xml.push("</extLst></worksheet>")
+ archive.put("xl/worksheets/sheet1.xml",xml,.Stored)?
+ let near=xlsx.Workbook.open(zip.Archive.to_bytes(archive))?
+ assert (try {let _=near.recalculate_formulas()?;false} catch {xlsx.Error.Limit=>true,_=>false})
+ let unchanged=zip.Archive.from_bytes(near.bytes()?)?
+ assert std.text.from_utf8_slice(unchanged.bytes("xl/worksheets/sheet1.xml",zip.Options.default())?)?==xml
+}

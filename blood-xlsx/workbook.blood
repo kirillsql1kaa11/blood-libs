@@ -1,7 +1,7 @@
 namespace xlsx
 
 @derive(Eq,Show,Copy)
-pub enum Error { Archive, InvalidXml, InvalidWorkbook, InvalidSheet, InvalidCell, InvalidValue, Unsupported, Limit }
+pub enum Error { Archive, InvalidXml, InvalidWorkbook, InvalidSheet, InvalidCell, InvalidValue, Unsupported, Limit, InvalidFormula, CircularReference }
 
 @derive(Eq,Show)
 pub enum Cell { Empty, Text { value:str }, Number { value:str }, Boolean { value:bool }, Formula { expression:str }, ErrorValue { value:str }, DateIso { value:str } }
@@ -14,6 +14,12 @@ pub struct Workbook {
  priv types:Tree
  priv sheets:Vec<Sheet>=[]
  priv shared:Vec<str>=[]
+ priv source_shared_nodes:u64=0
+ priv formula_memo:Map<u64,FxEntry>=Map.new()
+ priv formula_reverse:Map<u64,Vec<u64>>=Map.new()
+ priv formula_work:u64=0
+ priv formula_auto:bool=false
+ priv formula_dirty:bool=false
  priv styles:Tree=Tree {}
  priv style_path:str=""
  priv style_dirty:bool=false
@@ -191,7 +197,7 @@ pub fn Workbook.open(bytes:[u8])->Workbook fails { Error } {
    seen_shared=true
    let sst=read_xml(w.archive,part_path(attr(n,"Target",w.rels))?)?
    let s=root(sst,"sst",NS)?
-   nodes+=sst.nodes.len()
+   nodes+=sst.nodes.len();w.source_shared_nodes=sst.nodes.len()
    let i=sst.nodes[s].first
    while i!=0 {
     if sst.nodes[i].name=="si" { w.shared.push(rich_text(i,sst)) }
@@ -273,6 +279,7 @@ pub fn Workbook.add_sheet(mut w:Workbook,name:str)->u64 fails { Error } {
 }
 
 pub fn Workbook.bytes(mut w:Workbook)->Vec<u8> fails { Error } {
+ if w.formula_auto && w.formula_dirty { let _=w.recalculate_formulas()? }
  if w.style_dirty { put_part(mut w.archive,w.style_path,w.styles)?; w.style_dirty=false }
  if w.metadata_dirty {
   put_part(mut w.archive,"[Content_Types].xml",w.types)?
