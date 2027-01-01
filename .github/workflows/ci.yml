@@ -221,5 +221,8 @@ jobs:
       - name: Exercise all four controls on both documentation sites
         run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery.py'
 
-      - name: Exercise all 54 gallery routes, including new rich text, charts, windows, updater and visual looks
+      - name: Exercise all gallery routes, including native Atelier designs, charts and rich blocks
         run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery_expanded.py'
+
+      - name: Exercise the new Atelier gallery controls and motion
+        run: '"$RUNNER_TEMP/gallery/bin/python" tests/gallery_atelier.py'
