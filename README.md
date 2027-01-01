@@ -16,30 +16,33 @@
 
 | Package | Namespace | Version | What it does |
 | --- | --- | --- | --- |
-| <img src="docs/assets/packages/docx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-docx](blood-docx) | `docx` | 0.4.0 | Rich DOCX documents, editable charts and shapes, styles and batch templates |
-| <img src="docs/assets/packages/notify.svg" alt="" width="24" height="24" align="absmiddle"> [blood-notify](blood-notify) | `notify` | 0.2.0 | Desktop notification delivery; Windows Toasts, Linux notifications and macOS basics |
-| <img src="docs/assets/packages/ui.svg" alt="" width="24" height="24" align="absmiddle"> [blood-ui](blood-ui) | `bui` | 0.5.0 | Native rich text, charts, multiple windows, forms, variants and motion |
-| <img src="docs/assets/packages/xlsx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-xlsx](blood-xlsx) | `xlsx` | 0.3.0 | Styled Excel workbooks, conditional formats, pivots, validation and protection |
-| <img src="docs/assets/packages/tray.svg" alt="" width="24" height="24" align="absmiddle"> [blood-tray](blood-tray) | `tray` | 0.1.0 | Native Windows notification-area icons and popup menus |
+| <img src="docs/assets/packages/docx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-docx](blood-docx) | `docx` | 0.5.0 | Styled HTML import, editable Word equations, notes, charts and batch templates |
+| <img src="docs/assets/packages/notify.svg" alt="" width="24" height="24" align="absmiddle"> [blood-notify](blood-notify) | `notify` | 0.3.0 | Desktop notification templates, allowlisted activation and capability negotiation |
+| <img src="docs/assets/packages/ui.svg" alt="" width="24" height="24" align="absmiddle"> [blood-ui](blood-ui) | `bui` | 0.6.0 | Native rich blocks, multi-series charts, distinctive materials, icons and motion |
+| <img src="docs/assets/packages/xlsx.svg" alt="" width="24" height="24" align="absmiddle"> [blood-xlsx](blood-xlsx) | `xlsx` | 0.4.0 | Excel formula recalculation, sparklines, JSON, pivots, validation and protection |
+| <img src="docs/assets/packages/tray.svg" alt="" width="24" height="24" align="absmiddle"> [blood-tray](blood-tray) | `tray` | 0.2.0 | Native Windows tray badges, animated icons and nested menus |
 | <img src="docs/assets/packages/clipboard.svg" alt="" width="24" height="24" align="absmiddle"> [blood-clipboard](blood-clipboard) | `clipboard` | 0.1.0 | Windows clipboard text, image and file-list formats |
-| <img src="docs/assets/packages/gamepad.svg" alt="" width="24" height="24" align="absmiddle"> [blood-gamepad](blood-gamepad) | `gamepad` | 0.1.0 | Xbox controller input and vibration via XInput |
+| <img src="docs/assets/packages/gamepad.svg" alt="" width="24" height="24" align="absmiddle"> [blood-gamepad](blood-gamepad) | `gamepad` | 0.2.0 | Xbox controller profiles, remapping and four-controller events via XInput |
 | <img src="docs/assets/packages/updater.svg" alt="" width="24" height="24" align="absmiddle"> [blood-updater](blood-updater) | `updater` | 0.2.0 | Signed release manifests, channels, resumable downloads, deltas and recovery |
-| <img src="docs/assets/packages/sysinfo.svg" alt="" width="24" height="24" align="absmiddle"> [blood-sysinfo](blood-sysinfo) | `sysinfo` | 0.1.0 | CPU utilization, memory, filesystem capacity and power |
+| <img src="docs/assets/packages/sysinfo.svg" alt="" width="24" height="24" align="absmiddle"> [blood-sysinfo](blood-sysinfo) | `sysinfo` | 0.2.0 | Live system metrics, GPU/VRAM data where available and local JSON diagnostics |
 | <img src="docs/assets/packages/shortcut.svg" alt="" width="24" height="24" align="absmiddle"> [blood-shortcut](blood-shortcut) | `shortcut` | 0.1.0 | Create and read .lnk shortcuts without running the target. |
-| <img src="docs/assets/packages/capture.svg" alt="" width="24" height="24" align="absmiddle"> [blood-capture](blood-capture) | `capture` | 0.1.0 | One user-confirmed shot of the caller’s own visible Windows window, with a portable PNG encoder. |
-| <img src="docs/assets/packages/ipc.svg" alt="" width="24" height="24" align="absmiddle"> [blood-ipc](blood-ipc) | `ipc` | 0.1.0 | Exchange bounded messages between same-user local apps using named pipes or Unix sockets. |
-| <img src="docs/assets/packages/display.svg" alt="" width="24" height="24" align="absmiddle"> [blood-display](blood-display) | `display` | 0.1.0 | Read Windows monitor resolution, work areas, orientation and UI scale. |
+| <img src="docs/assets/packages/capture.svg" alt="" width="24" height="24" align="absmiddle"> [blood-capture](blood-capture) | `capture` | 0.2.0 | Explicit selection and preview of one own-window region; portable PNG encoder |
+| <img src="docs/assets/packages/ipc.svg" alt="" width="24" height="24" align="absmiddle"> [blood-ipc](blood-ipc) | `ipc` | 0.2.0 | Same-user typed local RPC and pub/sub over named pipes or Unix sockets |
+| <img src="docs/assets/packages/display.svg" alt="" width="24" height="24" align="absmiddle"> [blood-display](blood-display) | `display` | 0.2.0 | Windows monitor changes, HDR/refresh/color details and DPI-aware own-window placement |
 | <img src="docs/assets/packages/gdi.svg" alt="" width="24" height="24" align="absmiddle"> [blood-gdi](blood-gdi) | `gdi` | 0.1.0 | Render lines, shapes and text to an owned offscreen RGBA bitmap using Windows GDI. |
 | <img src="docs/assets/packages/geoip.svg" alt="" width="24" height="24" align="absmiddle"> [blood-geoip](blood-geoip) | `geoip` | 0.1.0 | Look up a provided public IP in caller-supplied MMDB data, offline. |
 
 ## Latest package updates
 
-- **Blood UI 0.5.0:** native rich text editing, charts, multi-window support, distinct visual variants and an updater panel. See the [interactive gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/).
-- **Blood DOCX 0.4.0:** editable Word charts and drawing shapes, paragraph styles, and batch template generation.
-- **Blood XLSX 0.3.0:** conditional formatting, native PivotTables, cell validation and editing protection (not encryption).
-- **Blood Updater 0.2.0:** signed release manifests and trusted caller-provisioned keys, release channels, paused/resumed range downloads, verified differential updates and version recovery.
+Ten independent feature releases and a modular bilingual documentation handbook:
 
-Each package retains its own version and release tag. The original Workbench 0.2.0 demo remains available below.
+- **Blood UI 0.6.0:** richer visual system, vector icons, block editor, multi-series plots and motion. [Gallery](https://kirillsql1kaa11.github.io/blood-libs/gallery/)
+- **DOCX 0.5.0 / XLSX 0.4.0:** HTML conversion, editable OMML equations and notes; formula dependencies, cached calculations, sparklines and JSON exchange.
+- **Notify 0.3.0 / Tray 0.2.0 / Gamepad 0.2.0:** templates and routed activation, dynamic tray menus and animated badges, controller profiles and multi-device input.
+- **SysInfo, Capture, IPC and Display 0.2.0:** live metrics, deliberate region capture and preview, typed local RPC/pub-sub, and monitor/layout diagnostics.
+- Every library has its own guide, current release link and version history. [Catalog (RU)](https://kirillsql1kaa11.github.io/blood-libs/) · [Catalog (EN)](https://kirillsql1kaa11.github.io/blood-libs/en/)
+
+The five other libraries retain their existing versions. The original Workbench 0.2.0 remains available below.
 
 ## Blood Workbench · Demo 0.2.0
 
@@ -153,7 +156,7 @@ Dep {
     name: "docx"
     source: .Git {
         url: "https://github.com/kirillsql1kaa11/blood-libs.git"
-        tag: "blood-docx-v0.4.0"
+        tag: "blood-docx-v0.5.0"
         path: "blood-docx"
     }
 }
