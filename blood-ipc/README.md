@@ -1,8 +1,8 @@
-# Blood IPC 0.1.0
+# Blood IPC 0.2.0
 
 <img src="../docs/assets/packages/ipc.svg" width="48" height="48" alt="">
 
-Локальные сообщения между двумя приложениями одного пользователя, без TCP/UDP, серверов или доступа к рабочему столу. Получатель принимает одно сообщение, отправитель получает подтверждение его передачи. Это транспорт для коротких событий, не RPC, не shell и не очередь хранения.
+Локальные сообщения между двумя приложениями одного пользователя, без TCP/UDP, серверов или доступа к рабочему столу. Получатель принимает одно сообщение, отправитель получает подтверждение его передачи. Базовый транспорт остаётся совместимым; поверх него теперь доступны типизированные запросы и подписки. Код из сообщений не выполняется.
 
 Exchange one bounded message between local applications running as the same user. The receiver opens a named endpoint, validates one frame and closes it. A transport receipt confirms that the frame reached the peer, **not** that application logic ran, committed data or replied. No TCP, command execution or deserialization of objects.
 
@@ -29,4 +29,43 @@ ipc.send("report-kit", ipc.Message.Text { value:"refresh" }, 1000)?
 
 **Коротко:** сообщение до 64 КиБ, имя без путей, общий таймаут до минуты. Именованные каналы Windows и Unix-сокеты доступны только локальному пользователю. Второй слушатель не захватывает чужой адрес. Повтор после таймаута не гарантирует доставку ровно один раз: для этого добавьте свой идентификатор события. Приложение само решает, доверять ли содержимому.
 
-**Проверка / Verification:** `blood test --engine native` for wire-format tests. Run `python blood-ipc/qa/check_transport.py` from the checkout for real **two-process** exchange, receipt, deadlines and endpoint reuse on the host. Unix additionally exercises collision rejection, malformed frames, permissions and safe cleanup. Restricted containers that deny `socket(AF_UNIX)` cannot run the transport test; a codec-only pass is not equivalent to this test.
+## Typed local RPC · 0.2.0
+
+A client and a server agree on an exact nonzero application version and on named `Method` schemas. Payloads are explicitly encoded as `Empty`, Unicode `Text`, opaque `Bytes`, `Number(u32)` or `Flag`. Send records with `call_typed<A,B>` and `serve_typed_once<A,B>`: the compiler checks the application argument/result types, and your pack/unpack functions validate the wire representation. For multiple registered methods, `receive_call` + `respond` are the split server API.
+
+```blood
+struct Quantity { n:u32 }
+fn pack(q:Quantity)->ipc.Value { .Number(q.n) }
+fn unpack(v:ipc.Value)->Option<Quantity> {
+    match v { .Number(n)=>.Some(Quantity{n}), _=>.None }
+}
+fn twice(q:Quantity)->ipc.Outcome<Quantity> {
+    if q.n>2000000000 { .Reject{code:10,detail:"too large"} }
+    else { .Data(Quantity{n:q.n*2}) }
+}
+fn method()->ipc.Method { ipc.Method{name:"double",input:.Number,output:.Number} }
+// Client: use a unique r-* endpoint for EACH concurrent call.
+fn request() -> ipc.Outcome<Quantity> needs {ipc.LocalHost} fails {ipc.Error} {
+    ipc.call_typed<Quantity,Quantity>("jobs","r-client-18",18,method(),
+        Quantity{n:21},pack,unpack,ipc.Policy{app_version:1},1000)?
+}
+// Separate server process. Call again to handle the next request.
+fn serve() needs {ipc.LocalHost} fails {ipc.Error} {
+    ipc.serve_typed_once<Quantity,Quantity>("jobs",method(),unpack,twice,pack,ipc.Policy{},1000)?
+}
+```
+
+Correlation includes method, nonzero request ID, exact application and wire versions, and expected result type. A method allowlist is mandatory at the server; peer data is never executed. Remote application refusals are returned as `Fault` or `Outcome.Reject` (nonzero code, at most 512 UTF-8 bytes); transport errors and expired deadlines raise `ipc.Error`. The basic frame limit of 64 KiB includes the RPC envelope. The whole client operation uses one monotonic timeout, not a new budget on each hop. A timeout does **not** prove the server did nothing. There is no implicit retry, cancellation of application code or exactly-once delivery.
+
+## Publish / subscribe · 0.2.0
+
+1. The publishing app declares up to 64 named typed topics: `let bus=ipc.Broker.new([ipc.Topic{name:"jobs",kind:.Number}])?`.
+2. Each subscriber obtains its inbox with `ipc.event_inbox("progress")?` and registers using `ipc.subscription("jobs-bus", "r-client-18", 18, "jobs", inbox, true, policy, 1000)?`. The broker processes registration with `bus.accept("jobs-bus",policy,1000)?`. A successful boolean reply tells whether membership changed. Pass `false` to unsubscribe. Duplicate registration/removal is idempotent.
+3. Subscribers call `ipc.receive_event(inbox, ipc.Topic{name:"jobs",kind:.Number},policy,2000)?`. The publisher calls `bus.publish("jobs", .Number(60), sequence, policy, 2000)?` and inspects `delivered`, `unavailable`, `out_of_time`. Only subscribed inboxes get the event; at most 64 total topic/inbox pairs. Each peer gets at most its share of the remaining budget.
+4. Subscriptions belong to the verified process ID; another process cannot change membership for its inbox. Once the owner knows a client exited, call `bus.forget_process(pid)`. There is no implicit persistent worker, history, offline queue, process-lifetime monitor, or delivery guarantee to closed listeners. Design one receiving loop per subscriber and serialize control calls, or retry a failed idempotent registration explicitly.
+
+**Permission boundary.** OS socket peer credentials on Linux/macOS, or token SID + named-pipe peer PID on Windows, enforce the same OS account. Optional `Policy.peer_pid` narrows this to a known live local process and fails closed if credentials are unavailable. RPC binds a return leg to the actual first-leg PID on both ends; a return endpoint name isn't authorization. Subscribers' receiving endpoint names include their kernel-derived PID, and the publisher verifies that PID for delivery. PID numbers can be reused after a process exits; they are not permanent application identities. With a zero policy PID any process under this account can make the initial request or subscribe to an available topic as itself. Use trusted PID selection, application-level authorization and short-lived broker membership as appropriate. These APIs do not authenticate an application publisher, elevate privileges, expose a network listener or deserialize arbitrary objects.
+
+**Русский:** `rpc_call` сверяет тип значения, имя метода, ID и версию протокола; `call_typed<A,B>` проверяет типы записей приложения на этапе компиляции. `Broker` рассылает сообщения только подписчикам выбранной темы. Подтверждение подписки отличается от квитанции транспорта. Нулевой PID означает доверие на уровне локальной учётной записи, а не идентификацию приложения. Отправка событий не является очередью и не запускает процессы в фоне.
+
+**Проверка / Verification:** `blood test --engine native` for wire-format tests. Run `python blood-ipc/qa/check_transport.py` from the checkout for real **two- and three-process** RPC (including typed error, protocol disagreement and peer checks), fan-out to two subscribed clients, and base transport exchange, receipt, deadlines and endpoint reuse on the host. Unix additionally exercises collision rejection, malformed frames, permissions and safe cleanup. Restricted containers that deny `socket(AF_UNIX)` cannot run the transport test; a codec-only pass is not equivalent to this test.

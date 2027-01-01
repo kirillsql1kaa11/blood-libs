@@ -1,0 +1,138 @@
+namespace ipc
+
+/// Independently versioned application protocol over the original BI/1 transport.
+/// A unique reply endpoint must be reserved per outstanding call; IDs are for correlation, not identity.
+@derive(Copy,Eq,Show)
+pub enum ValueType { Empty, Text, Bytes, Number, Flag }
+@derive(Eq,Show)
+pub enum Value { Empty, Text(str), Bytes(Vec<u8>), Number(u32), Flag(bool) }
+pub fn Value.kind(v:Value)->ValueType {
+ match v { .Empty=>.Empty,.Text(_)=>.Text,.Bytes(_)=>.Bytes,.Number(_)=>.Number,.Flag(_)=>.Flag }
+}
+@derive(Eq,Show)
+pub struct Method { pub name:str, pub input:ValueType, pub output:ValueType }
+@derive(Copy,Eq,Show)
+pub struct Policy { pub app_version:u32=1, pub peer_pid:u32=0 }
+@derive(Eq,Show)
+pub enum Reply { Success(Value), Fault { code:u32,detail:str } }
+@derive(Eq,Show)
+pub struct Call { pub method:Method, pub value:Value, pub id:u32, priv inbox:str, priv version:u32,priv peer:u32 }
+@derive(Eq,Show)
+struct Envelope { op:u8, version:u32, id:u32, name:str, inbox:str, code:u32, data:Value, sender:u32=0 }
+
+fn write32(mut buf:Vec<u8>,n:u32) {
+ buf.push((n>>24).to_u8());buf.push(((n>>16)&255).to_u8());buf.push(((n>>8)&255).to_u8());buf.push((n&255).to_u8())
+}
+fn read32(buf:[u8],offset:u64)->u32 {
+ (buf[offset].to_u32()<<24)|(buf[offset+1].to_u32()<<16)|(buf[offset+2].to_u32()<<8)|buf[offset+3].to_u32()
+}
+pub fn event_inbox(label:str)->str needs {LocalHost} fails {Error} {
+ if !valid_name(label){fail Error.InvalidName};let p=LocalHost.process_id();let s="s-${p}-${label}";if !valid_name(s){fail Error.InvalidName};s
+}
+fn owned_inbox(s:str,p:u32)->bool { let prefix="s-${p}-";p!=0 && event_name(s) && s.len()>prefix.len() && s.starts_with(prefix) }
+fn add_text(mut buf:Vec<u8>,s:str){ for i in 0..s.len(){buf.push(s.byte(i))} }
+fn reply_name(s:str)->bool {valid_name(s)&&s.len()>2&&s.byte(0)=='r'&&s.byte(1)=='-'}
+fn event_name(s:str)->bool {valid_name(s)&&s.len()>2&&s.byte(0)=='s'&&s.byte(1)=='-'}
+/// Header: BR, wire version 1, operation, app version, correlation, fault code
+/// (big-endian u32); method/inbox lengths and value tag; names followed by value.
+fn wire(e:Envelope)->Vec<u8> fails {Error} {
+ if e.version==0 || e.id==0 || !valid_name(e.name) || (e.inbox.len()!=0 && !reply_name(e.inbox)) || e.op<1||e.op>4 {fail Error.Malformed}
+ let tag:u8=match e.data {.Empty=>0,.Text(_)=>1,.Bytes(_)=>2,.Number(_)=>3,.Flag(_)=>4}
+ let count=match e.data {.Empty=>0u64,.Text(s)=>s.len(),.Bytes(b)=>b.len(),.Number(_)=>4u64,.Flag(_)=>1u64}
+ if e.name.len()+e.inbox.len()+19+count>65536 {fail Error.TooLarge}
+ let out:Vec<u8>=[66,82,1,e.op];write32(mut out,e.version);write32(mut out,e.id);write32(mut out,e.code)
+ out.push(e.name.len().to_u8());out.push(e.inbox.len().to_u8());out.push(tag)
+ add_text(mut out,e.name);add_text(mut out,e.inbox)
+ match e.data {.Empty=>{},.Text(s)=>add_text(mut out,s),.Bytes(b)=>{for item in b {out.push(item)}},.Number(n)=>write32(mut out,n),.Flag(f)=>out.push(if f {1} else {0})};out
+}
+fn unwire(buf:[u8])->Envelope fails {Error} {
+ if buf.len()<19 || buf.len()>65536 || buf[0]!=66 || buf[1]!=82 {fail Error.Malformed}
+ if buf[2]!=1 {fail Error.IncompatibleVersion}
+ let op=buf[3];let app=read32(buf,4);let id=read32(buf,8);let code=read32(buf,12)
+ let split=19u64+buf[16].to_u64();let after=split+buf[17].to_u64()
+ if app==0||id==0||op<1||op>4||buf[16]==0||buf[16]>40||buf[17]>40||after>buf.len(){fail Error.Malformed}
+ let name=std.text.from_utf8_slice(buf[19..split]) ?? fail Error.Malformed
+ let inbox=std.text.from_utf8_slice(buf[split..after]) ?? fail Error.Malformed
+ if !valid_name(name) || (op==1 && !reply_name(inbox)) || (op!=1 && !inbox.is_empty()) || (op==3 && (code==0 || buf[18]!=1 || buf.len()-after>512)) || (op!=3 && code!=0) {fail Error.Malformed}
+ let v:Value=match buf[18] {
+  0=>{if after!=buf.len(){fail Error.Malformed};.Empty},
+  1=>.Text(std.text.from_utf8_slice(buf[after..buf.len()]) ?? fail Error.Malformed),
+  2=>{let b:Vec<u8>=[];for i in after..buf.len(){b.push(buf[i])};.Bytes(move b)},
+  3=>{if buf.len()-after!=4{fail Error.Malformed};.Number(read32(buf,after))},
+  4=>{if buf.len()-after!=1 || buf[after]>1 {fail Error.Malformed};.Flag(buf[after]==1)}, _=>fail Error.Malformed
+ }
+ Envelope{op,version:app,id,name:move name,inbox:move inbox,code,data:move v}
+}
+fn until(timeout_ms:u32)->u64 needs {LocalHost} fails {Error} {
+ if timeout_ms==0||timeout_ms>60000 {fail Error.InvalidTimeout};LocalHost.now_ms()+timeout_ms.to_u64()
+}
+fn left(end:u64)->u32 needs {LocalHost} fails {Error} {let now=LocalHost.now_ms();if now>=end {fail Error.Timeout};(end-now).to_u32()}
+fn put_frame(endpoint:str,outer:[u8],end:u64,pid:u32)->u32 needs {LocalHost} fails {Error} {
+ if !valid_name(endpoint){fail Error.InvalidName}
+ let observed:Vec<u32>=[0];let _=host_result(LocalHost.send_checked(endpoint,endpoint.len().to_u32(),outer,outer.len().to_u32(),left(end)?,pid,mut observed))?;if observed[0]==0{fail Error.Denied};observed[0]
+}
+fn put(endpoint:str,e:Envelope,end:u64,pid:u32)->u32 needs {LocalHost} fails {Error} {
+ put_frame(endpoint,encode(.Binary{bytes:wire(e)?})?,end,pid)?
+}
+fn get(endpoint:str,end:u64,pid:u32)->Envelope needs {LocalHost} fails {Error} {
+ if !valid_name(endpoint){fail Error.InvalidName};let buf=Vec.filled<u8>(65544,0)
+ let observed:Vec<u32>=[0];let n=host_result(LocalHost.receive_checked(endpoint,endpoint.len().to_u32(),mut buf,65544,left(end)?,pid,mut observed))?;if observed[0]==0{fail Error.Denied}
+ if n>buf.len(){fail Error.Malformed}
+ let m=decode(buf.view_range(0,n))?;let e=match move m {.Binary{bytes}=>unwire(bytes)?,_=>fail Error.Malformed};e.sender=observed[0];e
+}
+/// Call one explicitly declared method and verify the reply name, correlation, version and type.
+pub fn rpc_call(endpoint:str,inbox:str,id:u32,method:Method,value:Value,policy:Policy,timeout_ms:u32)->Reply needs {LocalHost} fails {Error} {
+ if !valid_name(method.name)||!reply_name(inbox)||endpoint==inbox{fail Error.InvalidName}
+ if id==0||policy.app_version==0||value.kind()!=method.input{fail Error.SchemaMismatch};let end=until(timeout_ms)?
+ let responder=put(endpoint,Envelope{op:1,version:policy.app_version,id,name:method.name.clone(),inbox:inbox.clone(),code:0,data:value.clone()},end,policy.peer_pid)?
+ let e=get(inbox,end,responder)?
+ if e.version!=policy.app_version{fail Error.IncompatibleVersion}
+ if e.name!=method.name||e.id!=id{fail Error.Malformed}
+ if e.op==3 {match move e.data {.Text(s)=>return .Fault{code:e.code,detail:move s},_=>fail Error.Malformed}}
+ if e.op!=2||e.data.kind()!=method.output{fail Error.SchemaMismatch};.Success(move e.data)
+}
+fn fault_back(e:Envelope,code:u32,s:str,deadline:u64,pid:u32) needs {LocalHost} fails {Error} {
+ let _=put(e.inbox,Envelope{op:3,version:e.version,id:e.id,name:e.name.clone(),inbox:"",code,data:.Text(s.clone())},deadline,pid)?
+}
+/// Only a recognized method with the declared parameter type is ever returned to application logic.
+pub fn receive_call(endpoint:str,methods:[Method],policy:Policy,timeout_ms:u32)->Call needs {LocalHost} fails {Error} {
+ if methods.len()>64 || policy.app_version==0{fail Error.SchemaMismatch}
+ for i in 0..methods.len(){if !valid_name(methods[i].name){fail Error.InvalidName};for j in 0..i {if methods[i].name==methods[j].name {fail Error.SchemaMismatch}}}
+ let end=until(timeout_ms)?;let e=get(endpoint,end,policy.peer_pid)?;if e.op!=1{fail Error.Malformed}
+ if e.version!=policy.app_version{fault_back(e,1,"unsupported application protocol",end,e.sender)?;fail Error.IncompatibleVersion}
+ for m in methods {if e.name==m.name {
+  if e.data.kind()!=m.input {fault_back(e,3,"wrong argument type",end,e.sender)?;fail Error.SchemaMismatch}
+  return Call {method:m.clone(),value:move e.data,id:e.id,inbox:move e.inbox,version:e.version,peer:e.sender}
+ }}
+ fault_back(e,2,"method not allowed",end,e.sender)?;fail Error.Denied
+}
+pub fn respond(c:Call,result:Reply,timeout_ms:u32) needs {LocalHost} fails {Error} {
+ let end=until(timeout_ms)?
+ let e=match result {
+  .Success(v)=>{if v.kind()!=c.method.output {fail Error.SchemaMismatch};Envelope{op:2,version:c.version,id:c.id,name:c.method.name.clone(),inbox:"",code:0,data:v.clone()}},
+  .Fault{code,detail}=>{if code==0||detail.len()>512{fail Error.Malformed};Envelope{op:3,version:c.version,id:c.id,name:c.method.name.clone(),inbox:"",code,data:.Text(detail.clone())}}
+ };let _=put(c.inbox,e,end,c.peer)?
+}
+
+/// Generic call adapter: Blood statically checks the request, response and
+/// app-supplied codec functions. No arbitrary object construction or reflection.
+pub enum Outcome<T> { Data(T), Reject {code:u32,detail:str} }
+pub fn call_typed<A,B>(endpoint:str,inbox:str,id:u32,spec:Method,arg:A,
+ pack:|A|->Value,unpack:|Value|->Option<B>,policy:Policy,timeout_ms:u32)->Outcome<B> needs {LocalHost} fails {Error} {
+ let r=rpc_call(endpoint,inbox,id,spec,pack(arg),policy,timeout_ms)?
+ match move r {
+  .Fault{code,detail}=>.Reject{code,detail:move detail},
+  .Success(v)=>match unpack(v){.Some(value)=>.Data(move value),.None=>fail Error.SchemaMismatch}
+ }
+}
+pub fn serve_typed_once<A,B>(endpoint:str,spec:Method,unpack:|Value|->Option<A>,
+ handle:|A|->Outcome<B>,pack:|B|->Value,policy:Policy,timeout_ms:u32) needs {LocalHost} fails {Error} {
+ let end=until(timeout_ms)?;let c=receive_call(endpoint,[spec.clone()],policy,left(end)?)?
+ match unpack(c.value) {
+  .None=>respond(c,.Fault{code:3,detail:"invalid request schema"},left(end)?)?,
+  .Some(a)=>match handle(a){
+   .Reject{code,detail}=>respond(c,.Fault{code,detail:move detail},left(end)?)?,
+   .Data(b)=>respond(c,.Success(pack(b)),left(end)?)?
+  }
+ }
+}

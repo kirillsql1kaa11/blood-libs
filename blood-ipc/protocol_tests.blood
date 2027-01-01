@@ -1,0 +1,53 @@
+namespace ipc
+
+test "RPC values have distinct types and bounded canonical round trips" {
+ let values:Vec<Value>=[.Empty,.Text("Hello 💻"),.Bytes([0,2,0,255]),.Number(0xf0123456),.Flag(false),.Flag(true)]
+ for v in values {
+  let e=Envelope{op:1,version:3,id:27,name:"calculate",inbox:"r-demo",code:0,data:v.clone()}
+  assert unwire(wire(e)?)?==e
+ }
+ assert !(try {let _=wire(Envelope{op:4,version:1,id:1,name:"updates",inbox:"",code:0,data:.Bytes(Vec.filled<u8>(65536,0))})?;true} catch {_=>false})
+}
+test "wire version app version and tag constraints are independent" {
+ let e=Envelope{op:2,version:7,id:13,name:"status",inbox:"",code:0,data:.Flag(true)}
+ let b=wire(e)?;b[2]=9
+ let result=try unwire(b);assert result is .Err
+ b[2]=1;b[b.len()-1]=2
+ assert !(try {let _=unwire(b)?;true} catch {_=>false})
+ b[b.len()-1]=1;b[3]=3
+ assert !(try {let _=unwire(b)?;true} catch {_=>false})
+}
+test "broker admits only declared topics, uses bounded idempotent subscriptions" {
+ let b=Broker.new([Topic{name:"jobs",kind:.Number}])?
+ assert change(mut b,"jobs","s-190-one",true,190)?
+ assert !change(mut b,"jobs","s-190-one",true,190)?
+ assert b.count()==1
+ assert !(try {let _=change(mut b,"jobs","s-190-one",false,191)?;true} catch {_=>false})
+ assert !(try {let _=change(mut b,"undeclared","s-190-two",true,190)?;true} catch {_=>false})
+ assert !(try {let _=change(mut b,"jobs","path/forbidden",true,190)?;true} catch {_=>false})
+ assert change(mut b,"jobs","s-190-one",false,190)?
+ assert !change(mut b,"jobs","s-190-one",false,190)?
+ assert b.count()==0
+}
+
+test "publishing roster is bounded, owner-scoped and can discard a departed process" {
+ let b=Broker.new([Topic{name:"jobs",kind:.Number}])?
+ for p in 1u32..65u32 {assert change(mut b,"jobs","s-${p}-progress",true,p)?}
+ assert b.count()==64
+ assert !(try {let _=change(mut b,"jobs","s-77-progress",true,77)?;true} catch {_=>false})
+ assert b.forget_process(5)==1
+ assert b.forget_process(5)==0
+ assert change(mut b,"jobs","s-77-progress",true,77)?
+}
+test "wire validates reserved fields, UTF-8, return namespace and payload size" {
+ let msg=Envelope{op:1,version:4,id:22,name:"run",inbox:"r-fixture",code:0,data:.Text("abc")}
+ let data=wire(msg)?
+ let invalid=data.clone();invalid[22]=115
+ assert !(try {let _=unwire(invalid)?;true} catch {_=>false})
+ let utf=data.clone();utf[utf.len()-1]=255
+ assert !(try {let _=unwire(utf)?;true} catch {_=>false})
+ let flags=data.clone();flags[15]=1
+ assert !(try {let _=unwire(flags)?;true} catch {_=>false})
+ let op=data.clone();op[3]=6
+ assert !(try {let _=unwire(op)?;true} catch {_=>false})
+}

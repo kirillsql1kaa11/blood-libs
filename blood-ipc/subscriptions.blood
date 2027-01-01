@@ -1,0 +1,85 @@
+namespace ipc
+
+/// A broker is owned by one application. Subscriptions are bounded and ephemeral;
+/// event payloads are never stored. Each client owns one listening inbox per concurrent stream.
+@derive(Eq,Show)
+pub struct Topic { pub name:str,pub kind:ValueType }
+@derive(Eq,Show)
+struct Listener { topic:str,inbox:str,owner:u32 }
+pub struct Broker { priv topics:Vec<Topic>,priv clients:Vec<Listener> }
+pub struct Delivery { pub delivered:u32=0,pub unavailable:u32=0,pub out_of_time:u32=0 }
+@derive(Eq,Show)
+pub struct Event {pub sequence:u32,pub topic:str,pub value:Value}
+
+pub fn Broker.new(topics:[Topic])->Broker fails {Error} {
+ if topics.len()==0||topics.len()>64{fail Error.LimitReached}
+ let ts:Vec<Topic>=[]
+ for topic in topics {
+  if !valid_name(topic.name){fail Error.InvalidName}
+  for t in ts {if t.name==topic.name{fail Error.SchemaMismatch}}
+  ts.push(topic.clone())
+ }
+ Broker{topics:move ts,clients:[]}
+}
+pub fn Broker.count(b:Broker)->u64{b.clients.len()}
+/// The owning app calls this after its known peer exits; PID numbers can later be reused.
+pub fn Broker.forget_process(mut b:Broker,pid:u32)->u32 {
+ let removed=0u32;let i=b.clients.len()
+ while i>0 {i-=1;if b.clients[i].owner==pid {let _=b.clients.remove(i) ?? return removed;removed+=1}}
+ removed
+}
+fn bus_method(add:bool)->Method {Method{name:if add {"subscribe"}else{"unsubscribe"},input:.Text,output:.Flag}}
+fn change(mut b:Broker,topic:str,inbox:str,add:bool,owner:u32)->bool fails {Error} {
+ if !valid_name(topic)||!event_name(inbox){fail Error.InvalidName};if !owned_inbox(inbox,owner){fail Error.Denied}
+ let found=false;for t in b.topics{if t.name==topic{found=true}};if !found{fail Error.Denied}
+ for i in 0..b.clients.len(){if b.clients[i].topic==topic&&b.clients[i].inbox==inbox{
+  if b.clients[i].owner!=owner{fail Error.Denied};if !add {let _=b.clients.remove(i) ?? fail Error.Malformed};return !add
+ }}
+ if !add{return false};if b.clients.len()>=64{fail Error.LimitReached}
+ b.clients.push(Listener{topic:topic.clone(),inbox:inbox.clone(),owner});true
+}
+/// Complete a real request/response round trip: success contains true if membership changed.
+pub fn subscription(endpoint:str,reply_inbox:str,id:u32,topic:str,event_inbox:str,add:bool,policy:Policy,timeout_ms:u32)->Reply needs {LocalHost} fails {Error} {
+ if !valid_name(topic)||!event_name(event_inbox){fail Error.InvalidName}
+ rpc_call(endpoint,reply_inbox,id,bus_method(add),.Text("${topic} ${event_inbox}"),policy,timeout_ms)?
+}
+/// Pump one subscribe/unsubscribe request. No worker thread or durable server is created.
+pub fn Broker.accept(mut b:Broker,endpoint:str,policy:Policy,timeout_ms:u32) needs {LocalHost} fails {Error} {
+ let end=until(timeout_ms)?
+ let c=receive_call(endpoint,[bus_method(true),bus_method(false)],policy,left(end)?)?
+ let text=match c.value {.Text(s)=>s.clone(),_=>fail Error.SchemaMismatch}
+ if text.len()>81{respond(c,.Fault{code:3,detail:"invalid subscription"},left(end)?)?;return}
+ let fields=text.split(" ")
+ if fields.len()!=2{respond(c,.Fault{code:3,detail:"invalid subscription"},left(end)?)?;return}
+ let modified=try change(mut b,fields[0],fields[1],c.method.name=="subscribe",c.peer)
+ match move modified {
+  .Ok(changed)=>respond(c,.Success(.Flag(changed)),left(end)?)?,
+  .Err(_)=>respond(c,.Fault{code:4,detail:"topic, inbox or membership limit not accepted"},left(end)?)?
+ }
+}
+/// Fan-out is best effort, ordered by subscription. Failure for one subscriber
+/// does not abort others. A global deadline and per-peer slice bound the dispatch.
+pub fn Broker.publish(b:Broker,topic:str,value:Value,seq:u32,policy:Policy,timeout_ms:u32)->Delivery needs {LocalHost} fails {Error} {
+ if seq==0||policy.app_version==0{fail Error.SchemaMismatch}
+ let recognized=false
+ for t in b.topics{if t.name==topic {if t.kind!=value.kind(){fail Error.SchemaMismatch};recognized=true}}
+ if !recognized {fail Error.Denied}
+ let end=until(timeout_ms)?;let frame=encode(.Binary{bytes:wire(Envelope{op:4,version:policy.app_version,id:seq,name:topic.clone(),inbox:"",code:0,data:value.clone()})?})?
+ let report=Delivery{};let remaining=0u32
+ for c in b.clients{if c.topic==topic {remaining+=1}}
+ for c in b.clients{
+  if c.topic!=topic {continue};if policy.peer_pid!=0 && policy.peer_pid!=c.owner {report.unavailable+=1;remaining-=1;continue};let now=LocalHost.now_ms()
+  if now>=end {report.out_of_time+=remaining;break}
+  let slice=std.num.max(1u64,(end-now)/remaining.to_u64());remaining-=1
+  let result=try put_frame(c.inbox,frame,std.num.min(end,now+slice),c.owner)
+  match move result {.Ok(_)=>report.delivered+=1,.Err(_)=>report.unavailable+=1}
+ }
+ report
+}
+pub fn receive_event(inbox:str,topic:Topic,policy:Policy,timeout_ms:u32)->Event needs {LocalHost} fails {Error} {
+ if !event_name(inbox)||!valid_name(topic.name){fail Error.InvalidName}
+ let e=get(inbox,until(timeout_ms)?,policy.peer_pid)?
+ if e.version!=policy.app_version{fail Error.IncompatibleVersion}
+ if e.op!=4||e.name!=topic.name||e.data.kind()!=topic.kind{fail Error.SchemaMismatch}
+ Event{sequence:e.id,topic:move e.name,value:move e.data}
+}

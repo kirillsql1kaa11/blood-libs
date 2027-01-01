@@ -1,0 +1,52 @@
+namespace ipcprobe
+
+fn method()->ipc.Method {ipc.Method{name:"double",input:.Number,output:.Number}}
+fn topic()->ipc.Topic {ipc.Topic{name:"jobs",kind:.Number}}
+struct Qty {n:u32}
+fn unpack(v:ipc.Value)->Option<Qty> {match v {.Number(n)=>.Some(Qty{n}),_=>.None}}
+fn pack(q:Qty)->ipc.Value {.Number(q.n)}
+fn twice(q:Qty)->ipc.Outcome<Qty> {if q.n==0 {.Reject{code:77,detail:"zero is reserved"}}else{.Data(Qty{n:q.n*2})}}
+fn pid(s:str)->u32 {let n=0u32;for i in 0..s.len(){let c=s.byte(i);if c<'0'||c>'9'{return 0};n=n*10+(c-48).to_u32()};n}
+pub fn main()->u8 {
+ provide {ipc.LocalHost,std.sys.SystemEnv}{
+  let args=std.os.args();if args.len()<2{return 64};let mode=args[0];let name=args[1];let policy=ipc.Policy{app_version:9,peer_pid:if args.len()>=3{pid(args[2])}else{0}}
+  if mode=="waitready" {let msg=ipc.receive_once("ready-${name}",3500) ?? return 15;return if msg==(ipc.Message.Text{value:"joined"}){0}else{16}}
+  if mode=="typedserve"{let r=try ipc.serve_typed_once<Qty,Qty>(name,method(),unpack,twice,pack,policy,3500);return if r is .Ok {0}else{17}}
+  if mode=="typedcall"{let r=ipc.call_typed<Qty,Qty>(name,"r-${name}",64,method(),Qty{n:20},pack,unpack,policy,3500) ?? return 18;return match r {.Data(q)=>if q.n==40{0}else{19},_=>20}}
+  if mode=="serve" || mode=="reject-method" || mode=="reject-version" || mode=="reject-pid" {
+   let got=try ipc.receive_call(name,[method()],policy,3000)
+   match move got {
+    .Err(e)=> if (mode=="reject-method"&&e is .Denied)||(mode=="reject-version"&&e is .IncompatibleVersion)||(mode=="reject-pid"&&e is .Denied) {0}else{21},
+    .Ok(c)=>{
+      if mode!="serve"{return 22}
+      let n=match c.value {.Number(v)=>v,_=>return 23}
+      let result:ipc.Reply=if n==0 {.Fault{code:77,detail:"zero is reserved"}} else {.Success(.Number(n*2))}
+      match try ipc.respond(c,result,3000){.Ok(_)=>0,.Err(_)=>24}
+    }
+   }
+  } else if mode=="broker" {
+    let b=ipc.Broker.new([topic()]) ?? return 10
+    for _i in 0..2 {let result=try b.accept(name,policy,3500);if result is .Err {return 11}}
+    if b.count()!=2{return 12}
+    let report=b.publish("jobs",.Number(43),11,policy,3500) ?? return 13
+    if report.delivered!=2||report.unavailable!=0||report.out_of_time!=0{return 14};0
+  } else if mode=="sub1"||mode=="sub2" {
+    let suffix=if mode=="sub1"{"1"}else{"2"};let inbox=ipc.event_inbox("jobs") ?? return 35
+    let reply="r-${name}${suffix}"
+    let res=ipc.subscription(name,reply,1,"jobs",inbox,true,policy,3500) ?? return 31
+    if res!=ipc.Reply.Success(.Flag(true)){return 32}
+    if mode=="sub1" {let result=try ipc.send("ready-${name}",.Text{value:"joined"},3000);if result is .Err{return 36}}
+    let ev=ipc.receive_event(inbox,topic(),policy,3500) ?? return 33
+    if ev.sequence!=11||ev.value!=ipc.Value.Number(43){return 34};0
+  } else {
+    let spec=if mode=="forbidden"{ipc.Method{name:"other",input:.Number,output:.Number}}else{method()}
+    let used=if mode=="old"{ipc.Policy{app_version:6}}else{policy}
+    let n=if mode=="zero"{0u32}else{21u32}
+    let called=try ipc.rpc_call(name,"r-${name}",42,spec,.Number(n),used,if mode=="timeout"{100u32}else{3000u32})
+    match move called {
+     .Ok(reply)=>match move reply {.Success(v)=>if mode=="call"&&v==ipc.Value.Number(42){0}else{41},.Fault{code,detail}=>if (mode=="forbidden"&&code==2)||(mode=="old"&&code==1)||(mode=="zero"&&code==77&&detail=="zero is reserved"){0}else{42}},
+     .Err(e)=>if (mode=="timeout"&&e is .Timeout)||(mode=="wrongpeer"&&e is .Denied)||(mode=="rejectedpeer"&&(e is .Transport||e is .Timeout)){0}else{43}
+    }
+  }
+ }
+}

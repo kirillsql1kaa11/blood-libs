@@ -1,7 +1,7 @@
 Package {
- name:"ipc", version:"0.1.0",
+ name:"ipc", version:"0.2.0",
  ffi:Ffi {
-  symbols:["bipc_send", "bipc_receive"]
+  symbols:["bipc_send", "bipc_receive","bipc_send_checked","bipc_receive_checked","bipc_clock_ms","bipc_process_id"]
   linux:Link { c_sources:["host/local.c"] }
   macos:Link { c_sources:["host/local.c"] }
   windows:Link { c_sources:["host/local.c"], libs:["advapi32","kernel32"] }

@@ -3,12 +3,16 @@ namespace ipc
 /// One private endpoint; a fixed deadline covers discovery, connect, transfer and receipt.
 /// No automatic execution/deserialization: callers decide how to use received data.
 @derive(Copy,Eq,Show)
-pub enum Error { InvalidName, InvalidTimeout, TooLarge, Malformed, Timeout, Busy, Denied, Transport }
+pub enum Error { InvalidName, InvalidTimeout, TooLarge, Malformed, Timeout, Busy, Denied, Transport, IncompatibleVersion, SchemaMismatch, LimitReached }
 @derive(Eq,Show)
 pub enum Message { Text { value:str }, Binary { bytes:Vec<u8> } }
 const MAX_PAYLOAD:u64=65536
 
 pub extern service LocalHost {
+ fn process_id()->u32="bipc_process_id"
+ fn now_ms()->u64="bipc_clock_ms"
+ fn send_checked(@ptr name:[u8],name_len:u32,@ptr frame:[u8],frame_len:u32,timeout_ms:u32,pid:u32,@ptr mut observed:[u32])->i32="bipc_send_checked"
+ fn receive_checked(@ptr name:[u8],name_len:u32,@ptr mut frame:[u8],capacity:u32,timeout_ms:u32,pid:u32,@ptr mut observed:[u32])->i32="bipc_receive_checked"
  fn send_frame(@ptr name:[u8],name_len:u32,@ptr frame:[u8],frame_len:u32,timeout_ms:u32)->i32="bipc_send"
  fn receive_frame(@ptr name:[u8],name_len:u32,@ptr mut frame:[u8],capacity:u32,timeout_ms:u32)->i32="bipc_receive"
 }

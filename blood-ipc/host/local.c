@@ -78,9 +78,10 @@ static int exact(channel ch,uint8_t *buf,uint32_t n,int writing,uint64_t end) {
     } return 0;
 }
 static int transfer(channel ch,uint8_t *buf,uint32_t n,int server,uint64_t end);
-static int serve(const uint8_t *key,uint32_t len,uint8_t *buf,uint32_t n,int server,uint32_t timeout) {
+static int serve(const uint8_t *key,uint32_t len,uint8_t *buf,uint32_t n,int server,uint32_t timeout,uint32_t only_pid,uint32_t *observed) {
     uint64_t end=ticks()+timeout; wchar_t name[41]={0};for(uint32_t i=0;i<len;i++)name[i]=(wchar_t)key[i];int rc=IO;HANDLE pipe=INVALID_HANDLE_VALUE;
     TOKEN_USER *mine=user_of(GetCurrentProcess());LPWSTR sid=NULL;PSECURITY_DESCRIPTOR sd=NULL;
+    if(observed)*observed=0;
     if(!mine || !ConvertSidToStringSidW(mine->User.Sid,&sid))goto done;
     wchar_t path[256];if(swprintf(path,256,L"\\\\.\\pipe\\blood-ipc-%ls-%ls",sid,name)<0)goto done;
     if(server) {
@@ -93,7 +94,7 @@ static int serve(const uint8_t *key,uint32_t len,uint8_t *buf,uint32_t n,int ser
         OVERLAPPED ov={0};ov.hEvent=CreateEventW(NULL,TRUE,FALSE,NULL);if(!ov.hEvent)goto done;
         DWORD unused=0;rc=0;if(!ConnectNamedPipe(pipe,&ov)){DWORD e=GetLastError();rc=e==ERROR_PIPE_CONNECTED?0:e==ERROR_IO_PENDING?finish_io(pipe,&ov,end,&unused):IO;}
         CloseHandle(ov.hEvent);if(rc<0)goto done;ULONG pid=0;
-        if(!GetNamedPipeClientProcessId(pipe,&pid)||!same_process_user(pid,mine)){rc=DENIED;goto done;}
+        if(!GetNamedPipeClientProcessId(pipe,&pid)||(only_pid && pid!=only_pid)||!same_process_user(pid,mine)||!pid){rc=DENIED;goto done;}if(observed)*observed=pid;
     } else {
         while(remaining(end)>0) {
             pipe=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,0,NULL,OPEN_EXISTING,FILE_FLAG_OVERLAPPED|SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION,NULL);
@@ -102,7 +103,7 @@ static int serve(const uint8_t *key,uint32_t len,uint8_t *buf,uint32_t n,int ser
             DWORD wait=(DWORD)remaining(end);Sleep(wait>10?10:wait);
         }
         if(pipe==INVALID_HANDLE_VALUE){rc=TIMEOUT;goto done;} ULONG pid=0;
-        if(!GetNamedPipeServerProcessId(pipe,&pid)||!same_process_user(pid,mine)){rc=DENIED;goto done;}
+        if(!GetNamedPipeServerProcessId(pipe,&pid)||(only_pid && pid!=only_pid)||!same_process_user(pid,mine)||!pid){rc=DENIED;goto done;}if(observed)*observed=pid;
     }
     rc=transfer(pipe,buf,n,server,end);
 done:
@@ -140,13 +141,21 @@ static int new_sock(void) {
     int s=socket(AF_UNIX,SOCK_STREAM,0);if(s>=0 && configure(s)<0){close(s);return -1;}return s;
 #endif
 }
-static int same_user(int fd) {
+static int trusted_peer(int fd,uint32_t only_pid,uint32_t *observed) {
 #if defined(__linux__)
-    struct ucred peer;socklen_t n=sizeof(peer);return getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&peer,&n)==0 && n==sizeof(peer) && peer.uid==geteuid();
+    struct ucred peer;socklen_t n=sizeof(peer);if(getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&peer,&n)!=0 || n!=sizeof(peer) || peer.uid!=geteuid() || peer.pid<=0)return 0;
+    if(observed)*observed=(uint32_t)peer.pid;return !only_pid || (uint32_t)peer.pid==only_pid;
 #elif defined(__APPLE__)
-    uid_t uid;gid_t gid;return getpeereid(fd,&uid,&gid)==0 && uid==geteuid();
+    uid_t uid;gid_t gid;if(getpeereid(fd,&uid,&gid)!=0 || uid!=geteuid())return 0;
+    if(!only_pid && !observed)return 1;
+#ifdef LOCAL_PEERPID
+    pid_t pid=0;socklen_t size=sizeof(pid);if(getsockopt(fd,SOL_LOCAL,LOCAL_PEERPID,&pid,&size)!=0 || size!=sizeof(pid) || pid<=0)return 0;
+    if(observed)*observed=(uint32_t)pid;return !only_pid || (uint32_t)pid==only_pid;
 #else
-    (void)fd;return 0;
+    return 0;
+#endif
+#else
+    (void)fd;(void)only_pid;(void)observed;return 0;
 #endif
 }
 static int exact(int fd,uint8_t *buf,uint32_t n,int writing,uint64_t end) {
@@ -162,7 +171,7 @@ static int exact(int fd,uint8_t *buf,uint32_t n,int writing,uint64_t end) {
     }return 0;
 }
 static int transfer(channel ch,uint8_t *buf,uint32_t n,int server,uint64_t end);
-static int serve(const uint8_t *key,uint32_t len,uint8_t *buf,uint32_t n,int server,uint32_t timeout) {
+static int serve(const uint8_t *key,uint32_t len,uint8_t *buf,uint32_t n,int server,uint32_t timeout,uint32_t only_pid,uint32_t *observed) {
     uint64_t end=ticks()+timeout;char dir[64];struct sockaddr_un a;memset(&a,0,sizeof(a));a.sun_family=AF_UNIX;
     snprintf(dir,sizeof(dir),"/tmp/blood-ipc-%lu",(unsigned long)geteuid());
     int plen=snprintf(a.sun_path,sizeof(a.sun_path),"%s/%.*s",dir,(int)len,(const char*)key);if(plen<0||(size_t)plen>=sizeof(a.sun_path))return BAD;
@@ -184,7 +193,7 @@ static int serve(const uint8_t *key,uint32_t len,uint8_t *buf,uint32_t n,int ser
             int delay=remaining(end);poll(NULL,0,delay>10?10:delay);
         }
     }
-    if(!same_user(fd)){rc=DENIED;goto done;}
+    if(!trusted_peer(fd,only_pid,observed)){rc=DENIED;goto done;}
     rc=transfer(fd,buf,n,server,end);
 done:
     if(fd>=0)close(fd);
@@ -213,9 +222,28 @@ static int transfer(channel ch,uint8_t *buf,uint32_t n,int server,uint64_t end) 
 }
 int32_t bipc_send(const uint8_t *name,uint32_t n,const uint8_t *frame,uint32_t size,uint32_t ms) {
     if(!good_name(name,n)||!ms||ms>60000||!frame||!frame_ok(frame,size))return BAD;
-    return serve(name,n,(uint8_t*)frame,size,0,ms);
+    return serve(name,n,(uint8_t*)frame,size,0,ms,0,NULL);
 }
 int32_t bipc_receive(const uint8_t *name,uint32_t n,uint8_t *frame,uint32_t cap,uint32_t ms) {
     if(!good_name(name,n)||!ms||ms>60000||!frame||cap>CAP||cap<8)return BAD;
-    return serve(name,n,frame,cap,1,ms);
+    return serve(name,n,frame,cap,1,ms,0,NULL);
+}
+
+/* OS identity, never an identity stated by the message. An optional PID narrows
+ * same-user policy for the lifetime of a known process; a PID is not a permanent identity. */
+int32_t bipc_send_checked(const uint8_t *name,uint32_t n,const uint8_t *frame,uint32_t size,uint32_t ms,uint32_t pid,uint32_t *observed) {
+    if(!good_name(name,n)||!ms||ms>60000||!frame||!frame_ok(frame,size))return BAD;
+    return serve(name,n,(uint8_t*)frame,size,0,ms,pid,observed);
+}
+int32_t bipc_receive_checked(const uint8_t *name,uint32_t n,uint8_t *frame,uint32_t cap,uint32_t ms,uint32_t pid,uint32_t *observed) {
+    if(!good_name(name,n)||!ms||ms>60000||!frame||cap>CAP||cap<8)return BAD;
+    return serve(name,n,frame,cap,1,ms,pid,observed);
+}
+uint64_t bipc_clock_ms(void){return ticks();}
+uint32_t bipc_process_id(void){
+#ifdef _WIN32
+    return (uint32_t)GetCurrentProcessId();
+#else
+    return (uint32_t)getpid();
+#endif
 }
