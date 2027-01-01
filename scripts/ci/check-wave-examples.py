@@ -39,7 +39,7 @@ def main():
         subprocess.run(['blood','pkg','lock','--offline'],cwd=project,check=True)
         subprocess.run(['blood','pkg','fetch','--frozen'],cwd=project,check=True)
         subprocess.run(['blood','check','--frozen'],cwd=project,check=True)
-    print('All 20 bilingual release examples compile against the local native packages.')
+    print(f'All {2*len(PACKAGES)} bilingual release examples compile against the local native packages.')
 
 if __name__=='__main__':
     main()
