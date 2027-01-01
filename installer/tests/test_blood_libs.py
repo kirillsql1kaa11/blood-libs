@@ -266,7 +266,7 @@ class RealBloodTests(unittest.TestCase):
             self.assertIn("passed=1", self.native("test", "--frozen", "--engine", "native"))
 
     def test_current_notification_and_ui_examples_compile(self):
-        if CLI.package_release("notify") == CLI.COMMON_RELEASE or CLI.package_release("bui").version not in ("0.3.0", "0.4.0", "0.5.0"):
+        if CLI.package_release("notify") == CLI.COMMON_RELEASE or CLI.package_release("bui").version not in ("0.3.0", "0.4.0", "0.5.0", "0.6.0"):
             self.skipTest("new independent tags not yet published")
         self.install("notify", "bui", *self.offline)
         n = json.loads(self.native("pkg", "info", "notify", "--json"))
@@ -302,7 +302,7 @@ class RealBloodTests(unittest.TestCase):
 
     def test_current_05_release_examples_compile(self):
         expected = {"docx":"0.4.0","xlsx":"0.3.0","bui":"0.5.0","updater":"0.2.0"}
-        if any(CLI.package_release(k).version != v for k,v in expected.items()):
+        if any(tuple(map(int,CLI.package_release(k).version.split("."))) < tuple(map(int,v.split("."))) for k,v in expected.items()):
             self.skipTest("new independent tags not yet published")
         self.install(*expected, *self.offline)
         for lang,filepath in [("ru","docs/index.html"),("en","docs/en/index.html")]:
@@ -310,6 +310,20 @@ class RealBloodTests(unittest.TestCase):
             samples=re.findall(r'<code data-release-example="([^"]+)">(.*?)</code>',source,re.S)
             self.assertEqual({name for name,_ in samples},set(expected))
             (self.project / f"{lang}.blood").write_text(f"namespace consumer.{lang}\n"+"\n\n".join(html.unescape(code) for _,code in samples),encoding="utf-8")
+        self.native("check", "--frozen")
+
+    def test_current_wave_release_examples_compile(self):
+        expected = {"docx":"0.5.0","xlsx":"0.4.0","bui":"0.6.0","notify":"0.3.0","tray":"0.2.0","gamepad":"0.2.0","sysinfo":"0.2.0","capture":"0.2.0","ipc":"0.2.0","display":"0.2.0"}
+        if any(tuple(map(int,CLI.package_release(k).version.split("."))) < tuple(map(int,v.split("."))) for k,v in expected.items()):
+            self.skipTest("new independent tags not yet published")
+        self.install(*expected, *self.offline)
+        for lang,filepath in [("ru","docs/index.html"),("en","docs/en/index.html")]:
+            source="\n".join(path.read_text(encoding="utf-8") for path in sorted((SCRIPT.parents[1] / filepath).parent.glob("packages/*/index.html")))
+            samples=re.findall(r'<code data-wave-example="([^"]+)">(.*?)</code>',source,re.S)
+            self.assertEqual(len(samples),len(expected))
+            self.assertEqual({name for name,_ in samples},set(expected))
+            for key,code in samples:
+                (self.project / f"{lang}_{key}.blood").write_text(f"namespace consumer.{lang}_{key}\n"+html.unescape(code),encoding="utf-8")
         self.native("check", "--frozen")
 
     def test_batch_conflict_rolls_back(self):
