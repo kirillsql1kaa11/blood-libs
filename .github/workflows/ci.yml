@@ -132,6 +132,9 @@ jobs:
       - name: Verify the independent native packages
         run: python3 scripts/ci/test-libraries.py
 
+      - name: Verify live local diagnostics JSON
+        run: python3 blood-sysinfo/qa/check_report.py
+
       - name: Compile updated package documentation examples
         run: python3 scripts/ci/check-release-examples.py
 
