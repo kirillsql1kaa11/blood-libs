@@ -135,6 +135,9 @@ jobs:
       - name: Compile updated package documentation examples
         run: python3 scripts/ci/check-release-examples.py
 
+      - name: Compile the ten current bilingual package examples
+        run: python3 scripts/ci/check-wave-examples.py
+
       - name: Exercise resumable updater over loopback HTTPS
         run: python3 blood-updater/smoke/range_local.py
 
@@ -187,6 +190,9 @@ jobs:
 
       - name: Check that published changelog matches source
         run: python3 scripts/docs/changelog.py --check
+
+      - name: Check that the generated package guides and histories are current
+        run: python3 scripts/docs/handbook.py --check
 
       - name: Test installer command planning and safe failure
         run: python3 -m unittest discover -s installer/tests -v
