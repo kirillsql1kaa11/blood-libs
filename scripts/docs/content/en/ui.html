@@ -9,4 +9,9 @@
 fn next_variant(mut v:ui.View&lt;VariantMsg&gt;) {
     bui.visual_button(mut v,&quot;run&quot;,&quot;Run&quot;,.Solid,
         bui.VisualSpec{look:.Depth,animate:true},true,.Run)
-}</code></pre></div><a class="textlink" href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.5.0">Release 0.5.0 ↗</a></div></section>
+}</code></pre></div><a class="textlink" href="https://github.com/kirillsql1kaa11/blood-libs/releases/tag/blood-ui-v0.5.0">Release 0.5.0 ↗</a><h3>New in 0.6.0</h3><p>New visual materials and vector icons, a richer block editor, multi-series plots with zoom and selection, animation and distinctive components. The gallery demonstrates the native APIs.</p><div class="code"><div class="codehead"><span>Blood · bui</span><button class="copy" type="button" aria-live="polite">Copy</button></div><pre tabindex="0"><code data-wave-example="bui">fn series_data() -&gt; bui.SeriesPlot {
+    let plot = bui.SeriesPlot.new([&quot;Jan&quot;, &quot;Feb&quot;, &quot;Mar&quot;, &quot;Apr&quot;])
+    let _ = plot.add(&quot;Revenue&quot;, [2.0, 5.0, 3.0, 8.0])
+    let _ = plot.add(&quot;Costs&quot;, [1.0, 3.0, 2.0, 4.0])
+    plot
+}</code></pre></div></div></section>
